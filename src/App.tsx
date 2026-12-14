@@ -1,0 +1,466 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { GameCanvas } from './components/GameCanvas';
+import { HudOverlay } from './components/HudOverlay';
+import { LargeMapModal } from './components/Minimap';
+import { TouchControls } from './components/TouchControls';
+import { DEFAULT_KEY_BINDINGS, DISTRICTS, formatKeyCode } from './game/worldData';
+import { soundEngine } from './game/audio';
+import {
+  ControlSettings,
+  HudSnapshot,
+  InputState,
+  OrganItem,
+  SavedProgress,
+  WeaponItem,
+} from './types/game';
+
+const SAVE_KEY = 'oakbridge_save_v4';
+const SETTINGS_KEY = 'oakbridge_controls_v2';
+
+const DEFAULT_SAVE: SavedProgress = {
+  cash: 350,
+  discoveredDistricts: ['waldstueck'],
+  organs: [],
+  ownedWeapons: [],
+  equippedWeapon: null,
+  ownedUpgrades: [],
+};
+
+const DEFAULT_SETTINGS: ControlSettings = {
+  touchMode: 'auto',
+  cameraSensitivity: 1.0,
+  autoFollowCamera: true,
+  invertY: false,
+  cameraDistance: 6.2,
+  muted: false,
+  keyBindings: { ...DEFAULT_KEY_BINDINGS },
+};
+
+function loadProgress(): SavedProgress {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return DEFAULT_SAVE;
+    const parsed = JSON.parse(raw) as Partial<SavedProgress>;
+    return {
+      cash: typeof parsed.cash === 'number' ? parsed.cash : DEFAULT_SAVE.cash,
+      discoveredDistricts: Array.isArray(parsed.discoveredDistricts)
+        ? parsed.discoveredDistricts
+        : DEFAULT_SAVE.discoveredDistricts,
+      organs: Array.isArray(parsed.organs) ? parsed.organs : [],
+      ownedWeapons: Array.isArray(parsed.ownedWeapons) ? parsed.ownedWeapons : [],
+      equippedWeapon: typeof parsed.equippedWeapon === 'string' ? parsed.equippedWeapon : null,
+      ownedUpgrades: Array.isArray(parsed.ownedUpgrades) ? parsed.ownedUpgrades : [],
+    };
+  } catch {
+    return DEFAULT_SAVE;
+  }
+}
+
+function loadSettings(): ControlSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const p = JSON.parse(raw) as Partial<ControlSettings>;
+    return {
+      touchMode: p.touchMode === 'on' || p.touchMode === 'off' ? p.touchMode : 'auto',
+      cameraSensitivity:
+        typeof p.cameraSensitivity === 'number' ? p.cameraSensitivity : 1.0,
+      autoFollowCamera:
+        typeof p.autoFollowCamera === 'boolean' ? p.autoFollowCamera : true,
+      invertY: typeof p.invertY === 'boolean' ? p.invertY : false,
+      cameraDistance: typeof p.cameraDistance === 'number' ? p.cameraDistance : 6.2,
+      muted: typeof p.muted === 'boolean' ? p.muted : false,
+      keyBindings: {
+        ...DEFAULT_KEY_BINDINGS,
+        ...(p.keyBindings && typeof p.keyBindings === 'object' ? p.keyBindings : {}),
+      },
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export default function App() {
+  const [savedProgress, setSavedProgress] = useState<SavedProgress>(() => loadProgress());
+  const [settings, setSettings] = useState<ControlSettings>(() => loadSettings());
+  const [started, setStarted] = useState(false);
+  const [largeMapOpen, setLargeMapOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [capturingKey, setCapturingKey] = useState(false);
+  const [organBuyerOpen, setOrganBuyerOpen] = useState(false);
+  const [weaponDealerOpen, setWeaponDealerOpen] = useState(false);
+  const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [tableNpc, setTableNpc] = useState<{ name: string; organs: OrganItem[] } | null>(null);
+
+  const [isTouchDevice] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia('(pointer: coarse)').matches ||
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0
+    );
+  });
+
+  const touchEnabled =
+    settings.touchMode === 'on'
+      ? true
+      : settings.touchMode === 'off'
+        ? false
+        : isTouchDevice;
+
+  const inputRef = useRef<InputState>({
+    moveX: 0,
+    moveY: 0,
+    sprint: false,
+    crouch: false,
+    brake: false,
+    jumpPressed: false,
+    interactPressed: false,
+    punchPressed: false,
+    cameraDeltaYaw: 0,
+    cameraDeltaPitch: 0,
+  });
+
+  const [hud, setHud] = useState<HudSnapshot>({
+    district: DISTRICTS[0],
+    discoveredDistricts: savedProgress.discoveredDistricts,
+    isUnderground: false,
+    inVehicle: false,
+    inVanInterior: false,
+    carryingNpc: false,
+    tableHasNpc: false,
+    vehicleSpeedKmh: 0,
+    vanX: -113,
+    vanZ: 114,
+    cash: savedProgress.cash,
+    organCount: savedProgress.organs.length,
+    equippedWeapon: savedProgress.equippedWeapon,
+    ownedUpgrades: savedProgress.ownedUpgrades,
+    nearbyPrompt: null,
+    isCrouching: false,
+    isSprinting: false,
+    playerX: -120,
+    playerZ: 116,
+    playerYaw: Math.PI * 0.42,
+    patrols: [],
+    trafficCars: [],
+    toastMessage: null,
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(savedProgress));
+    } catch {
+      // Ignore
+    }
+  }, [savedProgress]);
+
+  useEffect(() => {
+    soundEngine.setMuted(settings.muted);
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore
+    }
+  }, [settings]);
+
+  // Prevent accidental mobile pull-to-refresh when swiping outside scrollable modal lists
+  useEffect(() => {
+    const preventPullRefresh = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('.overflow-y-auto')) return;
+      if (e.cancelable) e.preventDefault();
+    };
+    document.addEventListener('touchmove', preventPullRefresh, { passive: false });
+    return () => document.removeEventListener('touchmove', preventPullRefresh);
+  }, []);
+
+  // Global shortcuts: customizable Map key & Escape to close modals or open Settings
+  useEffect(() => {
+    if (!started) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || capturingKey) return;
+      if (e.code === settings.keyBindings.map && !settingsOpen && !hud.inVanInterior) {
+        setOrganBuyerOpen(false);
+        setWeaponDealerOpen(false);
+        setTableModalOpen(false);
+        setLargeMapOpen((v) => !v);
+      } else if (e.code === 'Escape') {
+        if (largeMapOpen) setLargeMapOpen(false);
+        else if (organBuyerOpen) setOrganBuyerOpen(false);
+        else if (weaponDealerOpen) setWeaponDealerOpen(false);
+        else if (tableModalOpen) {
+          setTableModalOpen(false);
+          if (tableNpc && tableNpc.organs.length === 0) setTableNpc(null);
+        } else {
+          setSettingsOpen((v) => !v);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    started,
+    capturingKey,
+    settingsOpen,
+    largeMapOpen,
+    organBuyerOpen,
+    weaponDealerOpen,
+    tableModalOpen,
+    tableNpc,
+    settings.keyBindings.map,
+    hud.inVanInterior,
+  ]);
+
+  const handlePlaceNpcOnTable = useCallback((npcName: string, organs: OrganItem[]) => {
+    setTableNpc({ name: npcName, organs });
+  }, []);
+
+  const handleTakeOrgan = useCallback(
+    (uid: string) => {
+      if (!tableNpc) return;
+      const picked = tableNpc.organs.find((o) => o.uid === uid);
+      if (!picked) return;
+      soundEngine.playPickup();
+      setTableNpc((prev) =>
+        prev ? { ...prev, organs: prev.organs.filter((o) => o.uid !== uid) } : null,
+      );
+      setSavedProgress((prev) => ({
+        ...prev,
+        organs: [...prev.organs, picked],
+      }));
+    },
+    [tableNpc],
+  );
+
+  const handleTakeAllOrgans = useCallback(() => {
+    if (!tableNpc || tableNpc.organs.length === 0) return;
+    const taken = tableNpc.organs;
+    soundEngine.playPickup();
+    setTableNpc((prev) => (prev ? { ...prev, organs: [] } : null));
+    setSavedProgress((prev) => ({
+      ...prev,
+      organs: [...prev.organs, ...taken],
+    }));
+  }, [tableNpc]);
+
+  const handleCloseTableModal = useCallback(() => {
+    setTableModalOpen(false);
+    if (tableNpc && tableNpc.organs.length === 0) {
+      setTableNpc(null);
+    }
+  }, [tableNpc]);
+
+  const handleSellOrgan = useCallback((uid: string) => {
+    setSavedProgress((prev) => {
+      const target = prev.organs.find((o) => o.uid === uid);
+      if (!target) return prev;
+      soundEngine.playPickup();
+      return {
+        ...prev,
+        cash: prev.cash + target.value,
+        organs: prev.organs.filter((o) => o.uid !== uid),
+      };
+    });
+  }, []);
+
+  const handleSellAllOrgans = useCallback(() => {
+    setSavedProgress((prev) => {
+      if (prev.organs.length === 0) return prev;
+      const sum = prev.organs.reduce((acc, o) => acc + o.value, 0);
+      soundEngine.playPickup();
+      return {
+        ...prev,
+        cash: prev.cash + sum,
+        organs: [],
+      };
+    });
+  }, []);
+
+  const handleBuyWeapon = useCallback((item: WeaponItem) => {
+    setSavedProgress((prev) => {
+      if (prev.ownedWeapons.includes(item.id) || prev.cash < item.price) return prev;
+      soundEngine.playPickup();
+      const nextOwnedWeapons = [...prev.ownedWeapons, item.id];
+      const nextOwnedUpgrades = item.isGear
+        ? [...prev.ownedUpgrades, item.id]
+        : prev.ownedUpgrades;
+      return {
+        ...prev,
+        cash: prev.cash - item.price,
+        ownedWeapons: nextOwnedWeapons,
+        ownedUpgrades: nextOwnedUpgrades,
+        equippedWeapon: item.isGear ? prev.equippedWeapon : item.id,
+      };
+    });
+  }, []);
+
+  const handleToggleEquipWeapon = useCallback((weaponId: string) => {
+    setSavedProgress((prev) => {
+      if (!prev.ownedWeapons.includes(weaponId)) return prev;
+      soundEngine.playDoorLatch();
+      return {
+        ...prev,
+        equippedWeapon: prev.equippedWeapon === weaponId ? null : weaponId,
+      };
+    });
+  }, []);
+
+  const handleResetSave = useCallback(() => {
+    localStorage.removeItem(SAVE_KEY);
+    setSavedProgress(DEFAULT_SAVE);
+    setTableNpc(null);
+    setSettingsOpen(false);
+    window.location.reload();
+  }, []);
+
+  const anyModalOpen =
+    largeMapOpen || settingsOpen || organBuyerOpen || weaponDealerOpen || tableModalOpen;
+  const kb = settings.keyBindings;
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-neutral-950 touch-none">
+      <GameCanvas
+        inputRef={inputRef}
+        initialProgress={savedProgress}
+        settings={settings}
+        paused={!started || anyModalOpen}
+        hasTableNpc={Boolean(tableNpc)}
+        onOpenOrganBuyer={() => setOrganBuyerOpen(true)}
+        onOpenWeaponDealer={() => setWeaponDealerOpen(true)}
+        onOpenTableInventory={() => {
+          if (tableNpc) setTableModalOpen(true);
+        }}
+        onPlaceNpcOnTable={handlePlaceNpcOnTable}
+        onProgressChange={setSavedProgress}
+        onHudUpdate={setHud}
+      />
+
+      {started && (
+        <HudOverlay
+          hud={hud}
+          touchEnabled={touchEnabled}
+          settings={settings}
+          settingsOpen={settingsOpen}
+          tableModalOpen={tableModalOpen}
+          tableNpc={tableNpc}
+          organBuyerOpen={organBuyerOpen}
+          playerOrgans={savedProgress.organs}
+          weaponDealerOpen={weaponDealerOpen}
+          ownedWeapons={savedProgress.ownedWeapons}
+          equippedWeapon={savedProgress.equippedWeapon}
+          onOpenLargeMap={() => setLargeMapOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onCloseSettings={() => setSettingsOpen(false)}
+          onUpdateSettings={setSettings}
+          onCapturingKeyChange={setCapturingKey}
+          onCloseTableModal={handleCloseTableModal}
+          onTakeOrgan={handleTakeOrgan}
+          onTakeAllOrgans={handleTakeAllOrgans}
+          onCloseOrganBuyer={() => setOrganBuyerOpen(false)}
+          onSellOrgan={handleSellOrgan}
+          onSellAllOrgans={handleSellAllOrgans}
+          onCloseWeaponDealer={() => setWeaponDealerOpen(false)}
+          onBuyWeapon={handleBuyWeapon}
+          onToggleEquipWeapon={handleToggleEquipWeapon}
+          onResetSave={handleResetSave}
+        />
+      )}
+
+      {started && largeMapOpen && (
+        <LargeMapModal
+          playerX={hud.playerX}
+          playerZ={hud.playerZ}
+          playerYaw={hud.playerYaw}
+          vanX={hud.vanX}
+          vanZ={hud.vanZ}
+          inVehicle={hud.inVehicle}
+          isUnderground={hud.isUnderground}
+          patrols={hud.patrols}
+          trafficCars={hud.trafficCars}
+          onClose={() => setLargeMapOpen(false)}
+        />
+      )}
+
+      {started && touchEnabled && !anyModalOpen && (
+        <TouchControls
+          inputRef={inputRef}
+          hasInteractable={Boolean(hud.nearbyPrompt)}
+          interactLabel={hud.nearbyPrompt?.label}
+          isCrouching={hud.isCrouching}
+          isSprinting={hud.isSprinting}
+          inVehicle={hud.inVehicle}
+          inVanInterior={hud.inVanInterior}
+          carryingNpc={hud.carryingNpc}
+        />
+      )}
+
+      {!started && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/65 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-neutral-700/80 bg-neutral-950/95 p-6 shadow-2xl">
+            <p className="text-xs font-medium text-amber-400">
+              Third-Person Kleinstadt · Van-Laderaum &amp; Schwarzmarkt
+            </p>
+            <h1 className="font-display mt-1 text-3xl font-bold tracking-tight text-white">
+              Oakbridge
+            </h1>
+            <p className="mt-2.5 text-sm leading-relaxed text-neutral-300">
+              Du startest im West-Waldstück neben deinem Schwarzen Van. Schalte Straßen-NPCs aus,
+              bringe sie hinten in deinen Van auf die Operationsliege, entnimm Organe und handle
+              im unterirdischen Schwarzmarkt mit Dr. Kroll und Waffenhändler Viktor.
+            </p>
+
+            <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/70 p-3 text-xs text-neutral-300">
+              <div>
+                <div className="font-semibold text-white">Desktop</div>
+                <div className="mt-1 text-neutral-400">
+                  {formatKeyCode(kb.forward)}
+                  {formatKeyCode(kb.left)}
+                  {formatKeyCode(kb.backward)}
+                  {formatKeyCode(kb.right)} · {formatKeyCode(kb.punch)} Schlagen ·{' '}
+                  {formatKeyCode(kb.interact)} Aktion/Van
+                </div>
+              </div>
+              <div>
+                <div className="font-semibold text-white">Touch</div>
+                <div className="mt-1 text-neutral-400">
+                  Joystick links · Kamera rechts · Schlagen- &amp; Aktionstaste
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setStarted(true);
+                }}
+                className="flex-1 rounded-xl bg-amber-500 px-5 py-3 text-sm font-bold text-neutral-950 shadow-lg hover:bg-amber-400 transition-colors"
+              >
+                Spiel starten
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setSettings((prev) => ({
+                    ...prev,
+                    touchMode: touchEnabled ? 'off' : 'on',
+                  }));
+                }}
+                className={`rounded-xl border px-3.5 py-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  touchEnabled
+                    ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                    : 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white'
+                }`}
+              >
+                Touch: {touchEnabled ? 'An' : 'Aus'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

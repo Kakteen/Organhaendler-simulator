@@ -1,1 +1,23 @@
-# Organhaendler-simulator
+# Oakbridge — Third-Person Browsergame
+
+Ein stilisiertes 3D-Third-Person-Browsergame im Schedule-I-Look mit **React 19, TypeScript, Tailwind CSS v4, Vite 8 und Three.js**, das in der Kleinstadt **Oakbridge** mit sechs oberirdischen Bereichen, drei Flussbrücken, einem eigenen Schwarzen Van (inklusive begehbarem First-Person-Laderaum) und einem unterirdischen Kanalisationssystem spielt.
+
+## Stadtteile & Bereiche
+- **West-Waldstück**: Versteckte Waldlichtung mit Holzhütte und deinem fahrbaren Schwarzen Van (Spawnpunkt)
+- **Marktplatz**: Altstadt, Marktbrunnen, Rathaus mit Uhrturm, Polizei-Station & Geschäfte
+- **Pinehurst Motel**: West-Ausfahrt, Retro-Motel, Oak Diner, Tankstelle & Trailer-Park
+- **Maple Heights**: Große Vorstadt-Siedlung mit zahlreichen Wohnhäusern, Gassen & Mini-Mart
+- **Hafenviertel**: Oak-River Piers, Hafenkran, Container-Labyrinth & Lagerhäuser
+- **Rustmill Yard**: Auto-Werkstatt, Alte Mühle, Wasserturm & Hinterhöfe
+- **Kanalisation & Schwarzmarkt-Halle**: Erreichbar über die 3 Straßen-Gullys mit **Dr. Kroll (Organ-Ankauf)** und **Viktor (Waffenhändler)**
+
+## Funktionen & Steuerung
+- **Straßen-NPCs & Nahkampf**: Auf den Gehwegen laufen NPCs herum. Mit `F` (anpassbar in den Einstellungen) oder der Touch-Taste **Schlagen** schlägst du zu — nach 4 Treffern (mit Waffen schneller) gehen NPCs bewusstlos zu Boden.
+- **Schwarzer Van & First-Person-Laderaum**: Vorne einsteigen und fahren, hinten über die Hecktüren in den schmalen Laderaum wechseln (First-Person) mit zentraler **Operationsliege** und Handwerker-Werkzeugen an den Wänden. Bewusstlose NPCs können hinten hineingetragen werden, liegen automatisch auf der Liege und lassen sich per Klick oder `E` für die Organentnahme öffnen.
+- **Freie Tastenbelegung & Kamera**: Alle Tasten sowie Kamera-Follow, Empfindlichkeit, Abstand und Touch-Modus lassen sich im Steuerungsmenü (`Esc`) frei anpassen.
+
+## GitHub Pages Deployment
+Das Repository enthält `.github/workflows/deploy.yml` sowie `base: './'` in `vite.config.ts`:
+1. Code auf `main` pushen.
+2. Auf GitHub unter **Settings → Pages → Build and deployment** die Quelle auf **GitHub Actions** stellen.
+3. Nach jedem Push baut die Action `dist/` und veröffentlicht das Browsergame automatisch.

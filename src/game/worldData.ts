@@ -1,0 +1,220 @@
+import { DistrictInfo, KeyAction, KeyBindings, OrganItem, WeaponItem } from '../types/game';
+
+export const DEFAULT_KEY_BINDINGS: KeyBindings = {
+  forward: 'KeyW',
+  backward: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  sprint: 'ShiftLeft',
+  crouch: 'KeyC',
+  jump: 'Space',
+  interact: 'KeyE',
+  punch: 'KeyF',
+  map: 'KeyM',
+};
+
+export const KEY_ACTION_LABELS: Record<KeyAction, string> = {
+  forward: 'Vorwärts / Gas',
+  backward: 'Rückwärts / Bremse',
+  left: 'Links / Lenken',
+  right: 'Rechts / Lenken',
+  sprint: 'Sprinten / Turbo',
+  crouch: 'Ducken',
+  jump: 'Springen / Handbremse',
+  interact: 'Interagieren / Van',
+  punch: 'Schlagen / Angreifen',
+  map: 'Große Karte',
+};
+
+export function formatKeyCode(code: string): string {
+  if (!code) return '—';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  const map: Record<string, string> = {
+    Space: 'Leertaste',
+    ShiftLeft: 'Shift (L)',
+    ShiftRight: 'Shift (R)',
+    ControlLeft: 'Strg (L)',
+    ControlRight: 'Strg (R)',
+    AltLeft: 'Alt',
+    ArrowUp: '↑',
+    ArrowDown: '↓',
+    ArrowLeft: '←',
+    ArrowRight: '→',
+    Enter: 'Enter',
+    Tab: 'Tab',
+  };
+  return map[code] ?? code;
+}
+
+export const DISTRICTS: DistrictInfo[] = [
+  {
+    id: 'waldstueck',
+    name: 'West-Waldstück',
+    subtitle: 'Versteckte Waldlichtung & Versteck',
+    accentColor: '#22c55e',
+    bounds: { minX: -155, maxX: -98, minZ: 88, maxZ: 145 },
+  },
+  {
+    id: 'marktplatz',
+    name: 'Marktplatz',
+    subtitle: 'Altstadt, Rathaus & Polizei',
+    accentColor: '#f59e0b',
+    bounds: { minX: -46, maxX: 46, minZ: -145, maxZ: 24 },
+  },
+  {
+    id: 'pinehurst',
+    name: 'Pinehurst Motel',
+    subtitle: 'West-Ausfahrt, Diner & Trailer',
+    accentColor: '#ec4899',
+    bounds: { minX: -155, maxX: -46, minZ: -145, maxZ: 24 },
+  },
+  {
+    id: 'maple_heights',
+    name: 'Maple Heights',
+    subtitle: 'Große Vorstadt-Siedlung',
+    accentColor: '#10b981',
+    bounds: { minX: 46, maxX: 155, minZ: -145, maxZ: 24 },
+  },
+  {
+    id: 'hafenviertel',
+    name: 'Hafenviertel',
+    subtitle: 'Oak-River Piers & Container-Labyrinth',
+    accentColor: '#06b6d4',
+    bounds: { minX: 6, maxX: 155, minZ: 24, maxZ: 145 },
+  },
+  {
+    id: 'rustmill',
+    name: 'Rustmill Yard',
+    subtitle: 'Werkstatt, Industrie & Hinterhöfe',
+    accentColor: '#f97316',
+    bounds: { minX: -155, maxX: 6, minZ: 24, maxZ: 145 },
+  },
+  {
+    id: 'kanalisation',
+    name: 'Kanalisation',
+    subtitle: 'Untergrund & Schwarzmarkt-Halle',
+    accentColor: '#84cc16',
+    bounds: { minX: -40, maxX: 40, minZ: -95, maxZ: 0 },
+  },
+];
+
+export function getDistrictAt(x: number, z: number, underground: boolean): DistrictInfo {
+  if (underground) {
+    return DISTRICTS.find((d) => d.id === 'kanalisation')!;
+  }
+  for (const d of DISTRICTS) {
+    if (d.id === 'kanalisation') continue;
+    if (
+      x >= d.bounds.minX &&
+      x <= d.bounds.maxX &&
+      z >= d.bounds.minZ &&
+      z <= d.bounds.maxZ
+    ) {
+      return d;
+    }
+  }
+  return DISTRICTS[1];
+}
+
+// All 3 manholes sit directly on asphalt streets in Oakbridge
+export const SEWER_ENTRANCES = [
+  {
+    id: 'sewer-marktplatz',
+    label: 'Kanalisation betreten',
+    sublabel: 'Straßen-Gully auf der Hauptstraße',
+    district: 'marktplatz' as const,
+    x: -20,
+    y: 0,
+    z: -34,
+    targetSpawn: { x: 0, y: -14, z: -18, yaw: Math.PI, underground: true },
+  },
+  {
+    id: 'sewer-hafen',
+    label: 'Kanalisation betreten',
+    sublabel: 'Straßen-Gully auf der Hafenstraße',
+    district: 'hafenviertel' as const,
+    x: 24,
+    y: 0,
+    z: 48,
+    targetSpawn: { x: 0, y: -14, z: -18, yaw: Math.PI, underground: true },
+  },
+  {
+    id: 'sewer-rustmill',
+    label: 'Kanalisation betreten',
+    sublabel: 'Straßen-Gully in der Rustmill-Gasse',
+    district: 'rustmill' as const,
+    x: -58,
+    y: 0,
+    z: 74,
+    targetSpawn: { x: 0, y: -14, z: -18, yaw: Math.PI, underground: true },
+  },
+];
+
+export const ORGAN_TYPES = [
+  { typeId: 'herz', name: 'Herz', value: 420 },
+  { typeId: 'niere', name: 'Niere', value: 260 },
+  { typeId: 'leber', name: 'Leber', value: 310 },
+  { typeId: 'lunge', name: 'Lunge', value: 240 },
+  { typeId: 'hornhaut', name: 'Hornhaut', value: 180 },
+] as const;
+
+let _organSeq = 1;
+export function generateNpcOrgans(): OrganItem[] {
+  return ORGAN_TYPES.map((o) => ({
+    uid: `org-${Date.now()}-${_organSeq++}-${o.typeId}`,
+    typeId: o.typeId,
+    name: o.name,
+    value: o.value,
+  }));
+}
+
+export const WEAPON_SHOP_ITEMS: WeaponItem[] = [
+  {
+    id: 'weapon-knuckles',
+    name: 'Schlagring',
+    description: 'Kompakter Stahl-Schlagring — schaltet Straßen-NPCs bereits nach 2 Schlägen aus.',
+    price: 250,
+    hitsToKnockout: 2,
+    range: 2.3,
+    effectLabel: 'K.O. in 2 Schlägen',
+  },
+  {
+    id: 'weapon-bat',
+    name: 'Baseballschläger',
+    description: 'Schwerer Alu-Schläger mit größerer Reichweite für schnelle Knockouts.',
+    price: 450,
+    hitsToKnockout: 2,
+    range: 2.9,
+    effectLabel: 'K.O. in 2 Schlägen · +Reichweite',
+  },
+  {
+    id: 'weapon-knife',
+    name: 'Taktisches Kampfmesser',
+    description: 'Präzise Klinge für sofortiges Ausschalten aus nächster Nähe.',
+    price: 750,
+    hitsToKnockout: 1,
+    range: 2.4,
+    effectLabel: 'Sofort-K.O. (1 Schlag)',
+  },
+  {
+    id: 'weapon-pistol',
+    name: 'Schallgedämpfte Pistole',
+    description: 'Agent-47-Klassiker mit Schalldämpfer — schaltet Ziele auf mittlere Distanz sofort aus.',
+    price: 1200,
+    hitsToKnockout: 1,
+    range: 18.0,
+    isRanged: true,
+    effectLabel: 'Fernkampf · Sofort-K.O.',
+  },
+  {
+    id: 'item-runners',
+    name: 'Schmuggel-Sneaker',
+    description: 'Leichte Sohlen für schnelleres Laufen und Sprinten durch Oakbridge.',
+    price: 300,
+    hitsToKnockout: 4,
+    range: 2.2,
+    isGear: true,
+    effectLabel: '+20% Lauftempo',
+  },
+];

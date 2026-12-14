@@ -1,0 +1,1367 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  ControlSettings,
+  HudSnapshot,
+  InputState,
+  InteractablePoint,
+  OrganItem,
+  SavedProgress,
+} from '../types/game';
+import { animateCharacterRig, buildAgent47 } from '../game/character';
+import { buildOakbridgeWorld, WorldPedestrian } from '../game/world';
+import {
+  formatKeyCode,
+  getDistrictAt,
+  WEAPON_SHOP_ITEMS,
+} from '../game/worldData';
+import { soundEngine } from '../game/audio';
+
+interface GameCanvasProps {
+  inputRef: React.MutableRefObject<InputState>;
+  initialProgress: SavedProgress;
+  settings: ControlSettings;
+  paused: boolean;
+  hasTableNpc: boolean;
+  onOpenOrganBuyer: () => void;
+  onOpenWeaponDealer: () => void;
+  onOpenTableInventory: () => void;
+  onPlaceNpcOnTable: (npcName: string, organs: OrganItem[]) => void;
+  onProgressChange: (progress: SavedProgress) => void;
+  onHudUpdate: (snapshot: HudSnapshot) => void;
+}
+
+const _fwd = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _camTarget = new THREE.Vector3();
+const _desiredCamPos = new THREE.Vector3();
+const _raycaster = new THREE.Raycaster();
+const _ndc = new THREE.Vector2();
+
+function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * (1 - Math.exp(-lambda * dt));
+}
+
+export function GameCanvas({
+  inputRef,
+  initialProgress,
+  settings,
+  paused,
+  hasTableNpc,
+  onOpenOrganBuyer,
+  onOpenWeaponDealer,
+  onOpenTableInventory,
+  onPlaceNpcOnTable,
+  onProgressChange,
+  onHudUpdate,
+}: GameCanvasProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const progressRef = useRef<SavedProgress>(initialProgress);
+  progressRef.current = initialProgress;
+  const hasTableNpcRef = useRef(hasTableNpc);
+  hasTableNpcRef.current = hasTableNpc;
+
+  const onOpenOrganBuyerRef = useRef(onOpenOrganBuyer);
+  onOpenOrganBuyerRef.current = onOpenOrganBuyer;
+  const onOpenWeaponDealerRef = useRef(onOpenWeaponDealer);
+  onOpenWeaponDealerRef.current = onOpenWeaponDealer;
+  const onOpenTableInventoryRef = useRef(onOpenTableInventory);
+  onOpenTableInventoryRef.current = onOpenTableInventory;
+  const onPlaceNpcOnTableRef = useRef(onPlaceNpcOnTable);
+  onPlaceNpcOnTableRef.current = onPlaceNpcOnTable;
+  const onProgressRef = useRef(onProgressChange);
+  onProgressRef.current = onProgressChange;
+  const onHudRef = useRef(onHudUpdate);
+  onHudRef.current = onHudUpdate;
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const isSoftwareGl = (() => {
+      const probe = document.createElement('canvas').getContext('webgl2');
+      if (!probe) return true;
+      const ext = probe.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+      const gpu = String(probe.getParameter(param));
+      probe.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
+    );
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.domElement.style.touchAction = 'none';
+    renderer.domElement.style.display = 'block';
+    container.appendChild(renderer.domElement);
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const handleContextRestored = () => {
+      setContextLost(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
+    const scene = new THREE.Scene();
+    const surfaceSkyColor = new THREE.Color(0xa6d4ee);
+    const sewerBgColor = new THREE.Color(0x0c120e);
+    const vanBgColor = new THREE.Color(0x111317);
+    scene.background = surfaceSkyColor.clone();
+    const surfaceFog = new THREE.FogExp2(0xa6d4ee, 0.0046);
+    const sewerFog = new THREE.FogExp2(0x0c120e, 0.032);
+    scene.fog = surfaceFog;
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    pmremGenerator.dispose();
+
+    const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x57534e, 0.78);
+    hemiLight.position.set(0, 60, 0);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xffe9c2, 1.65);
+    sunLight.position.set(-70, 72, 145);
+    sunLight.castShadow = !isSoftwareGl;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+    sunLight.shadow.camera.near = 5;
+    sunLight.shadow.camera.far = 220;
+    const d = 88;
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.025;
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.48);
+    rimLight.position.set(-40, 28, -45);
+    scene.add(rimLight);
+
+    const camera = new THREE.PerspectiveCamera(
+      58,
+      (container.clientWidth || window.innerWidth) /
+        (container.clientHeight || window.innerHeight),
+      0.12,
+      440,
+    );
+
+    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+
+    const world = buildOakbridgeWorld(scene, maxAnisotropy);
+    const agent47 = buildAgent47(maxAnisotropy);
+    scene.add(agent47.root);
+
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+
+    // Spawn in West-Waldstück corner forest clearing right next to the Black Van
+    let playerX = -120;
+    let playerY = 0;
+    let playerZ = 116;
+    let playerVelY = 0;
+    let playerYaw = Math.PI * 0.42;
+    let isGrounded = true;
+    let isUnderground = false;
+    let inVehicle = false;
+    let inVanInterior = false;
+    let carriedPed: WorldPedestrian | null = null;
+    let punchAnimTimer = 0;
+    let punchCooldown = 0;
+
+    let camYaw = Math.PI * 0.42;
+    let camPitch = 0.32;
+    let camDist = settingsRef.current.cameraDistance;
+    let manualLookGrace = 0;
+    let stepTimer = 0;
+    let toastText: string | null = null;
+    let toastTimer = 0;
+    let lastHudEmit = 0;
+
+    const showToast = (msg: string) => {
+      toastText = msg;
+      toastTimer = 3.2;
+    };
+
+    const setEnvironmentLayer = (layer: 'surface' | 'underground' | 'van_interior') => {
+      isUnderground = layer === 'underground';
+      inVanInterior = layer === 'van_interior';
+      world.surfaceGroup.visible = layer === 'surface';
+      world.undergroundGroup.visible = layer === 'underground';
+      world.vanInteriorGroup.visible = layer === 'van_interior';
+
+      if (layer === 'underground') {
+        scene.background = sewerBgColor.clone();
+        scene.fog = sewerFog;
+        sunLight.intensity = 0.1;
+        hemiLight.intensity = 0.35;
+        rimLight.intensity = 0.08;
+      } else if (layer === 'van_interior') {
+        scene.background = vanBgColor.clone();
+        scene.fog = null;
+        sunLight.intensity = 0.05;
+        hemiLight.intensity = 0.45;
+        rimLight.intensity = 0.05;
+      } else {
+        scene.background = surfaceSkyColor.clone();
+        scene.fog = surfaceFog;
+        sunLight.intensity = 1.65;
+        hemiLight.intensity = 0.78;
+        rimLight.intensity = 0.48;
+      }
+    };
+
+    const setVanHeadlights = (active: boolean) => {
+      for (const hl of world.playerVan.headlights) {
+        const mat = hl.material as THREE.MeshStandardMaterial;
+        mat.emissiveIntensity = active ? 0.95 : 0.25;
+      }
+    };
+
+    const keys: Record<string, boolean> = {};
+    const onKeyDown = (e: KeyboardEvent) => {
+      const kb = settingsRef.current.keyBindings;
+      if (
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', kb.jump].includes(e.code) ||
+        (!pausedRef.current && e.code === 'Enter')
+      ) {
+        e.preventDefault();
+      }
+      if (e.repeat || pausedRef.current) return;
+      keys[e.code] = true;
+      if (e.code === kb.jump) inputRef.current.jumpPressed = true;
+      if (e.code === kb.interact) inputRef.current.interactPressed = true;
+      if (e.code === kb.punch) inputRef.current.punchPressed = true;
+      if (e.code === kb.crouch) inputRef.current.crouch = !inputRef.current.crouch;
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keys[e.code] = false;
+    };
+    const onWindowBlur = () => {
+      Object.keys(keys).forEach((k) => {
+        keys[k] = false;
+      });
+      inputRef.current.moveX = 0;
+      inputRef.current.moveY = 0;
+      inputRef.current.sprint = false;
+      inputRef.current.brake = false;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+
+    let isDragging = false;
+    let downX = 0;
+    let downY = 0;
+    let lastMouseX = 0;
+    let lastMouseY = 0;
+    const onPointerDown = (e: PointerEvent) => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      downX = e.clientX;
+      downY = e.clientY;
+      if (e.pointerType === 'mouse' && e.button === 0) {
+        isDragging = true;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+      }
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (isDragging && e.pointerType === 'mouse') {
+        const dx = e.clientX - lastMouseX;
+        const dy = e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        const sens = settingsRef.current.cameraSensitivity;
+        const ySign = settingsRef.current.invertY ? -1 : 1;
+        camYaw -= dx * 0.0055 * sens;
+        const minPitch = inVanInterior ? -0.85 : 0.08;
+        const maxPitch = inVanInterior ? 0.95 : 1.15;
+        camPitch = THREE.MathUtils.clamp(
+          camPitch + dy * 0.0045 * sens * ySign,
+          minPitch,
+          maxPitch,
+        );
+        manualLookGrace = 0.45;
+      }
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      const dragDist = Math.hypot(e.clientX - downX, e.clientY - downY);
+      isDragging = false;
+      // Direct click/tap on the Operationsliege / unconscious NPC inside the First-Person Van
+      if (inVanInterior && !pausedRef.current && dragDist < 8) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        _ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        _ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        _raycaster.setFromCamera(_ndc, camera);
+        const hits = _raycaster.intersectObjects(world.vanInteriorGroup.children, true);
+        const hitTable = hits.some((h) => h.object.userData.isTableNpc);
+        if (hitTable) {
+          if (hasTableNpcRef.current) {
+            onOpenTableInventoryRef.current();
+          } else {
+            showToast('Die Operationsliege ist leer — bringe einen bewusstlosen NPC herein');
+          }
+        }
+      }
+    };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (inVanInterior) return;
+      camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.004, 3.8, 12.0);
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
+
+    const onResize = () => {
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', onResize);
+
+    const collidesAt = (nx: number, nz: number, py: number, ignoreVan = false): boolean => {
+      if (inVanInterior) {
+        const r = 0.28;
+        for (let i = 0; i < world.vanInteriorColliders.length; i++) {
+          const c = world.vanInteriorColliders[i];
+          if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      if (!isUnderground && (nx < -146 || nx > 146 || nz < -136 || nz > 138)) return true;
+      const r = 0.42;
+      const list = isUnderground ? world.undergroundColliders : world.surfaceColliders;
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        if (!isUnderground && py >= c.maxY - 0.1) continue;
+        if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
+          return true;
+        }
+      }
+      if (!isUnderground) {
+        for (const car of world.trafficCars) {
+          if (Math.hypot(nx - car.x, nz - car.z) < 2.15) {
+            return true;
+          }
+        }
+        if (!ignoreVan) {
+          const v = world.playerVan;
+          const dx = nx - v.x;
+          const dz = nz - v.z;
+          const cosY = Math.cos(-v.yaw);
+          const sinY = Math.sin(-v.yaw);
+          const lx = dx * cosY - dz * sinY;
+          const lz = dx * sinY + dz * cosY;
+          if (Math.abs(lx) < 1.38 && Math.abs(lz) < 2.68) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const vanCollidesAt = (vx: number, vz: number, vyaw: number): boolean => {
+      if (vx < -144 || vx > 144 || vz < -134 || vz > 136) return true;
+      const sinY = Math.sin(vyaw);
+      const cosY = Math.cos(vyaw);
+      const offsets = [-1.45, 0, 1.55];
+      const r = 1.18;
+      for (const off of offsets) {
+        const cx = vx + sinY * off;
+        const cz = vz + cosY * off;
+        for (let i = 0; i < world.surfaceColliders.length; i++) {
+          const c = world.surfaceColliders[i];
+          if (cx + r > c.minX && cx - r < c.maxX && cz + r > c.minZ && cz - r < c.maxZ) {
+            return true;
+          }
+        }
+        for (const car of world.trafficCars) {
+          if (Math.hypot(cx - car.x, cz - car.z) < 2.35) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const clock = new THREE.Clock();
+    let frameId = 0;
+    let disposed = false;
+
+    const afterDraw = (cb: () => void) => {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) return;
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    };
+
+    const tick = () => {
+      if (disposed) return;
+      const rawDt = clock.getDelta();
+      const dt = Math.min(rawDt, 0.06);
+      const elapsed = clock.elapsedTime;
+
+      const inp = inputRef.current;
+      const curSettings = settingsRef.current;
+      const kb = curSettings.keyBindings;
+
+      // Sync table NPC mesh visibility with React state
+      world.tableNpcGroup.visible = hasTableNpcRef.current;
+
+      const targetCamDist = inVehicle
+        ? curSettings.cameraDistance + 2.4
+        : curSettings.cameraDistance;
+      camDist = THREE.MathUtils.damp(camDist, targetCamDist, 6, dt);
+
+      if (inp.cameraDeltaYaw !== 0 || inp.cameraDeltaPitch !== 0) {
+        const ySign = curSettings.invertY ? -1 : 1;
+        camYaw += inp.cameraDeltaYaw * curSettings.cameraSensitivity;
+        const minPitch = inVanInterior ? -0.85 : 0.08;
+        const maxPitch = inVanInterior ? 0.95 : 1.15;
+        camPitch = THREE.MathUtils.clamp(
+          camPitch + inp.cameraDeltaPitch * curSettings.cameraSensitivity * ySign,
+          minPitch,
+          maxPitch,
+        );
+        inp.cameraDeltaYaw = 0;
+        inp.cameraDeltaPitch = 0;
+        manualLookGrace = 0.45;
+      } else if (manualLookGrace > 0) {
+        manualLookGrace = Math.max(0, manualLookGrace - dt);
+      }
+
+      if (!pausedRef.current) {
+        let kbX = 0;
+        let kbY = 0;
+        if (keys[kb.forward] || keys['ArrowUp']) kbY += 1;
+        if (keys[kb.backward] || keys['ArrowDown']) kbY -= 1;
+        if (keys[kb.right] || keys['ArrowRight']) kbX += 1;
+        if (keys[kb.left] || keys['ArrowLeft']) kbX -= 1;
+
+        const moveX = Math.abs(inp.moveX) > 0.05 ? inp.moveX : kbX;
+        const moveY = Math.abs(inp.moveY) > 0.05 ? inp.moveY : kbY;
+        const isSprinting =
+          inp.sprint || Boolean(keys[kb.sprint] || keys['ShiftLeft'] || keys['ShiftRight']);
+        const isBraking = inp.brake || Boolean(keys[kb.jump]);
+        const isCrouching = !inVehicle && !inVanInterior && inp.crouch;
+
+        const upgrades = progressRef.current.ownedUpgrades;
+        const speedMult =
+          upgrades.includes('item-runners') ||
+          progressRef.current.ownedWeapons.includes('item-runners')
+            ? 1.2
+            : 1.0;
+        const hasBriefcase = upgrades.includes('item-briefcase');
+        const equippedWeapon = progressRef.current.equippedWeapon;
+
+        const van = world.playerVan;
+
+        if (punchCooldown > 0) punchCooldown = Math.max(0, punchCooldown - dt);
+        if (punchAnimTimer > 0) punchAnimTimer = Math.max(0, punchAnimTimer - dt);
+
+        if (inVehicle) {
+          // --- DRIVING THE PLAYER'S BLACK VAN ---
+          const maxFwd = isSprinting ? 14.0 : 10.8;
+          const maxRev = -4.8;
+
+          if (isBraking) {
+            van.speed = THREE.MathUtils.damp(van.speed, 0, 7.5, dt);
+          } else if (Math.abs(moveY) > 0.05) {
+            const accel = moveY > 0 ? 9.8 : 8.2;
+            van.speed = THREE.MathUtils.clamp(van.speed + moveY * accel * dt, maxRev, maxFwd);
+          } else {
+            van.speed = THREE.MathUtils.damp(van.speed, 0, 2.5, dt);
+          }
+
+          const targetSteer = -THREE.MathUtils.clamp(moveX, -1, 1) * 0.54;
+          van.steerAngle = THREE.MathUtils.damp(van.steerAngle, targetSteer, 11, dt);
+
+          const speedFactor = Math.min(1, Math.abs(van.speed) / 2.2);
+          const nextYaw =
+            van.yaw + (van.speed / 2.85) * Math.sin(van.steerAngle) * speedFactor * dt;
+
+          const vx = Math.sin(nextYaw) * van.speed;
+          const vz = Math.cos(nextYaw) * van.speed;
+
+          let moved = false;
+          const candX = van.x + vx * dt;
+          if (!vanCollidesAt(candX, van.z, nextYaw)) {
+            van.x = candX;
+            moved = true;
+          }
+          const candZ = van.z + vz * dt;
+          if (!vanCollidesAt(van.x, candZ, nextYaw)) {
+            van.z = candZ;
+            moved = true;
+          }
+
+          if (!moved && Math.abs(van.speed) > 1.2) {
+            van.speed *= -0.18;
+          } else if (!vanCollidesAt(van.x, van.z, nextYaw)) {
+            van.yaw = nextYaw;
+          }
+
+          const vanGroundY = world.groundHeightAt(van.x, van.z, false);
+          van.mesh.position.set(van.x, vanGroundY, van.z);
+          van.mesh.rotation.y = van.yaw;
+
+          for (const fw of van.frontWheels) {
+            fw.rotation.y = van.steerAngle;
+          }
+          const wheelSpin = (van.speed / 0.42) * dt;
+          for (const wm of van.allWheelMeshes) {
+            wm.rotation.x += wheelSpin;
+          }
+
+          playerX = van.x;
+          playerY = vanGroundY;
+          playerZ = van.z;
+          playerYaw = van.yaw;
+          playerVelY = 0;
+          isGrounded = true;
+          inp.jumpPressed = false;
+          inp.punchPressed = false;
+
+          if (curSettings.autoFollowCamera && !isDragging && manualLookGrace <= 0) {
+            if (van.speed > -1.0) {
+              camYaw = dampAngle(camYaw, van.yaw, 4.2, dt);
+            }
+          }
+        } else if (inVanInterior) {
+          // --- FIRST-PERSON MOVEMENT INSIDE VAN REAR ---
+          _fwd.set(Math.sin(camYaw), 0, Math.cos(camYaw));
+          _right.set(-Math.cos(camYaw), 0, Math.sin(camYaw));
+
+          let wishX = _fwd.x * moveY + _right.x * moveX;
+          let wishZ = _fwd.z * moveY + _right.z * moveX;
+          const wishLen = Math.hypot(wishX, wishZ);
+          if (wishLen > 1) {
+            wishX /= wishLen;
+            wishZ /= wishLen;
+          }
+
+          const moveSpeed = Math.min(wishLen, 1) * 2.7;
+          const vx = wishLen > 0.01 ? (wishX / (wishLen || 1)) * moveSpeed : 0;
+          const vz = wishLen > 0.01 ? (wishZ / (wishLen || 1)) * moveSpeed : 0;
+
+          const nextX = playerX + vx * dt;
+          if (!collidesAt(nextX, playerZ, playerY)) playerX = nextX;
+          const nextZ = playerZ + vz * dt;
+          if (!collidesAt(playerX, nextZ, playerY)) playerZ = nextZ;
+
+          playerY = -32;
+          playerYaw = camYaw;
+          agent47.root.visible = false;
+          inp.jumpPressed = false;
+          inp.punchPressed = false;
+        } else {
+          // --- ON-FOOT AGENT 47 MOVEMENT ---
+          _fwd.set(Math.sin(camYaw), 0, Math.cos(camYaw));
+          _right.set(-Math.cos(camYaw), 0, Math.sin(camYaw));
+
+          let wishX = _fwd.x * moveY + _right.x * moveX;
+          let wishZ = _fwd.z * moveY + _right.z * moveX;
+          const wishLen = Math.hypot(wishX, wishZ);
+          if (wishLen > 1) {
+            wishX /= wishLen;
+            wishZ /= wishLen;
+          }
+
+          const baseSpeed = isCrouching ? 3.2 : isSprinting ? 9.2 : 5.6;
+          const moveSpeed = Math.min(wishLen, 1) * baseSpeed * speedMult;
+          const vx = wishLen > 0.01 ? (wishX / (wishLen || 1)) * moveSpeed : 0;
+          const vz = wishLen > 0.01 ? (wishZ / (wishLen || 1)) * moveSpeed : 0;
+
+          const nextX = playerX + vx * dt;
+          if (!collidesAt(nextX, playerZ, playerY)) {
+            playerX = nextX;
+          }
+          const nextZ = playerZ + vz * dt;
+          if (!collidesAt(playerX, nextZ, playerY)) {
+            playerZ = nextZ;
+          }
+
+          if (moveSpeed > 0.25) {
+            const targetYaw = Math.atan2(vx, vz);
+            playerYaw = dampAngle(playerYaw, targetYaw, 14, dt);
+
+            if (curSettings.autoFollowCamera && !isDragging && manualLookGrace <= 0) {
+              const strictlyBackward = moveY < -0.35 && Math.abs(moveX) < 0.2;
+              if (!strictlyBackward) {
+                const followLambda = moveY > 0.15 ? 4.4 : 2.3;
+                camYaw = dampAngle(camYaw, playerYaw, followLambda, dt);
+              }
+            }
+
+            stepTimer += dt * (isSprinting ? 2.8 : isCrouching ? 1.4 : 2.0);
+            if (stepTimer >= 1 && isGrounded) {
+              stepTimer = 0;
+              soundEngine.playFootstep(isSprinting, isCrouching, isUnderground);
+            }
+          }
+
+          const groundH = world.groundHeightAt(playerX, playerZ, isUnderground);
+          if (inp.jumpPressed && isGrounded && !isCrouching) {
+            playerVelY = 7.8;
+            isGrounded = false;
+            soundEngine.playJump();
+          }
+          inp.jumpPressed = false;
+
+          playerVelY -= 22 * dt;
+          playerY += playerVelY * dt;
+          if (playerY <= groundH) {
+            playerY = groundH;
+            playerVelY = 0;
+            isGrounded = true;
+          }
+
+          // Handle Punch / Weapon Attack on Surface
+          if (inp.punchPressed) {
+            inp.punchPressed = false;
+            if (!isUnderground && !carriedPed && punchCooldown <= 0) {
+              punchCooldown = 0.36;
+              punchAnimTimer = 0.28;
+
+              const weaponDef = equippedWeapon
+                ? WEAPON_SHOP_ITEMS.find((w) => w.id === equippedWeapon)
+                : undefined;
+              const hitsNeeded = weaponDef ? weaponDef.hitsToKnockout : 4;
+              const range = weaponDef ? weaponDef.range : 2.35;
+              const isRanged = Boolean(weaponDef?.isRanged);
+
+              if (isRanged) {
+                soundEngine.playSilencedShot();
+              }
+
+              const fX = Math.sin(playerYaw);
+              const fZ = Math.cos(playerYaw);
+              let bestPed: WorldPedestrian | null = null;
+              let bestDist = Infinity;
+
+              for (const ped of world.pedestrians) {
+                if (ped.state !== 'walking') continue;
+                const pdx = ped.x - playerX;
+                const pdz = ped.z - playerZ;
+                const dist = Math.hypot(pdx, pdz);
+                if (dist > range) continue;
+                const dot = dist > 0.05 ? (pdx / dist) * fX + (pdz / dist) * fZ : 1;
+                if (dot > (isRanged ? 0.8 : 0.15) && dist < bestDist) {
+                  bestPed = ped;
+                  bestDist = dist;
+                }
+              }
+
+              if (bestPed) {
+                bestPed.hits += 1;
+                bestPed.hitFlash = 0.25;
+                if (bestPed.hits >= hitsNeeded) {
+                  bestPed.state = 'knocked_out';
+                  bestPed.rig.root.rotation.x = -Math.PI / 2;
+                  bestPed.rig.root.position.set(bestPed.x, 0.24, bestPed.z);
+                  soundEngine.playKnockout();
+                  showToast(
+                    `${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`,
+                  );
+                } else {
+                  if (!isRanged) soundEngine.playPunch(true);
+                  showToast(`${bestPed.name}: Treffer (${bestPed.hits}/${hitsNeeded})`);
+                }
+              } else if (!isRanged) {
+                soundEngine.playPunch(false);
+              }
+            }
+          }
+
+          agent47.root.visible = true;
+          agent47.root.position.set(playerX, playerY, playerZ);
+          agent47.root.rotation.y = playerYaw;
+          const punchProg = punchAnimTimer > 0 ? 1 - punchAnimTimer / 0.28 : 0;
+          animateCharacterRig(
+            agent47,
+            dt,
+            moveSpeed,
+            isCrouching,
+            isGrounded,
+            hasBriefcase,
+            punchProg,
+            Boolean(carriedPed),
+            equippedWeapon,
+          );
+
+          // Update Carried Unconscious NPC over Agent 47's shoulder
+          if (carriedPed) {
+            const sideX = Math.cos(playerYaw) * 0.28;
+            const sideZ = -Math.sin(playerYaw) * 0.28;
+            const frontX = Math.sin(playerYaw) * 0.25;
+            const frontZ = Math.cos(playerYaw) * 0.25;
+            carriedPed.x = playerX + sideX + frontX;
+            carriedPed.z = playerZ + sideZ + frontZ;
+            carriedPed.rig.root.visible = !isUnderground;
+            carriedPed.rig.root.position.set(carriedPed.x, playerY + 1.38, carriedPed.z);
+            carriedPed.rig.root.rotation.set(-Math.PI / 2, playerYaw + Math.PI / 2, 0);
+          }
+        }
+
+        // Animate Surface Props & Sewer Beacons
+        world.boatMesh.position.y = 0.05 + Math.sin(elapsed * 1.4) * 0.08;
+        world.boatMesh.rotation.z = Math.sin(elapsed * 1.1) * 0.025;
+        world.sewerBeacons.forEach((b) => {
+          b.rotation.y = elapsed * 2.2;
+          b.position.y = 1.45 + Math.sin(elapsed * 3) * 0.12;
+        });
+
+        // Update Police Patrols
+        for (const p of world.patrols) {
+          const wp = p.waypoints[p.currentIdx];
+          const dx = wp.x - p.x;
+          const dz = wp.y - p.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.7) {
+            p.currentIdx = (p.currentIdx + 1) % p.waypoints.length;
+          } else {
+            const nx = dx / dist;
+            const nz = dz / dist;
+            p.x += nx * p.speed * dt;
+            p.z += nz * p.speed * dt;
+            p.yaw = dampAngle(p.yaw, Math.atan2(nx, nz), 8, dt);
+          }
+          p.rig.root.position.set(p.x, world.groundHeightAt(p.x, p.z, false), p.z);
+          p.rig.root.rotation.y = p.yaw;
+          animateCharacterRig(p.rig, dt, p.speed, false, true, false);
+        }
+
+        // Update Street Pedestrians
+        for (const ped of world.pedestrians) {
+          if (ped.hitFlash > 0) {
+            ped.hitFlash = Math.max(0, ped.hitFlash - dt);
+          }
+          if (ped.state === 'walking') {
+            const wp = ped.waypoints[ped.currentIdx];
+            const dx = wp.x - ped.x;
+            const dz = wp.y - ped.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < 0.7) {
+              ped.currentIdx = (ped.currentIdx + 1) % ped.waypoints.length;
+            } else {
+              const nx = dx / dist;
+              const nz = dz / dist;
+              ped.x += nx * ped.speed * dt;
+              ped.z += nz * ped.speed * dt;
+              ped.yaw = dampAngle(ped.yaw, Math.atan2(nx, nz), 8, dt);
+            }
+            ped.rig.root.visible = true;
+            ped.rig.root.position.set(ped.x, world.groundHeightAt(ped.x, ped.z, false), ped.z);
+            ped.rig.root.rotation.set(0, ped.yaw, 0);
+            animateCharacterRig(ped.rig, dt, ped.speed, false, true, false);
+          } else if (ped.state === 'done') {
+            ped.respawnTimer -= dt;
+            if (ped.respawnTimer <= 0) {
+              const startWp = ped.waypoints[0];
+              ped.x = startWp.x;
+              ped.z = startWp.y;
+              ped.currentIdx = 1 % ped.waypoints.length;
+              ped.hits = 0;
+              ped.state = 'walking';
+              ped.rig.root.visible = true;
+              ped.rig.root.rotation.set(0, 0, 0);
+            }
+          }
+        }
+
+        // Update Moving Traffic Cars on Oakbridge Roads & Bridges
+        for (let ci = 0; ci < world.trafficCars.length; ci++) {
+          const car = world.trafficCars[ci];
+          const wp = car.waypoints[car.currentIdx];
+          const dx = wp.x - car.x;
+          const dz = wp.y - car.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 1.2) {
+            car.currentIdx = (car.currentIdx + 1) % car.waypoints.length;
+          }
+
+          const dirX = dist > 0.01 ? dx / dist : Math.sin(car.yaw);
+          const dirZ = dist > 0.01 ? dz / dist : Math.cos(car.yaw);
+          const rightX = -dirZ;
+          const rightZ = dirX;
+
+          if (car.honkCooldown > 0) car.honkCooldown -= dt;
+          if (car.bypassTimer > 0) car.bypassTimer -= dt;
+
+          let targetSpd = car.baseSpeed;
+          let hardStop = false;
+          let deadlockedWithOther = false;
+
+          if (!isUnderground && !inVanInterior) {
+            const pdx = playerX - car.x;
+            const pdz = playerZ - car.z;
+            const pFwd = pdx * dirX + pdz * dirZ;
+            const pLat = Math.abs(pdx * rightX + pdz * rightZ);
+            if (pFwd > 0.5 && pFwd < (inVehicle ? 8.2 : 6.2) && pLat < (inVehicle ? 2.5 : 1.9)) {
+              targetSpd = 0;
+              if (pFwd < 4.5) hardStop = true;
+              if (car.honkCooldown <= 0) {
+                car.honkCooldown = 3.5;
+                soundEngine.playHorn();
+              }
+            }
+            if (!inVehicle) {
+              const vdx = van.x - car.x;
+              const vdz = van.z - car.z;
+              const vFwd = vdx * dirX + vdz * dirZ;
+              const vLat = Math.abs(vdx * rightX + vdz * rightZ);
+              if (vFwd > 0.5 && vFwd < 8.4 && vLat < 2.55) {
+                targetSpd = 0;
+                if (vFwd < 5.0) hardStop = true;
+              }
+            }
+          }
+
+          for (let oi = 0; oi < world.trafficCars.length; oi++) {
+            if (oi === ci) continue;
+            const other = world.trafficCars[oi];
+            const odx = other.x - car.x;
+            const odz = other.z - car.z;
+            const oDist = Math.hypot(odx, odz);
+            if (oDist > 10.5) continue;
+
+            const fwdDist = odx * dirX + odz * dirZ;
+            const latDist = Math.abs(odx * rightX + odz * rightZ);
+            const headingDot =
+              dirX * Math.sin(other.yaw) + dirZ * Math.cos(other.yaw);
+            const sameDir = headingDot > 0.55;
+
+            if (sameDir) {
+              if (fwdDist > 0.5 && fwdDist < 9.2 && latDist < 2.2) {
+                if (fwdDist < 5.2) {
+                  targetSpd = 0;
+                  if (fwdDist < 4.4) hardStop = true;
+                } else {
+                  targetSpd = Math.min(targetSpd, Math.max(0, other.currentSpeed * 0.85));
+                }
+              }
+            } else {
+              if (car.bypassTimer > 0) {
+                if (fwdDist > 0.4 && fwdDist < 4.0 && latDist < 1.9) {
+                  targetSpd = 0;
+                  hardStop = true;
+                }
+              } else if (fwdDist > 0.2 && fwdDist < 8.0 && latDist < 2.65) {
+                const otherMoving = other.currentSpeed > 1.2;
+                const shouldYield =
+                  otherMoving || ci > oi || (fwdDist > 3.6 && oDist > 4.8);
+                if (shouldYield) {
+                  targetSpd = 0;
+                  if (fwdDist < 4.8) hardStop = true;
+                  if (other.currentSpeed < 0.8) deadlockedWithOther = true;
+                }
+              }
+            }
+          }
+
+          if (targetSpd === 0 && deadlockedWithOther) {
+            car.waitTimer += dt;
+            if (car.waitTimer > 1.2) {
+              car.waitTimer = 0;
+              car.bypassTimer = 2.0;
+              targetSpd = car.baseSpeed;
+              hardStop = false;
+            }
+          } else {
+            car.waitTimer = Math.max(0, car.waitTimer - dt * 2);
+          }
+
+          if (hardStop) {
+            car.currentSpeed = 0;
+          } else {
+            car.currentSpeed = THREE.MathUtils.damp(
+              car.currentSpeed,
+              targetSpd,
+              targetSpd === 0 ? 10 : 5,
+              dt,
+            );
+          }
+
+          car.x += dirX * car.currentSpeed * dt;
+          car.z += dirZ * car.currentSpeed * dt;
+          if (dist > 0.2) {
+            car.yaw = dampAngle(car.yaw, Math.atan2(dirX, dirZ), 9, dt);
+          }
+
+          const carY = world.groundHeightAt(car.x, car.z, false);
+          car.mesh.position.set(car.x, carY, car.z);
+          car.mesh.rotation.y = car.yaw;
+          car.wheels.forEach((w) => {
+            w.rotation.x += car.currentSpeed * dt * 2.4;
+          });
+        }
+
+        // District Discovery Check (surface & underground)
+        const currentDistrict = inVanInterior
+          ? getDistrictAt(van.x, van.z, false)
+          : getDistrictAt(playerX, playerZ, isUnderground);
+        if (!inVanInterior && !progressRef.current.discoveredDistricts.includes(currentDistrict.id)) {
+          const updated: SavedProgress = {
+            ...progressRef.current,
+            discoveredDistricts: [
+              ...progressRef.current.discoveredDistricts,
+              currentDistrict.id,
+            ],
+          };
+          progressRef.current = updated;
+          onProgressRef.current(updated);
+          showToast(
+            currentDistrict.id === 'kanalisation'
+              ? 'Untergrund entdeckt: Kanalisation & Schwarzmarkt!'
+              : `Stadtteil entdeckt: ${currentDistrict.name}`,
+          );
+          soundEngine.playPickup();
+        }
+
+        // Find Closest Interactable
+        let closest: InteractablePoint | null = null;
+        let closestDist = Infinity;
+
+        if (inVanInterior) {
+          const dTable = Math.hypot(playerX - 0, playerZ - -0.45);
+          const dDoor = Math.hypot(playerX - 0, playerZ - 2.55);
+          if (hasTableNpcRef.current && dTable <= 1.85) {
+            closest = {
+              id: 'van-table',
+              type: 'van_table',
+              title: 'Operationsliege öffnen',
+              subtitle: 'NPC auf der Liege anklicken oder Taste drücken',
+              district: currentDistrict.id,
+              x: 0,
+              y: -32,
+              z: -0.45,
+              radius: 1.85,
+            };
+          } else if (dDoor <= 1.65) {
+            closest = {
+              id: 'van-exit',
+              type: 'van_exit',
+              title: 'Van verlassen',
+              subtitle: 'Hecktüren nach draußen öffnen',
+              district: currentDistrict.id,
+              x: 0,
+              y: -32,
+              z: 2.55,
+              radius: 1.65,
+            };
+          }
+        } else if (!inVehicle) {
+          for (const item of world.staticInteractables) {
+            const itemUnderground = item.y < -5;
+            if (itemUnderground !== isUnderground) continue;
+            const dItem = Math.hypot(playerX - item.x, playerZ - item.z);
+            if (dItem <= item.radius && dItem < closestDist) {
+              closest = item;
+              closestDist = dItem;
+            }
+          }
+
+          if (!isUnderground) {
+            // Unconscious NPC pickup candidate
+            if (!carriedPed) {
+              for (const ped of world.pedestrians) {
+                if (ped.state !== 'knocked_out') continue;
+                const dPed = Math.hypot(playerX - ped.x, playerZ - ped.z);
+                if (dPed <= 2.4 && dPed < closestDist) {
+                  closest = {
+                    id: ped.id,
+                    type: 'npc_knocked',
+                    title: `${ped.name} aufheben`,
+                    subtitle: 'Zum Schwarzen Van tragen',
+                    district: currentDistrict.id,
+                    x: ped.x,
+                    y: 0,
+                    z: ped.z,
+                    radius: 2.4,
+                  };
+                  closestDist = dPed;
+                }
+              }
+            }
+
+            // Rear cargo doors vs Front cab of Black Van
+            const rearX = van.x - Math.sin(van.yaw) * 2.85;
+            const rearZ = van.z - Math.cos(van.yaw) * 2.85;
+            const cabX = van.x + Math.sin(van.yaw) * 1.25;
+            const cabZ = van.z + Math.cos(van.yaw) * 1.25;
+            const dRear = Math.hypot(playerX - rearX, playerZ - rearZ);
+            const dCab = Math.hypot(playerX - cabX, playerZ - cabZ);
+
+            if (carriedPed && (dRear <= 3.6 || dCab <= 3.6)) {
+              closest = {
+                id: 'van-rear',
+                type: 'van_rear',
+                title: 'NPC hinten in den Van bringen',
+                subtitle: 'Auf die Operationsliege legen',
+                district: currentDistrict.id,
+                x: rearX,
+                y: 0,
+                z: rearZ,
+                radius: 3.6,
+              };
+            } else if (!carriedPed && dRear <= 2.45 && dRear < dCab) {
+              closest = {
+                id: 'van-rear',
+                type: 'van_rear',
+                title: 'Hinten in den Van steigen',
+                subtitle: 'Laderaum (First-Person) betreten',
+                district: currentDistrict.id,
+                x: rearX,
+                y: 0,
+                z: rearZ,
+                radius: 2.45,
+              };
+            } else if (!carriedPed && dCab <= 3.3 && dCab < closestDist) {
+              closest = {
+                id: 'van-cab',
+                type: 'van_cab',
+                title: 'Schwarzer Van fahren',
+                subtitle: 'Einsteigen & durch Oakbridge fahren',
+                district: currentDistrict.id,
+                x: cabX,
+                y: 0,
+                z: cabZ,
+                radius: 3.3,
+              };
+            }
+          }
+        }
+
+        if (inp.interactPressed) {
+          inp.interactPressed = false;
+          if (inVehicle) {
+            const sideX = Math.cos(van.yaw);
+            const sideZ = -Math.sin(van.yaw);
+            const candidates: [number, number][] = [
+              [van.x - sideX * 2.35, van.z - sideZ * 2.35],
+              [van.x + sideX * 2.35, van.z + sideZ * 2.35],
+              [van.x - Math.sin(van.yaw) * 3.2, van.z - Math.cos(van.yaw) * 3.2],
+              [van.x + Math.sin(van.yaw) * 3.4, van.z + Math.cos(van.yaw) * 3.4],
+            ];
+            let exitPos: [number, number] = candidates[0];
+            for (const cand of candidates) {
+              if (!collidesAt(cand[0], cand[1], 0, true)) {
+                exitPos = cand;
+                break;
+              }
+            }
+            inVehicle = false;
+            van.speed = 0;
+            van.steerAngle = 0;
+            for (const fw of van.frontWheels) fw.rotation.y = 0;
+            setVanHeadlights(false);
+            playerX = exitPos[0];
+            playerZ = exitPos[1];
+            playerY = world.groundHeightAt(playerX, playerZ, false);
+            agent47.root.visible = true;
+            agent47.root.position.set(playerX, playerY, playerZ);
+            soundEngine.playDoorLatch();
+            showToast('Ausgestiegen — dein Schwarzer Van bleibt hier geparkt');
+          } else if (closest) {
+            if (closest.type === 'van_table') {
+              onOpenTableInventoryRef.current();
+            } else if (closest.type === 'van_exit') {
+              const rearOutX = van.x - Math.sin(van.yaw) * 3.25;
+              const rearOutZ = van.z - Math.cos(van.yaw) * 3.25;
+              setEnvironmentLayer('surface');
+              playerX = rearOutX;
+              playerZ = rearOutZ;
+              playerY = world.groundHeightAt(playerX, playerZ, false);
+              playerYaw = van.yaw + Math.PI;
+              camYaw = playerYaw;
+              camPitch = 0.32;
+              agent47.root.visible = true;
+              soundEngine.playDoorLatch();
+              showToast('Van-Laderaum verlassen');
+            } else if (closest.type === 'van_rear') {
+              if (carriedPed) {
+                onPlaceNpcOnTableRef.current(carriedPed.name, carriedPed.organs);
+                carriedPed.state = 'done';
+                carriedPed.respawnTimer = 26;
+                carriedPed.rig.root.visible = false;
+                carriedPed = null;
+                world.tableNpcGroup.visible = true;
+                showToast('NPC auf die Operationsliege gelegt — klicke ihn an');
+              } else {
+                showToast('Laderaum betreten — klicke auf die Liege oder schau dich um');
+              }
+              setEnvironmentLayer('van_interior');
+              playerX = 0;
+              playerY = -32;
+              playerZ = 1.9;
+              camYaw = Math.PI;
+              camPitch = 0.14;
+              agent47.root.visible = false;
+              soundEngine.playDoorLatch();
+            } else if (closest.type === 'van_cab') {
+              inVehicle = true;
+              inputRef.current.crouch = false;
+              agent47.root.visible = false;
+              setVanHeadlights(true);
+              camYaw = van.yaw;
+              soundEngine.playDoorLatch();
+              showToast(
+                `Schwarzer Van gestartet — [${formatKeyCode(kb.interact)}] zum Aussteigen`,
+              );
+            } else if (closest.type === 'npc_knocked') {
+              const ped = world.pedestrians.find((p) => p.id === closest!.id);
+              if (ped) {
+                ped.state = 'carried';
+                carriedPed = ped;
+                soundEngine.playDoorLatch();
+                showToast(
+                  `${ped.name} wird getragen — bringe ihn hinten zum Schwarzen Van`,
+                );
+              }
+            } else if (closest.type === 'sewer_enter' && closest.targetSpawn) {
+              const sp = closest.targetSpawn;
+              playerX = sp.x;
+              playerY = sp.y;
+              playerZ = sp.z;
+              playerYaw = sp.yaw;
+              camYaw = sp.yaw;
+              playerVelY = 0;
+              setEnvironmentLayer('underground');
+              soundEngine.playSewerTransition();
+              showToast('Abgestiegen in die Kanalisation — folge dem Tunnel zum Schwarzmarkt');
+            } else if (closest.type === 'sewer_exit' && closest.targetSpawn) {
+              const sp = closest.targetSpawn;
+              playerX = sp.x;
+              playerY = sp.y;
+              playerZ = sp.z;
+              playerYaw = sp.yaw;
+              camYaw = sp.yaw;
+              playerVelY = 0;
+              setEnvironmentLayer('surface');
+              soundEngine.playSewerTransition();
+              showToast(`Zurück an der Oberfläche (${closest.title.replace('Ausgang: ', '')})`);
+            } else if (closest.type === 'organ_buyer') {
+              onOpenOrganBuyerRef.current();
+            } else if (closest.type === 'weapon_dealer') {
+              onOpenWeaponDealerRef.current();
+            }
+          } else if (carriedPed && !isUnderground) {
+            // Drop carried NPC gently on the ground if nowhere near the van
+            const dropX = playerX + Math.sin(playerYaw) * 0.9;
+            const dropZ = playerZ + Math.cos(playerYaw) * 0.9;
+            carriedPed.x = dropX;
+            carriedPed.z = dropZ;
+            carriedPed.state = 'knocked_out';
+            carriedPed.rig.root.position.set(dropX, 0.24, dropZ);
+            carriedPed.rig.root.rotation.set(-Math.PI / 2, 0, 0);
+            carriedPed = null;
+            showToast('NPC abgelegt');
+          }
+        }
+
+        if (toastTimer > 0) {
+          toastTimer -= dt;
+          if (toastTimer <= 0) toastText = null;
+        }
+
+        if (!inVanInterior) {
+          sunLight.position.set(playerX + 44, 72, playerZ + 38);
+          sunLight.target.position.set(playerX, 0, playerZ);
+          sunLight.target.updateMatrixWorld();
+        }
+
+        if (elapsed - lastHudEmit > 0.07) {
+          lastHudEmit = elapsed;
+          onHudRef.current({
+            district: currentDistrict,
+            discoveredDistricts: progressRef.current.discoveredDistricts,
+            isUnderground,
+            inVehicle,
+            inVanInterior,
+            carryingNpc: Boolean(carriedPed),
+            tableHasNpc: hasTableNpcRef.current,
+            vehicleSpeedKmh: Math.round(Math.abs(van.speed) * 3.6),
+            vanX: van.x,
+            vanZ: van.z,
+            cash: progressRef.current.cash,
+            organCount: progressRef.current.organs.length,
+            equippedWeapon: progressRef.current.equippedWeapon,
+            ownedUpgrades: progressRef.current.ownedUpgrades,
+            nearbyPrompt: closest
+              ? {
+                  id: closest.id,
+                  label: closest.title,
+                  sublabel: closest.subtitle,
+                  actionType:
+                    closest.type === 'van_cab' ||
+                    closest.type === 'van_rear' ||
+                    closest.type === 'van_exit'
+                      ? 'van'
+                      : closest.type === 'van_table'
+                        ? 'table'
+                        : closest.type === 'npc_knocked'
+                          ? 'npc'
+                          : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
+                            ? 'vendor'
+                            : 'sewer',
+                }
+              : null,
+            isCrouching,
+            isSprinting,
+            playerX: inVanInterior ? van.x : playerX,
+            playerZ: inVanInterior ? van.z : playerZ,
+            playerYaw,
+            patrols: world.patrols.map((p) => ({
+              id: p.id,
+              x: p.x,
+              z: p.z,
+              yaw: p.yaw,
+            })),
+            trafficCars: world.trafficCars.map((c) => ({
+              id: c.id,
+              x: c.x,
+              z: c.z,
+              yaw: c.yaw,
+              color: c.colorHex,
+            })),
+            toastMessage: toastText,
+          });
+        }
+      }
+
+      // Camera Update: First-Person inside Van Interior, Third-Person Orbit outside
+      if (inVanInterior) {
+        const eyeY = playerY + 1.64;
+        camera.position.set(playerX, eyeY, playerZ);
+        const lookDist = 3.0;
+        _camTarget.set(
+          playerX + Math.sin(camYaw) * Math.cos(camPitch) * lookDist,
+          eyeY - Math.sin(camPitch) * lookDist,
+          playerZ + Math.cos(camYaw) * Math.cos(camPitch) * lookDist,
+        );
+        camera.lookAt(_camTarget);
+      } else {
+        const effectiveDist = isUnderground ? Math.min(camDist, 4.4) : camDist;
+        const effectivePitch = isUnderground ? Math.min(camPitch, 0.38) : camPitch;
+        const horiz = Math.cos(effectivePitch) * effectiveDist;
+        const vert = Math.sin(effectivePitch) * effectiveDist;
+        const targetHeight = inVehicle ? 1.85 : inputRef.current.crouch ? 1.15 : 1.48;
+        _camTarget.set(playerX, playerY + targetHeight, playerZ);
+        const rawCamY = playerY + (inVehicle ? 1.75 : 1.35) + vert;
+        const clampedCamY = isUnderground
+          ? THREE.MathUtils.clamp(rawCamY, -13.2, -10.2)
+          : Math.max(world.groundHeightAt(playerX, playerZ, false) + 0.65, rawCamY);
+
+        _desiredCamPos.set(
+          playerX - Math.sin(camYaw) * horiz,
+          clampedCamY,
+          playerZ - Math.cos(camYaw) * horiz,
+        );
+
+        camera.position.lerp(_desiredCamPos, 1 - Math.exp(-14 * dt));
+        camera.lookAt(_camTarget);
+      }
+
+      renderer.render(scene, camera);
+
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    if (isSoftwareGl) {
+      afterDraw(tick);
+    } else {
+      frameId = requestAnimationFrame(tick);
+    }
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('wheel', onWheel);
+      window.removeEventListener('resize', onResize);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+
+      envTex.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, [inputRef]);
+
+  return (
+    <div className="fixed inset-0 w-full h-full touch-none">
+      <div ref={mountRef} className="w-full h-full touch-none" />
+      {contextLost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/90 text-center p-6">
+          <div className="max-w-sm rounded-xl border border-neutral-800 bg-neutral-900 p-6">
+            <h2 className="font-display text-xl font-bold text-white">
+              Grafikkontext unterbrochen
+            </h2>
+            <p className="text-sm text-neutral-400">
+              Die 3D-Ansicht von Oakbridge wird wiederhergestellt.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
