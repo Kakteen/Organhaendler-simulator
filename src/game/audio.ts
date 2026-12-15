@@ -91,21 +91,75 @@ class SoundEngine {
     osc.stop(now + 0.26);
   }
 
+  private playGunBang(
+    ctx: AudioContext,
+    strength: number,
+    tailSec: number,
+    lowFreqStart: number,
+  ) {
+    const now = ctx.currentTime;
+
+    // 1. High-energy noise crack ("Knall")
+    const sampleCount = Math.floor(ctx.sampleRate * tailSec);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      const env = Math.pow(1 - i / sampleCount, 2.2);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(4200, now);
+    filter.frequency.exponentialRampToValueAtTime(340, now + tailSec);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(strength, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + tailSec);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + tailSec);
+
+    // 2. Low-end chest thump
+    const thumpOsc = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thumpOsc.type = 'triangle';
+    thumpOsc.frequency.setValueAtTime(lowFreqStart, now);
+    thumpOsc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+    thumpGain.gain.setValueAtTime(strength * 0.72, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    thumpOsc.connect(thumpGain);
+    thumpGain.connect(ctx.destination);
+    thumpOsc.start(now);
+    thumpOsc.stop(now + 0.16);
+
+    // 3. Urban slapback echo tail
+    const echoGain = ctx.createGain();
+    const echoFilter = ctx.createBiquadFilter();
+    echoFilter.type = 'bandpass';
+    echoFilter.frequency.setValueAtTime(950, now + 0.06);
+    echoGain.gain.setValueAtTime(0.0001, now);
+    echoGain.gain.setValueAtTime(strength * 0.24, now + 0.06);
+    echoGain.gain.exponentialRampToValueAtTime(0.001, now + tailSec + 0.08);
+    const echoSrc = ctx.createBufferSource();
+    echoSrc.buffer = buffer;
+    echoSrc.connect(echoFilter);
+    echoFilter.connect(echoGain);
+    echoGain.connect(ctx.destination);
+    echoSrc.start(now + 0.06);
+    echoSrc.stop(now + tailSec + 0.08);
+  }
+
   playPistolShot() {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(75, now + 0.14);
-    gain.gain.setValueAtTime(0.19, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.16);
+    this.playGunBang(ctx, 0.56, 0.22, 185);
   }
 
   playSilencedShot() {
@@ -115,31 +169,20 @@ class SoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(620, now);
-    osc.frequency.exponentialRampToValueAtTime(110, now + 0.09);
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.075);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.11);
+    osc.stop(now + 0.09);
   }
 
   playRevolverShot() {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(360, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.22);
-    gain.gain.setValueAtTime(0.22, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.25);
+    this.playGunBang(ctx, 0.68, 0.3, 145);
   }
 
   playPickup() {

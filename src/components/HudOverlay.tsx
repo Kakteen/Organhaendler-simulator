@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import {
   BriefcaseMedical,
   Car,
+  Check,
   Crosshair,
+  Focus,
   Hammer,
   Hand,
   HeartPulse,
@@ -15,9 +17,11 @@ import {
   Target,
   Volume2,
   VolumeX,
+  Wrench,
   X,
 } from 'lucide-react';
 import { ControlSettings, HudSnapshot, KeyAction, OrganItem, WeaponItem } from '../types/game';
+import { canAimWeapon } from '../game/combatPhysics';
 import {
   DEFAULT_KEY_BINDINGS,
   formatKeyCode,
@@ -33,6 +37,7 @@ interface HudOverlayProps {
   settings: ControlSettings;
   settingsOpen: boolean;
   tableModalOpen: boolean;
+  craftingTableOpen: boolean;
   tableNpc: { name: string; organs: OrganItem[] } | null;
   organBuyerOpen: boolean;
   playerOrgans: OrganItem[];
@@ -46,6 +51,8 @@ interface HudOverlayProps {
   onUpdateSettings: (next: ControlSettings) => void;
   onCapturingKeyChange?: (capturing: boolean) => void;
   onCloseTableModal: () => void;
+  onCloseCraftingTable: () => void;
+  onCraftPistolSuppressor: (action: 'assemble' | 'detach') => void;
   onTakeOrgan: (uid: string) => void;
   onTakeAllOrgans: () => void;
   onCloseOrganBuyer: () => void;
@@ -55,7 +62,7 @@ interface HudOverlayProps {
   onBuyWeapon: (item: WeaponItem) => void;
   onToggleEquipWeapon: (weaponId: string) => void;
   onSelectWeapon: (weaponId: string | null) => void;
-  onToggleSuppressor: () => void;
+  onToggleAim: () => void;
   onResetSave: () => void;
 }
 
@@ -69,6 +76,7 @@ const KEY_ACTIONS_ORDER: KeyAction[] = [
   'jump',
   'interact',
   'punch',
+  'aim',
   'map',
 ];
 
@@ -78,6 +86,7 @@ export function HudOverlay({
   settings,
   settingsOpen,
   tableModalOpen,
+  craftingTableOpen,
   tableNpc,
   organBuyerOpen,
   playerOrgans,
@@ -91,6 +100,8 @@ export function HudOverlay({
   onUpdateSettings,
   onCapturingKeyChange,
   onCloseTableModal,
+  onCloseCraftingTable,
+  onCraftPistolSuppressor,
   onTakeOrgan,
   onTakeAllOrgans,
   onCloseOrganBuyer,
@@ -100,7 +111,7 @@ export function HudOverlay({
   onBuyWeapon,
   onToggleEquipWeapon,
   onSelectWeapon,
-  onToggleSuppressor,
+  onToggleAim,
   onResetSave,
 }: HudOverlayProps) {
   const [confirmReset, setConfirmReset] = useState(false);
@@ -145,6 +156,15 @@ export function HudOverlay({
     ? WEAPON_SHOP_ITEMS.find((w) => w.id === equippedWeapon)
     : null;
 
+  const canAimNow = canAimWeapon(
+    equippedWeapon,
+    hud.inVehicle,
+    hud.inVanInterior,
+    hud.carryingNpc,
+  );
+  const anyOverlayModal =
+    settingsOpen || tableModalOpen || craftingTableOpen || organBuyerOpen || weaponDealerOpen;
+
   const kb = settings.keyBindings;
   const totalOrganInventoryValue = playerOrgans.reduce((sum, o) => sum + o.value, 0);
 
@@ -184,7 +204,7 @@ export function HudOverlay({
             </div>
             <p className="text-[11px] sm:text-xs text-neutral-400 mt-0.5 truncate sm:whitespace-nowrap">
               {hud.inVanInterior
-                ? 'First-Person · Operationsliege & Werkzeugwand'
+                ? 'First-Person · Operationsliege & Crafting-Table'
                 : hud.district.subtitle}
             </p>
             <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-neutral-400 font-mono-num">
@@ -275,9 +295,70 @@ export function HudOverlay({
       </div>
 
       {/* FIRST-PERSON VAN RETICLE */}
-      {hud.inVanInterior && !tableModalOpen && !settingsOpen && (
+      {hud.inVanInterior && !anyOverlayModal && (
         <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center">
           <div className="h-2 w-2 rounded-full border border-white/80 bg-white/30" />
+        </div>
+      )}
+
+      {/* PISTOL / REVOLVER SCREEN-CENTER CROSSHAIR (FADENKREUZ) */}
+      {hud.isAiming && canAimNow && !anyOverlayModal && (
+        <div
+          data-testid="aim-crosshair"
+          data-headlock={hud.aimHeadLocked ? 'true' : 'false'}
+          className="pointer-events-none fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
+          aria-hidden="true"
+        >
+          <div className="relative h-10 w-10">
+            {hud.aimHeadLocked && (
+              <span className="absolute inset-1 rounded-full border border-rose-400/85" />
+            )}
+            <span
+              className={`absolute left-1/2 top-0 h-2.5 w-0.5 -translate-x-1/2 rounded-full transition-colors ${
+                hud.aimHeadLocked
+                  ? 'bg-rose-400'
+                  : hud.aimTargetInSight
+                    ? 'bg-emerald-400'
+                    : 'bg-white'
+              }`}
+            />
+            <span
+              className={`absolute left-1/2 bottom-0 h-2.5 w-0.5 -translate-x-1/2 rounded-full transition-colors ${
+                hud.aimHeadLocked
+                  ? 'bg-rose-400'
+                  : hud.aimTargetInSight
+                    ? 'bg-emerald-400'
+                    : 'bg-white'
+              }`}
+            />
+            <span
+              className={`absolute top-1/2 left-0 h-0.5 w-2.5 -translate-y-1/2 rounded-full transition-colors ${
+                hud.aimHeadLocked
+                  ? 'bg-rose-400'
+                  : hud.aimTargetInSight
+                    ? 'bg-emerald-400'
+                    : 'bg-white'
+              }`}
+            />
+            <span
+              className={`absolute top-1/2 right-0 h-0.5 w-2.5 -translate-y-1/2 rounded-full transition-colors ${
+                hud.aimHeadLocked
+                  ? 'bg-rose-400'
+                  : hud.aimTargetInSight
+                    ? 'bg-emerald-400'
+                    : 'bg-white'
+              }`}
+            />
+            <span
+              className={`absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/70 transition-colors ${
+                hud.aimHeadLocked
+                  ? 'bg-rose-400'
+                  : hud.aimTargetInSight
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400'
+              }`}
+            />
+          </div>
         </div>
       )}
 
@@ -317,119 +398,120 @@ export function HudOverlay({
           </div>
         )}
 
-        {/* Bottom Item / Weapon Selection Hotbar */}
+        {/* Bottom Item / Weapon Selection Hotbar + Desktop Aim Toggle Button */}
         {!hud.inVehicle && !hud.inVanInterior && (
-          <div
-            data-testid="weapon-hotbar"
-            className="pointer-events-auto flex max-w-[96vw] flex-wrap items-center justify-center gap-1 sm:gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/92 p-1.5 shadow-xl"
-          >
-            {(
-              [
-                { id: null, label: 'Fäuste', key: '1', owned: true, icon: 'hand' as const },
-                {
-                  id: 'weapon-bat',
-                  label: 'Schläger',
-                  key: '2',
-                  owned: ownedWeapons.includes('weapon-bat'),
-                  icon: 'bat' as const,
-                },
-                {
-                  id: 'weapon-revolver',
-                  label: 'Revolver',
-                  key: '3',
-                  owned: ownedWeapons.includes('weapon-revolver'),
-                  icon: 'revolver' as const,
-                },
-                {
-                  id: 'weapon-pistol',
-                  label: 'Pistole',
-                  key: '4',
-                  owned: ownedWeapons.includes('weapon-pistol'),
-                  icon: 'pistol' as const,
-                },
-              ] as const
-            ).map((slot) => {
-              const active = equippedWeapon === slot.id;
-              const isSuppressedPistol =
-                slot.id === 'weapon-pistol' &&
-                pistolSuppressed &&
-                ownedWeapons.includes('item-suppressor');
-              return (
-                <button
-                  key={slot.key}
-                  type="button"
-                  disabled={!slot.owned}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    if (slot.owned) onSelectWeapon(slot.id);
-                  }}
-                  title={
-                    slot.owned
-                      ? `${slot.label}${isSuppressedPistol ? ' (Schallgedämpft)' : ''} [${slot.key}]`
-                      : `${slot.label} (bei Viktor im Schwarzmarkt)`
-                  }
-                  className={`relative flex h-11 sm:h-12 min-w-[52px] sm:min-w-[68px] flex-col items-center justify-center rounded-lg border px-1.5 sm:px-2 text-[10px] font-semibold transition-colors ${
-                    active
-                      ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-inner'
-                      : slot.owned
-                        ? 'border-neutral-700/80 bg-neutral-900/90 text-neutral-300 hover:border-neutral-500 hover:text-white'
-                        : 'border-neutral-800/70 bg-neutral-950/70 text-neutral-600 cursor-not-allowed'
-                  }`}
-                >
-                  <span className="absolute top-0.5 left-1 font-mono-num text-[9px] text-neutral-500">
-                    {slot.key}
-                  </span>
-                  {isSuppressedPistol && (
-                    <span
-                      className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-400"
-                      title="Schalldämpfer montiert"
-                    />
-                  )}
-                  {!slot.owned ? (
-                    <Lock className="h-3.5 w-3.5 mb-0.5 text-neutral-600" />
-                  ) : slot.icon === 'hand' ? (
-                    <Hand className="h-3.5 w-3.5 mb-0.5" />
-                  ) : slot.icon === 'bat' ? (
-                    <Hammer className="h-3.5 w-3.5 mb-0.5" />
-                  ) : slot.icon === 'revolver' ? (
-                    <Target className="h-3.5 w-3.5 mb-0.5" />
-                  ) : (
-                    <Crosshair className="h-3.5 w-3.5 mb-0.5" />
-                  )}
-                  <span className="truncate max-w-[60px]">{slot.label}</span>
-                </button>
-              );
-            })}
-
-            {ownedWeapons.includes('weapon-pistol') &&
-              ownedWeapons.includes('item-suppressor') && (
-                <button
-                  type="button"
-                  data-testid="suppressor-toggle-btn"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onToggleSuppressor();
-                  }}
-                  title="Schalldämpfer an Pistole anbauen/abnehmen [5]"
-                  className={`relative flex h-11 sm:h-12 min-w-[68px] sm:min-w-[74px] flex-col items-center justify-center rounded-lg border px-1.5 sm:px-2 text-[10px] font-semibold transition-colors ${
-                    pistolSuppressed
-                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                      : 'border-neutral-700/80 bg-neutral-900/90 text-neutral-300 hover:border-neutral-500 hover:text-white'
-                  }`}
-                >
-                  <span className="absolute top-0.5 left-1 font-mono-num text-[9px] text-neutral-500">
-                    5
-                  </span>
-                  <span className="text-[10px] leading-tight">Schalldämpfer</span>
-                  <span
-                    className={`text-[9px] font-bold ${
-                      pistolSuppressed ? 'text-emerald-300' : 'text-amber-300'
+          <div className="pointer-events-auto flex max-w-[96vw] items-center justify-center gap-1.5">
+            <div
+              data-testid="weapon-hotbar"
+              className="flex items-center justify-center gap-1 sm:gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/92 p-1 sm:p-1.5 shadow-xl"
+            >
+              {(
+                [
+                  { id: null, label: 'Fäuste', key: '1', owned: true, icon: 'hand' as const },
+                  {
+                    id: 'weapon-bat',
+                    label: 'Schläger',
+                    key: '2',
+                    owned: ownedWeapons.includes('weapon-bat'),
+                    icon: 'bat' as const,
+                  },
+                  {
+                    id: 'weapon-revolver',
+                    label: 'Revolver',
+                    key: '3',
+                    owned: ownedWeapons.includes('weapon-revolver'),
+                    icon: 'revolver' as const,
+                  },
+                  {
+                    id: 'weapon-pistol',
+                    label: 'Pistole',
+                    key: '4',
+                    owned: ownedWeapons.includes('weapon-pistol'),
+                    icon: 'pistol' as const,
+                  },
+                ] as const
+              ).map((slot) => {
+                const active = equippedWeapon === slot.id;
+                const isSuppressedPistol =
+                  slot.id === 'weapon-pistol' &&
+                  pistolSuppressed &&
+                  ownedWeapons.includes('item-suppressor');
+                return (
+                  <button
+                    key={slot.key}
+                    type="button"
+                    disabled={!slot.owned}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      if (slot.owned) onSelectWeapon(slot.id);
+                    }}
+                    title={
+                      slot.owned
+                        ? `${slot.label}${isSuppressedPistol ? ' (Schallgedämpft)' : ''} [${slot.key}]`
+                        : `${slot.label} (bei Viktor im Schwarzmarkt)`
+                    }
+                    className={`relative flex h-10 sm:h-12 min-w-[46px] sm:min-w-[68px] flex-col items-center justify-center rounded-lg border px-1 sm:px-2 text-[10px] font-semibold transition-colors ${
+                      active
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-inner'
+                        : slot.owned
+                          ? 'border-neutral-700/80 bg-neutral-900/90 text-neutral-300 hover:border-neutral-500 hover:text-white'
+                          : 'border-neutral-800/70 bg-neutral-950/70 text-neutral-600 cursor-not-allowed'
                     }`}
                   >
-                    {pistolSuppressed ? 'Montiert' : 'Anbauen'}
-                  </span>
-                </button>
-              )}
+                    <span className="absolute top-0.5 left-1 font-mono-num text-[9px] text-neutral-500">
+                      {slot.key}
+                    </span>
+                    {isSuppressedPistol && (
+                      <span
+                        className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-400"
+                        title="Schalldämpfer am Crafting-Table montiert"
+                      />
+                    )}
+                    {!slot.owned ? (
+                      <Lock className="h-3.5 w-3.5 mb-0.5 text-neutral-600" />
+                    ) : slot.icon === 'hand' ? (
+                      <Hand className="h-3.5 w-3.5 mb-0.5" />
+                    ) : slot.icon === 'bat' ? (
+                      <Hammer className="h-3.5 w-3.5 mb-0.5" />
+                    ) : slot.icon === 'revolver' ? (
+                      <Target className="h-3.5 w-3.5 mb-0.5" />
+                    ) : (
+                      <Crosshair className="h-3.5 w-3.5 mb-0.5" />
+                    )}
+                    <span className="truncate max-w-[54px] sm:max-w-[60px]">{slot.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {!touchEnabled && canAimNow && (
+              <button
+                type="button"
+                data-testid="aim-toggle-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleAim();
+                }}
+                title={`Zielen umschalten (${formatKeyCode(kb.aim)} oder Rechtsklick)`}
+                className={`flex h-[54px] sm:h-[60px] items-center gap-2 rounded-xl border px-3.5 text-xs font-bold shadow-xl transition-colors ${
+                  hud.isAiming
+                    ? 'border-emerald-400 bg-emerald-500 text-neutral-950 hover:bg-emerald-400'
+                    : 'border-sky-400/60 bg-neutral-950/92 text-sky-200 hover:border-sky-300 hover:bg-neutral-900'
+                }`}
+              >
+                <Focus className="h-4 w-4 shrink-0" />
+                <div className="text-left leading-tight">
+                  <div>{hud.isAiming ? 'Zielen aktiv' : 'Zielen'}</div>
+                  <div
+                    className={`text-[10px] font-mono-num ${
+                      hud.isAiming ? 'text-neutral-900' : 'text-neutral-400'
+                    }`}
+                  >
+                    {formatKeyCode(kb.aim)} / Rechtsklick
+                  </div>
+                </div>
+              </button>
+            )}
           </div>
         )}
 
@@ -461,7 +543,7 @@ export function HudOverlay({
                 <span aria-hidden="true">·</span>
                 <span>Maus ziehen Umsehen</span>
                 <span aria-hidden="true">·</span>
-                <span>Liege anklicken / {formatKeyCode(kb.interact)} Öffnen</span>
+                <span>Crafting-Table / Liege anklicken oder {formatKeyCode(kb.interact)}</span>
                 <span aria-hidden="true">·</span>
                 <span>{formatKeyCode(kb.interact)} an Tür Verlassen</span>
               </>
@@ -473,7 +555,15 @@ export function HudOverlay({
                 <span aria-hidden="true">·</span>
                 <span>Maus ziehen Kamera</span>
                 <span aria-hidden="true">·</span>
-                <span>{formatKeyCode(kb.punch)} Schlagen</span>
+                {canAimNow ? (
+                  <>
+                    <span>{formatKeyCode(kb.aim)} / Rechtsklick Zielen</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatKeyCode(kb.punch)} / Klick Schießen</span>
+                  </>
+                ) : (
+                  <span>{formatKeyCode(kb.punch)} Schlagen</span>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>{formatKeyCode(kb.interact)} Aktion / Van</span>
                 <span aria-hidden="true">·</span>
@@ -557,6 +647,33 @@ export function HudOverlay({
                   }`}
                 >
                   {settings.autoFollowCamera ? 'Aktiv' : 'Aus'}
+                </button>
+              </div>
+
+              {/* Auto-Aim (Head Lock) */}
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3.5">
+                <div>
+                  <div className="font-semibold text-white">Auto-Aim</div>
+                  <div className="text-xs text-neutral-400">
+                    Visiert beim Zielen automatisch den Kopf einer angeschauten Person an
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="auto-aim-toggle"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      autoAim: !settings.autoAim,
+                    })
+                  }
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                    settings.autoAim
+                      ? 'bg-emerald-500 text-neutral-950'
+                      : 'bg-neutral-800 text-neutral-300'
+                  }`}
+                >
+                  {settings.autoAim ? 'Aktiv' : 'Aus'}
                 </button>
               </div>
 
@@ -723,6 +840,201 @@ export function HudOverlay({
           </div>
         </div>
       )}
+
+      {/* VAN CRAFTING-TABLE MODAL (PISTOLE + SCHALLDÄMPFER ZUSAMMENBAUEN) */}
+      {craftingTableOpen && (() => {
+        const hasPistol = ownedWeapons.includes('weapon-pistol');
+        const hasSuppressor = ownedWeapons.includes('item-suppressor');
+        const bothOwned = hasPistol && hasSuppressor;
+        const assembled = bothOwned && pistolSuppressed;
+
+        return (
+          <div
+            data-testid="crafting-table-modal"
+            className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-amber-500/45 bg-neutral-900 p-5 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <Wrench className="h-5 w-5 text-amber-400" />
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-white">
+                      Van Crafting-Table
+                    </h2>
+                    <p className="text-xs text-neutral-400">
+                      Waffen-Werkbank · Pistole &amp; Schalldämpfer montieren
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseCraftingTable}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 hover:text-white"
+                  aria-label="Schließen"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Clean Gunsmith Schematic Diagram */}
+              <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-950/35 p-4 flex flex-col items-center">
+                <svg
+                  viewBox="0 0 300 105"
+                  className="w-full max-w-[270px] h-24"
+                  aria-label="Pistole und Schalldämpfer Skizze"
+                >
+                  {/* Gunsmithing mat grid */}
+                  <rect
+                    x="4"
+                    y="4"
+                    width="292"
+                    height="97"
+                    rx="10"
+                    fill="none"
+                    stroke="#10b981"
+                    strokeOpacity="0.25"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 4"
+                  />
+                  {/* Pistol Silhouette */}
+                  <g opacity={hasPistol ? 1 : 0.3}>
+                    <rect x="40" y="26" width="108" height="22" rx="3" fill="#27272a" stroke="#71717a" strokeWidth="1.5" />
+                    <rect x="44" y="29" width="98" height="10" rx="2" fill="#3f3f46" />
+                    <rect x="48" y="48" width="96" height="10" rx="2" fill="#18181b" />
+                    <polygon points="48,54 78,54 68,92 38,92" fill="#18181b" stroke="#52525b" strokeWidth="1.5" />
+                    <rect x="84" y="55" width="22" height="14" rx="4" fill="none" stroke="#52525b" strokeWidth="2" />
+                    <rect x="148" y="34" width="12" height="8" rx="1" fill="#a1a1aa" />
+                    <circle cx="48" cy="24" r="2" fill="#22c55e" />
+                    <circle cx="141" cy="24" r="2" fill="#22c55e" />
+                  </g>
+                  {/* Suppressor (either attached at muzzle x=160 or lying separately at x=196) */}
+                  <g
+                    transform={assembled ? 'translate(160, 29)' : 'translate(192, 62)'}
+                    opacity={hasSuppressor ? 1 : 0.25}
+                  >
+                    <rect
+                      x="0"
+                      y="0"
+                      width="84"
+                      height="18"
+                      rx="4"
+                      fill={assembled ? '#111827' : '#1f2937'}
+                      stroke={assembled ? '#34d399' : '#f59e0b'}
+                      strokeWidth="1.8"
+                    />
+                    <line x1="12" y1="2" x2="12" y2="16" stroke="#52525b" strokeWidth="2" />
+                    <line x1="30" y1="2" x2="30" y2="16" stroke="#3f3f46" strokeWidth="1.5" />
+                    <line x1="50" y1="2" x2="50" y2="16" stroke="#3f3f46" strokeWidth="1.5" />
+                    <line x1="70" y1="2" x2="70" y2="16" stroke="#3f3f46" strokeWidth="1.5" />
+                  </g>
+                </svg>
+                <div className="mt-1 text-xs font-semibold">
+                  {assembled ? (
+                    <span className="text-emerald-300">
+                      Status: Pistole + Schalldämpfer zusammengebaut
+                    </span>
+                  ) : bothOwned ? (
+                    <span className="text-amber-300">
+                      Status: Einzelteile bereit — kann zusammengebaut werden
+                    </span>
+                  ) : (
+                    <span className="text-neutral-400">
+                      Status: Teile unvollständig (bei Viktor im Schwarzmarkt kaufen)
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Component Checklist */}
+              <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs">
+                <div
+                  className={`rounded-xl border p-3 ${
+                    hasPistol
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                      : 'border-neutral-800 bg-neutral-950/70 text-neutral-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-bold">
+                    <span>1. Pistole</span>
+                    {hasPistol ? (
+                      <Check className="h-4 w-4 text-emerald-400" />
+                    ) : (
+                      <Lock className="h-3.5 w-3.5 text-neutral-500" />
+                    )}
+                  </div>
+                  <div className="mt-1 text-[11px] opacity-85">
+                    {hasPistol
+                      ? 'Auf Werkbank bereit'
+                      : `Fehlt (Viktor $${WEAPON_SHOP_ITEMS.find((w) => w.id === 'weapon-pistol')?.price ?? 1850})`}
+                  </div>
+                </div>
+
+                <div
+                  className={`rounded-xl border p-3 ${
+                    hasSuppressor
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                      : 'border-neutral-800 bg-neutral-950/70 text-neutral-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-bold">
+                    <span>2. Schalldämpfer</span>
+                    {hasSuppressor ? (
+                      <Check className="h-4 w-4 text-emerald-400" />
+                    ) : (
+                      <Lock className="h-3.5 w-3.5 text-neutral-500" />
+                    )}
+                  </div>
+                  <div className="mt-1 text-[11px] opacity-85">
+                    {hasSuppressor
+                      ? 'Auf Werkbank bereit'
+                      : `Fehlt (Viktor $${WEAPON_SHOP_ITEMS.find((w) => w.id === 'item-suppressor')?.price ?? 850})`}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
+                {bothOwned ? (
+                  assembled ? (
+                    <button
+                      type="button"
+                      data-testid="craft-detach-btn"
+                      onClick={() => onCraftPistolSuppressor('detach')}
+                      className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-4 py-2.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30 transition-colors"
+                    >
+                      Schalldämpfer abnehmen
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="craft-assemble-btn"
+                      onClick={() => onCraftPistolSuppressor('assemble')}
+                      className="rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-bold text-neutral-950 hover:bg-emerald-400 transition-colors"
+                    >
+                      Zusammenbauen
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="rounded-lg bg-neutral-800 px-4 py-2.5 text-xs font-bold text-neutral-500 cursor-not-allowed"
+                  >
+                    Beide Teile benötigt
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onCloseCraftingTable}
+                  className="rounded-lg bg-neutral-100 px-4 py-2.5 text-xs font-semibold text-neutral-950 hover:bg-white"
+                >
+                  Schließen
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* OPERATIONSLIEGE ORGAN INVENTORY MODAL */}
       {tableModalOpen && tableNpc && (
@@ -973,17 +1285,9 @@ export function HudOverlay({
                           Aktiv
                         </span>
                       ) : item.isAttachment ? (
-                        <button
-                          type="button"
-                          onClick={onToggleSuppressor}
-                          className={`shrink-0 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                            pistolSuppressed
-                              ? 'border border-emerald-400 bg-emerald-500 text-neutral-950 hover:bg-emerald-400'
-                              : 'border border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                          }`}
-                        >
-                          {pistolSuppressed ? 'Angebaut (Abnehmen)' : 'An Pistole anbauen'}
-                        </button>
+                        <span className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 whitespace-nowrap">
+                          {pistolSuppressed ? 'Montiert (Van)' : 'Im Van-Crafting-Table'}
+                        </span>
                       ) : (
                         <button
                           type="button"

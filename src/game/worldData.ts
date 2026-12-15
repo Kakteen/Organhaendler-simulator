@@ -10,6 +10,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   jump: 'Space',
   interact: 'KeyE',
   punch: 'KeyF',
+  aim: 'KeyQ',
   map: 'KeyM',
 };
 
@@ -22,7 +23,8 @@ export const KEY_ACTION_LABELS: Record<KeyAction, string> = {
   crouch: 'Ducken',
   jump: 'Springen / Handbremse',
   interact: 'Interagieren / Van',
-  punch: 'Schlagen / Angreifen',
+  punch: 'Schlagen / Schießen',
+  aim: 'Zielen (Pistole)',
   map: 'Große Karte',
 };
 
@@ -152,11 +154,11 @@ export const SEWER_ENTRANCES = [
 ];
 
 export const ORGAN_TYPES = [
-  { typeId: 'herz', name: 'Herz', value: 420 },
-  { typeId: 'leber', name: 'Leber', value: 310 },
-  { typeId: 'niere', name: 'Niere', value: 260 },
-  { typeId: 'lunge', name: 'Lunge', value: 240 },
-  { typeId: 'magen', name: 'Magen', value: 200 },
+  { typeId: 'herz', name: 'Herz', value: 100 },
+  { typeId: 'leber', name: 'Leber', value: 80 },
+  { typeId: 'niere', name: 'Niere', value: 65 },
+  { typeId: 'lunge', name: 'Lunge', value: 55 },
+  { typeId: 'magen', name: 'Magen', value: 40 },
 ] as const;
 
 let _organSeq = 1;
@@ -179,7 +181,7 @@ export const WEAPON_SHOP_ITEMS: WeaponItem[] = [
     id: 'weapon-bat',
     name: 'Baseballschläger',
     description: 'Schwerer Alu-Schläger — 1. Schlag wirft NPCs per Ragdoll um, 2. Schlag schaltet sie aus.',
-    price: 400,
+    price: 650,
     hitsToKnockout: 2,
     range: 2.9,
     cooldown: 0.42,
@@ -189,7 +191,7 @@ export const WEAPON_SHOP_ITEMS: WeaponItem[] = [
     id: 'weapon-revolver',
     name: 'Revolver',
     description: 'Schwerer Sechsschüsser mit hoher Durchschlagskraft, aber langsamerer Schussfolge.',
-    price: 750,
+    price: 1200,
     hitsToKnockout: 1,
     range: 15.0,
     cooldown: 1.05,
@@ -200,7 +202,7 @@ export const WEAPON_SHOP_ITEMS: WeaponItem[] = [
     id: 'weapon-pistol',
     name: 'Pistole',
     description: 'Halbautomatische 9mm-Pistole — schnelle Schussfolge, laut ohne Schalldämpfer.',
-    price: 1050,
+    price: 1850,
     hitsToKnockout: 1,
     range: 17.5,
     cooldown: 0.36,
@@ -210,18 +212,19 @@ export const WEAPON_SHOP_ITEMS: WeaponItem[] = [
   {
     id: 'item-suppressor',
     name: 'Schalldämpfer',
-    description: 'Passender Aufsatz für deine Pistole — kann nach dem Kauf selbst an- und abgebaut werden.',
-    price: 450,
+    description:
+      'Passender Aufsatz für deine Pistole — erst nach dem Kauf der Pistole verfügbar und am Van Crafting-Table montierbar.',
+    price: 850,
     hitsToKnockout: 1,
     range: 18.0,
     isAttachment: true,
-    effectLabel: 'Pistolen-Aufsatz · Leiser Schuss',
+    effectLabel: 'Nach Pistole · Van Crafting-Table · Leiser Schuss',
   },
   {
     id: 'item-runners',
     name: 'Schmuggel-Sneaker',
     description: 'Leichte Sohlen für schnelleres Laufen und Sprinten durch Oakbridge.',
-    price: 300,
+    price: 450,
     hitsToKnockout: 4,
     range: 2.2,
     isGear: true,

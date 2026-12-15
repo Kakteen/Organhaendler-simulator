@@ -13,7 +13,9 @@ import { animateCharacterRig, applyRagdollPose, buildAgent47 } from '../game/cha
 import {
   applyPlayerAttackHit,
   applyVanCollisionRagdoll,
+  canAimWeapon,
   createRagdollState,
+  findAutoAimHeadTarget,
   stepRagdollPhysics,
 } from '../game/combatPhysics';
 import { buildOakbridgeWorld, WorldPedestrian } from '../game/world';
@@ -34,6 +36,7 @@ interface GameCanvasProps {
   onOpenOrganBuyer: () => void;
   onOpenWeaponDealer: () => void;
   onOpenTableInventory: () => void;
+  onOpenCraftingTable: () => void;
   onPlaceNpcOnTable: (npcName: string, organs: OrganItem[]) => void;
   onProgressChange: (progress: SavedProgress) => void;
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -45,6 +48,9 @@ const _camTarget = new THREE.Vector3();
 const _desiredCamPos = new THREE.Vector3();
 const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
+const _tmpVec = new THREE.Vector3();
+const _tmpHeadVec = new THREE.Vector3();
+const _shotDir = new THREE.Vector3();
 
 function dampAngle(current: number, target: number, lambda: number, dt: number): number {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -61,6 +67,7 @@ export function GameCanvas({
   onOpenOrganBuyer,
   onOpenWeaponDealer,
   onOpenTableInventory,
+  onOpenCraftingTable,
   onPlaceNpcOnTable,
   onProgressChange,
   onHudUpdate,
@@ -83,6 +90,8 @@ export function GameCanvas({
   onOpenWeaponDealerRef.current = onOpenWeaponDealer;
   const onOpenTableInventoryRef = useRef(onOpenTableInventory);
   onOpenTableInventoryRef.current = onOpenTableInventory;
+  const onOpenCraftingTableRef = useRef(onOpenCraftingTable);
+  onOpenCraftingTableRef.current = onOpenCraftingTable;
   const onPlaceNpcOnTableRef = useRef(onPlaceNpcOnTable);
   onPlaceNpcOnTableRef.current = onPlaceNpcOnTable;
   const onProgressRef = useRef(onProgressChange);
@@ -185,6 +194,74 @@ export function GameCanvas({
     const agent47 = buildAgent47(maxAnisotropy);
     scene.add(agent47.root);
 
+    // Pre-allocated bullet tracer, starburst muzzle flash, shock ring, smoke puffs & impact spark
+    const tracerPositions = new Float32Array(6);
+    const tracerGeo = new THREE.BufferGeometry();
+    tracerGeo.setAttribute('position', new THREE.BufferAttribute(tracerPositions, 3));
+    const tracerMat = new THREE.LineBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const tracerLine = new THREE.Line(tracerGeo, tracerMat);
+    tracerLine.visible = false;
+    tracerLine.frustumCulled = false;
+    scene.add(tracerLine);
+
+    const muzzleFlashMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.96,
+    });
+    const muzzleSpikeMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const muzzleFlashGroup = new THREE.Group();
+    const muzzleCore = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), muzzleFlashMat);
+    const muzzleSpikeH = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.055, 0.055), muzzleSpikeMat);
+    const muzzleSpikeV = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.42, 0.055), muzzleSpikeMat);
+    const muzzleSpikeFwd = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.34, 6), muzzleFlashMat);
+    muzzleSpikeFwd.rotation.x = Math.PI / 2;
+    muzzleSpikeFwd.position.z = 0.16;
+    const muzzleLight = new THREE.PointLight(0xffedd5, 0, 8.5, 1.5);
+    muzzleFlashGroup.add(muzzleCore, muzzleSpikeH, muzzleSpikeV, muzzleSpikeFwd, muzzleLight);
+    muzzleFlashGroup.visible = false;
+    scene.add(muzzleFlashGroup);
+
+    const muzzleShockMat = new THREE.MeshBasicMaterial({
+      color: 0xfef3c7,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const muzzleShockRing = new THREE.Mesh(new THREE.RingGeometry(0.07, 0.14, 16), muzzleShockMat);
+    muzzleShockRing.visible = false;
+    scene.add(muzzleShockRing);
+
+    const smokePuffGeo = new THREE.SphereGeometry(0.09, 7, 7);
+    const smokePuffs = [0, 1, 2].map(() => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xe2e8f0,
+        transparent: true,
+        opacity: 0,
+      });
+      const mesh = new THREE.Mesh(smokePuffGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      return { mesh, mat, vx: 0, vy: 0, vz: 0 };
+    });
+
+    const impactSparkMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const impactSpark = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), impactSparkMat);
+    impactSpark.visible = false;
+    scene.add(impactSpark);
+
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
@@ -203,6 +280,9 @@ export function GameCanvas({
     let carriedPed: WorldPedestrian | null = null;
     let punchAnimTimer = 0;
     let punchCooldown = 0;
+    let tracerTimer = 0;
+    let fireEffectTimer = 0;
+    let fireEffectSuppressed = false;
 
     let camYaw = Math.PI * 0.42;
     let camPitch = 0.32;
@@ -270,6 +350,18 @@ export function GameCanvas({
       if (e.code === kb.interact) inputRef.current.interactPressed = true;
       if (e.code === kb.punch) inputRef.current.punchPressed = true;
       if (e.code === kb.crouch) inputRef.current.crouch = !inputRef.current.crouch;
+      if (e.code === kb.aim) {
+        if (
+          canAimWeapon(
+            progressRef.current.equippedWeapon,
+            inVehicle,
+            inVanInterior,
+            Boolean(carriedPed),
+          )
+        ) {
+          inputRef.current.aimActive = !inputRef.current.aimActive;
+        }
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keys[e.code] = false;
@@ -298,6 +390,19 @@ export function GameCanvas({
       }
       downX = e.clientX;
       downY = e.clientY;
+      if (e.pointerType === 'mouse' && e.button === 2 && !pausedRef.current) {
+        if (
+          canAimWeapon(
+            progressRef.current.equippedWeapon,
+            inVehicle,
+            inVanInterior,
+            Boolean(carriedPed),
+          )
+        ) {
+          inputRef.current.aimActive = !inputRef.current.aimActive;
+        }
+        return;
+      }
       if (e.pointerType === 'mouse' && e.button === 0) {
         isDragging = true;
         lastMouseX = e.clientX;
@@ -313,8 +418,8 @@ export function GameCanvas({
         const sens = settingsRef.current.cameraSensitivity;
         const ySign = settingsRef.current.invertY ? -1 : 1;
         camYaw -= dx * 0.0055 * sens;
-        const minPitch = inVanInterior ? -0.85 : 0.08;
-        const maxPitch = inVanInterior ? 0.95 : 1.15;
+        const minPitch = inVanInterior ? -0.85 : inputRef.current.aimActive ? -0.35 : 0.08;
+        const maxPitch = inVanInterior ? 0.95 : inputRef.current.aimActive ? 0.72 : 1.15;
         camPitch = THREE.MathUtils.clamp(
           camPitch + dy * 0.0045 * sens * ySign,
           minPitch,
@@ -326,13 +431,17 @@ export function GameCanvas({
     const onPointerUp = (e: PointerEvent) => {
       const dragDist = Math.hypot(e.clientX - downX, e.clientY - downY);
       isDragging = false;
-      // Direct click/tap on the Operationsliege / unconscious NPC inside the First-Person Van
+      // Direct click/tap on Crafting-Table or Operationsliege inside First-Person Van
       if (inVanInterior && !pausedRef.current && dragDist < 8) {
         const rect = renderer.domElement.getBoundingClientRect();
         _ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         _ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         _raycaster.setFromCamera(_ndc, camera);
         const hits = _raycaster.intersectObjects(world.vanInteriorGroup.children, true);
+        if (hits.some((h) => h.object.userData.isCraftingTable)) {
+          onOpenCraftingTableRef.current();
+          return;
+        }
         const hitTable = hits.some((h) => h.object.userData.isTableNpc);
         if (hitTable) {
           if (hasTableNpcRef.current) {
@@ -341,8 +450,25 @@ export function GameCanvas({
             showToast('Die Operationsliege ist leer — bringe einen bewusstlosen NPC herein');
           }
         }
+      } else if (
+        !inVanInterior &&
+        !inVehicle &&
+        !pausedRef.current &&
+        e.pointerType === 'mouse' &&
+        e.button === 0 &&
+        dragDist < 6 &&
+        inputRef.current.aimActive &&
+        canAimWeapon(
+          progressRef.current.equippedWeapon,
+          inVehicle,
+          inVanInterior,
+          Boolean(carriedPed),
+        )
+      ) {
+        inputRef.current.punchPressed = true;
       }
     };
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       if (inVanInterior) return;
@@ -350,6 +476,7 @@ export function GameCanvas({
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
@@ -528,19 +655,39 @@ export function GameCanvas({
       const curSettings = settingsRef.current;
       const kb = curSettings.keyBindings;
 
-      // Sync table NPC mesh visibility with React state
+      // Sync table NPC and crafting-table prop visibility with React state
       world.tableNpcGroup.visible = hasTableNpcRef.current;
+      const ownedSet = progressRef.current.ownedWeapons;
+      const wbHasPistol = ownedSet.includes('weapon-pistol');
+      const wbHasSupp = ownedSet.includes('item-suppressor');
+      const wbMounted = wbHasPistol && wbHasSupp && progressRef.current.pistolSuppressed;
+      world.workbenchPistolGroup.visible = wbHasPistol;
+      world.workbenchSuppressorMounted.visible = wbMounted;
+      world.workbenchSuppressorLoose.visible = wbHasSupp && !wbMounted;
+
+      const aimEligibleNow = canAimWeapon(
+        progressRef.current.equippedWeapon,
+        inVehicle,
+        inVanInterior,
+        Boolean(carriedPed),
+      );
+      if (!aimEligibleNow && inp.aimActive) {
+        inp.aimActive = false;
+      }
+      const isAiming = !pausedRef.current && aimEligibleNow && inp.aimActive;
 
       const targetCamDist = inVehicle
         ? curSettings.cameraDistance + 2.4
-        : curSettings.cameraDistance;
-      camDist = THREE.MathUtils.damp(camDist, targetCamDist, 6, dt);
+        : isAiming
+          ? 2.45
+          : curSettings.cameraDistance;
+      camDist = THREE.MathUtils.damp(camDist, targetCamDist, isAiming ? 12 : 6, dt);
 
       if (inp.cameraDeltaYaw !== 0 || inp.cameraDeltaPitch !== 0) {
         const ySign = curSettings.invertY ? -1 : 1;
         camYaw += inp.cameraDeltaYaw * curSettings.cameraSensitivity;
-        const minPitch = inVanInterior ? -0.85 : 0.08;
-        const maxPitch = inVanInterior ? 0.95 : 1.15;
+        const minPitch = inVanInterior ? -0.85 : isAiming ? -0.38 : 0.08;
+        const maxPitch = inVanInterior ? 0.95 : isAiming ? 0.24 : 1.15;
         camPitch = THREE.MathUtils.clamp(
           camPitch + inp.cameraDeltaPitch * curSettings.cameraSensitivity * ySign,
           minPitch,
@@ -552,6 +699,89 @@ export function GameCanvas({
       } else if (manualLookGrace > 0) {
         manualLookGrace = Math.max(0, manualLookGrace - dt);
       }
+
+      if (tracerTimer > 0) {
+        tracerTimer = Math.max(0, tracerTimer - dt);
+        if (tracerTimer <= 0) {
+          tracerLine.visible = false;
+        } else {
+          tracerMat.opacity = (tracerTimer / 0.16) * 0.92;
+        }
+      }
+
+      if (fireEffectTimer > 0) {
+        fireEffectTimer = Math.max(0, fireEffectTimer - dt);
+        if (fireEffectTimer <= 0) {
+          muzzleFlashGroup.visible = false;
+          muzzleShockRing.visible = false;
+          impactSpark.visible = false;
+          muzzleLight.intensity = 0;
+          for (const puff of smokePuffs) puff.mesh.visible = false;
+        } else {
+          const tNorm = fireEffectTimer / 0.28;
+          const flashAlpha = Math.max(0, (fireEffectTimer - 0.14) / 0.14);
+          muzzleFlashGroup.visible = flashAlpha > 0;
+          muzzleFlashMat.opacity = flashAlpha * 0.96;
+          muzzleSpikeMat.opacity = flashAlpha * 0.9;
+          muzzleLight.intensity = flashAlpha * (fireEffectSuppressed ? 3.5 : 14);
+
+          const ringProgress = 1 - tNorm;
+          const ringMax = fireEffectSuppressed ? 1.8 : 4.2;
+          muzzleShockRing.scale.setScalar(0.8 + ringProgress * ringMax);
+          muzzleShockMat.opacity = Math.max(0, tNorm * (fireEffectSuppressed ? 0.45 : 0.85));
+
+          impactSparkMat.opacity = Math.max(0, (fireEffectTimer - 0.1) / 0.18);
+          impactSpark.scale.setScalar(0.8 + ringProgress * 1.1);
+
+          for (const puff of smokePuffs) {
+            puff.mesh.position.x += puff.vx * dt;
+            puff.mesh.position.y += puff.vy * dt;
+            puff.mesh.position.z += puff.vz * dt;
+            puff.mesh.scale.setScalar(0.9 + ringProgress * 2.1);
+            puff.mat.opacity = tNorm * (fireEffectSuppressed ? 0.38 : 0.56);
+          }
+        }
+      }
+
+      let aimTargetInSight = false;
+      let aimHeadLocked = false;
+      const findAimedPed = (range: number): WorldPedestrian | null => {
+        camera.updateMatrixWorld();
+        _ndc.set(0, 0);
+        _raycaster.setFromCamera(_ndc, camera);
+        let closestPed: WorldPedestrian | null = null;
+        let closestCamDist = Infinity;
+        for (const ped of world.pedestrians) {
+          if (
+            ped.state !== 'walking' &&
+            ped.state !== 'getting_up' &&
+            ped.state !== 'ragdoll_recover'
+          ) {
+            continue;
+          }
+          const playerDist = Math.hypot(ped.x - playerX, ped.z - playerZ);
+          if (playerDist > range) continue;
+          _tmpVec.set(ped.x, ped.y + 0.95, ped.z);
+          _tmpHeadVec.set(ped.x, ped.y + 1.62, ped.z);
+          const toPedX = _tmpVec.x - _raycaster.ray.origin.x;
+          const toPedY = _tmpVec.y - _raycaster.ray.origin.y;
+          const toPedZ = _tmpVec.z - _raycaster.ray.origin.z;
+          const fwdDist =
+            toPedX * _raycaster.ray.direction.x +
+            toPedY * _raycaster.ray.direction.y +
+            toPedZ * _raycaster.ray.direction.z;
+          if (fwdDist <= 0.6) continue;
+          const raySq = Math.min(
+            _raycaster.ray.distanceSqToPoint(_tmpVec),
+            _raycaster.ray.distanceSqToPoint(_tmpHeadVec),
+          );
+          if (raySq <= 0.65 * 0.65 && fwdDist < closestCamDist) {
+            closestPed = ped;
+            closestCamDist = fwdDist;
+          }
+        }
+        return closestPed;
+      };
 
       if (!pausedRef.current) {
         let kbX = 0;
@@ -748,7 +978,7 @@ export function GameCanvas({
             wishZ /= wishLen;
           }
 
-          const baseSpeed = isCrouching ? 3.2 : isSprinting ? 9.2 : 5.6;
+          const baseSpeed = isCrouching ? 3.2 : isAiming ? 3.6 : isSprinting ? 9.2 : 5.6;
           const moveSpeed = Math.min(wishLen, 1) * baseSpeed * speedMult;
           const vx = wishLen > 0.01 ? (wishX / (wishLen || 1)) * moveSpeed : 0;
           const vz = wishLen > 0.01 ? (wishZ / (wishLen || 1)) * moveSpeed : 0;
@@ -762,22 +992,28 @@ export function GameCanvas({
             playerZ = nextZ;
           }
 
-          if (moveSpeed > 0.25) {
-            const targetYaw = Math.atan2(vx, vz);
-            playerYaw = dampAngle(playerYaw, targetYaw, 14, dt);
+          if (isAiming) {
+            playerYaw = dampAngle(playerYaw, camYaw, 20, dt);
+          }
 
-            if (curSettings.autoFollowCamera && !isDragging && manualLookGrace <= 0) {
-              const strictlyBackward = moveY < -0.35 && Math.abs(moveX) < 0.2;
-              if (!strictlyBackward) {
-                const followLambda = moveY > 0.15 ? 4.4 : 2.3;
-                camYaw = dampAngle(camYaw, playerYaw, followLambda, dt);
+          if (moveSpeed > 0.25) {
+            if (!isAiming) {
+              const targetYaw = Math.atan2(vx, vz);
+              playerYaw = dampAngle(playerYaw, targetYaw, 14, dt);
+
+              if (curSettings.autoFollowCamera && !isDragging && manualLookGrace <= 0) {
+                const strictlyBackward = moveY < -0.35 && Math.abs(moveX) < 0.2;
+                if (!strictlyBackward) {
+                  const followLambda = moveY > 0.15 ? 4.4 : 2.3;
+                  camYaw = dampAngle(camYaw, playerYaw, followLambda, dt);
+                }
               }
             }
 
             stepTimer += dt * (isSprinting ? 2.8 : isCrouching ? 1.4 : 2.0);
             if (stepTimer >= 1 && isGrounded) {
               stepTimer = 0;
-              soundEngine.playFootstep(isSprinting, isCrouching, isUnderground);
+              soundEngine.playFootstep(isSprinting && !isAiming, isCrouching, isUnderground);
             }
           }
 
@@ -795,6 +1031,41 @@ export function GameCanvas({
             playerY = groundH;
             playerVelY = 0;
             isGrounded = true;
+          }
+
+          // Auto-Aim Head-Lock & Crosshair sight check while aiming
+          if (isAiming) {
+            const aimedDef = equippedWeapon
+              ? WEAPON_SHOP_ITEMS.find((w) => w.id === equippedWeapon)
+              : undefined;
+            const aimRange = aimedDef?.range ?? 17.5;
+
+            if (curSettings.autoAim && !isDragging && manualLookGrace <= 0.15) {
+              camera.updateMatrixWorld();
+              _ndc.set(0, 0);
+              _raycaster.setFromCamera(_ndc, camera);
+              const offRightX = -Math.cos(camYaw) * 0.72;
+              const offRightZ = Math.sin(camYaw) * 0.72;
+              const headLock = findAutoAimHeadTarget(
+                _raycaster.ray.origin,
+                _raycaster.ray.direction,
+                { x: playerX, y: playerY, z: playerZ },
+                { x: playerX + offRightX, y: playerY + 1.5, z: playerZ + offRightZ },
+                aimRange,
+                world.pedestrians,
+              );
+              if (headLock) {
+                camYaw = dampAngle(camYaw, headLock.targetYaw, 18, dt);
+                camPitch = THREE.MathUtils.damp(camPitch, headLock.targetPitch, 18, dt);
+                playerYaw = dampAngle(playerYaw, camYaw, 22, dt);
+                aimHeadLocked = true;
+                aimTargetInSight = true;
+              }
+            }
+
+            if (!aimTargetInSight) {
+              aimTargetInSight = Boolean(findAimedPed(aimRange));
+            }
           }
 
           // Handle Punch / Weapon Attack on Surface
@@ -829,23 +1100,125 @@ export function GameCanvas({
               let bestPed: WorldPedestrian | null = null;
               let bestDist = Infinity;
 
-              for (const ped of world.pedestrians) {
-                if (
-                  ped.state !== 'walking' &&
-                  ped.state !== 'getting_up' &&
-                  ped.state !== 'ragdoll_recover'
-                ) {
-                  continue;
+              if (isAiming && isRanged) {
+                bestPed = findAimedPed(range);
+              } else {
+                for (const ped of world.pedestrians) {
+                  if (
+                    ped.state !== 'walking' &&
+                    ped.state !== 'getting_up' &&
+                    ped.state !== 'ragdoll_recover'
+                  ) {
+                    continue;
+                  }
+                  const pdx = ped.x - playerX;
+                  const pdz = ped.z - playerZ;
+                  const dist = Math.hypot(pdx, pdz);
+                  if (dist > range) continue;
+                  const dot = dist > 0.05 ? (pdx / dist) * fX + (pdz / dist) * fZ : 1;
+                  if (dot > (isRanged ? 0.8 : 0.15) && dist < bestDist) {
+                    bestPed = ped;
+                    bestDist = dist;
+                  }
                 }
-                const pdx = ped.x - playerX;
-                const pdz = ped.z - playerZ;
-                const dist = Math.hypot(pdx, pdz);
-                if (dist > range) continue;
-                const dot = dist > 0.05 ? (pdx / dist) * fX + (pdz / dist) * fZ : 1;
-                if (dot > (isRanged ? 0.8 : 0.15) && dist < bestDist) {
-                  bestPed = ped;
-                  bestDist = dist;
+              }
+
+              if (isRanged) {
+                tracerTimer = 0.16;
+                fireEffectTimer = 0.28;
+                fireEffectSuppressed = pistolHasSuppressor;
+
+                const muzzleX = playerX + fX * 0.82 - Math.cos(playerYaw) * 0.42;
+                const muzzleY = playerY + (isCrouching ? 1.08 : 1.38);
+                const muzzleZ = playerZ + fZ * 0.82 + Math.sin(playerYaw) * 0.42;
+                tracerPositions[0] = muzzleX;
+                tracerPositions[1] = muzzleY;
+                tracerPositions[2] = muzzleZ;
+                if (bestPed) {
+                  tracerPositions[3] = bestPed.x;
+                  tracerPositions[4] = bestPed.y + (aimHeadLocked ? 1.62 : 1.15);
+                  tracerPositions[5] = bestPed.z;
+                } else if (isAiming) {
+                  tracerPositions[3] = _raycaster.ray.origin.x + _raycaster.ray.direction.x * range;
+                  tracerPositions[4] = _raycaster.ray.origin.y + _raycaster.ray.direction.y * range;
+                  tracerPositions[5] = _raycaster.ray.origin.z + _raycaster.ray.direction.z * range;
+                } else {
+                  tracerPositions[3] = muzzleX + fX * range;
+                  tracerPositions[4] = muzzleY;
+                  tracerPositions[5] = muzzleZ + fZ * range;
                 }
+                tracerGeo.attributes.position.needsUpdate = true;
+                tracerLine.visible = true;
+
+                _shotDir
+                  .set(
+                    tracerPositions[3] - muzzleX,
+                    tracerPositions[4] - muzzleY,
+                    tracerPositions[5] - muzzleZ,
+                  )
+                  .normalize();
+
+                const flashScale = pistolHasSuppressor
+                  ? 0.42
+                  : equippedWeapon === 'weapon-revolver'
+                    ? 1.25
+                    : 1.0;
+                muzzleFlashMat.color.setHex(pistolHasSuppressor ? 0xbae6fd : 0xfef08a);
+                muzzleSpikeMat.color.setHex(pistolHasSuppressor ? 0x7dd3fc : 0xf97316);
+                muzzleFlashGroup.position.set(muzzleX, muzzleY, muzzleZ);
+                muzzleFlashGroup.lookAt(
+                  muzzleX + _shotDir.x,
+                  muzzleY + _shotDir.y,
+                  muzzleZ + _shotDir.z,
+                );
+                muzzleFlashGroup.scale.setScalar(flashScale);
+                muzzleFlashGroup.rotation.z = Math.random() * Math.PI;
+                muzzleFlashGroup.visible = true;
+
+                muzzleShockRing.position.set(
+                  muzzleX + _shotDir.x * 0.12,
+                  muzzleY + _shotDir.y * 0.12,
+                  muzzleZ + _shotDir.z * 0.12,
+                );
+                muzzleShockRing.lookAt(
+                  muzzleX + _shotDir.x * 2,
+                  muzzleY + _shotDir.y * 2,
+                  muzzleZ + _shotDir.z * 2,
+                );
+                muzzleShockRing.scale.setScalar(0.8);
+                muzzleShockRing.visible = true;
+
+                smokePuffs.forEach((puff, idx) => {
+                  const spread = (idx - 1) * 0.45;
+                  puff.mesh.position.set(
+                    muzzleX + _shotDir.x * (0.14 + idx * 0.08),
+                    muzzleY + _shotDir.y * (0.14 + idx * 0.08),
+                    muzzleZ + _shotDir.z * (0.14 + idx * 0.08),
+                  );
+                  puff.vx = _shotDir.x * (1.2 + idx * 0.4) - _shotDir.z * spread;
+                  puff.vy = 0.45 + idx * 0.2;
+                  puff.vz = _shotDir.z * (1.2 + idx * 0.4) + _shotDir.x * spread;
+                  puff.mesh.scale.setScalar(0.9);
+                  puff.mesh.visible = true;
+                });
+
+                if (bestPed) {
+                  impactSpark.position.set(
+                    tracerPositions[3],
+                    tracerPositions[4],
+                    tracerPositions[5],
+                  );
+                  impactSpark.visible = true;
+                } else {
+                  impactSpark.visible = false;
+                }
+
+                // Subtle recoil kick on camera pitch when firing
+                camPitch = THREE.MathUtils.clamp(
+                  camPitch - (pistolHasSuppressor ? 0.008 : 0.024),
+                  isAiming ? -0.38 : 0.08,
+                  isAiming ? 0.24 : 1.15,
+                );
               }
 
               if (bestPed) {
@@ -894,6 +1267,7 @@ export function GameCanvas({
             Boolean(carriedPed),
             equippedWeapon,
             pistolSuppressedActive,
+            isAiming,
           );
 
           // Update Carried Unconscious NPC over Agent 47's shoulder
@@ -1146,7 +1520,8 @@ export function GameCanvas({
         let closestDist = Infinity;
 
         if (inVanInterior) {
-          const dTable = Math.hypot(playerX - 0, playerZ - -0.45);
+          const dTable = Math.hypot(playerX - -0.24, playerZ - 0.05);
+          const dCraft = Math.hypot(playerX - 0.35, playerZ - -1.9);
           const dDoor = Math.hypot(playerX - 0, playerZ - 2.55);
           if (hasTableNpcRef.current && dTable <= 1.85) {
             closest = {
@@ -1155,10 +1530,22 @@ export function GameCanvas({
               title: 'Operationsliege öffnen',
               subtitle: 'NPC auf der Liege anklicken oder Taste drücken',
               district: currentDistrict.id,
-              x: 0,
+              x: -0.24,
               y: -32,
-              z: -0.45,
+              z: 0.05,
               radius: 1.85,
+            };
+          } else if (dCraft <= 1.75) {
+            closest = {
+              id: 'van-craft',
+              type: 'van_craft',
+              title: 'Crafting-Table öffnen',
+              subtitle: 'Pistole & Schalldämpfer zusammenbauen',
+              district: currentDistrict.id,
+              x: 0.25,
+              y: -32,
+              z: -2.38,
+              radius: 1.75,
             };
           } else if (dDoor <= 1.65) {
             closest = {
@@ -1318,6 +1705,8 @@ export function GameCanvas({
           } else if (closest) {
             if (closest.type === 'van_table') {
               onOpenTableInventoryRef.current();
+            } else if (closest.type === 'van_craft') {
+              onOpenCraftingTableRef.current();
             } else if (closest.type === 'van_exit') {
               const rearOutX = van.x - Math.sin(van.yaw) * 3.25;
               const rearOutZ = van.z - Math.cos(van.yaw) * 3.25;
@@ -1341,7 +1730,7 @@ export function GameCanvas({
                 world.tableNpcGroup.visible = true;
                 showToast('NPC auf die Operationsliege gelegt — klicke ihn an');
               } else {
-                showToast('Laderaum betreten — klicke auf die Liege oder schau dich um');
+                showToast('Laderaum betreten — klicke auf Liege oder Crafting-Table');
               }
               setEnvironmentLayer('van_interior');
               playerX = 0;
@@ -1470,15 +1859,20 @@ export function GameCanvas({
                       ? 'van'
                       : closest.type === 'van_table'
                         ? 'table'
-                        : closest.type === 'npc_knocked'
-                          ? 'npc'
-                          : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
-                            ? 'vendor'
-                            : 'sewer',
+                        : closest.type === 'van_craft'
+                          ? 'craft'
+                          : closest.type === 'npc_knocked'
+                            ? 'npc'
+                            : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
+                              ? 'vendor'
+                              : 'sewer',
                 }
               : null,
             isCrouching,
             isSprinting,
+            isAiming,
+            aimTargetInSight,
+            aimHeadLocked,
             playerX: inVanInterior ? van.x : playerX,
             playerZ: inVanInterior ? van.z : playerZ,
             playerYaw,
@@ -1500,7 +1894,14 @@ export function GameCanvas({
         }
       }
 
-      // Camera Update: First-Person inside Van Interior, Third-Person Orbit outside
+      // Smooth FOV transition for over-the-shoulder aiming
+      const targetFov = isAiming ? 42 : 58;
+      if (Math.abs(camera.fov - targetFov) > 0.02) {
+        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 12, dt);
+        camera.updateProjectionMatrix();
+      }
+
+      // Camera Update: First-Person inside Van Interior, Third-Person Orbit / Over-Shoulder Aim outside
       if (inVanInterior) {
         const eyeY = playerY + 1.64;
         camera.position.set(playerX, eyeY, playerZ);
@@ -1512,28 +1913,47 @@ export function GameCanvas({
         );
         camera.lookAt(_camTarget);
       } else {
-        const effectiveDist = isUnderground ? Math.min(camDist, 4.4) : camDist;
-        const effectivePitch = isUnderground ? Math.min(camPitch, 0.38) : camPitch;
+        const effectiveDist = isUnderground
+          ? Math.min(camDist, 4.4)
+          : isAiming
+            ? 2.15
+            : camDist;
+        const effectivePitch = isUnderground
+          ? Math.min(camPitch, 0.38)
+          : isAiming
+            ? THREE.MathUtils.clamp(camPitch, -0.38, 0.24)
+            : camPitch;
         const horiz = Math.cos(effectivePitch) * effectiveDist;
         const vert = Math.sin(effectivePitch) * effectiveDist;
-        const targetHeight = inVehicle ? 1.85 : inputRef.current.crouch ? 1.15 : 1.48;
-        _camTarget.set(playerX, playerY + targetHeight, playerZ);
-        const rawCamY = playerY + (inVehicle ? 1.75 : 1.35) + vert;
+
+        const shoulderOffset = isAiming ? 0.72 : 0;
+        const offRightX = -Math.cos(camYaw) * shoulderOffset;
+        const offRightZ = Math.sin(camYaw) * shoulderOffset;
+
+        const targetHeight = inVehicle
+          ? 1.85
+          : inputRef.current.crouch
+            ? 1.15
+            : isAiming
+              ? 1.5
+              : 1.48;
+        _camTarget.set(playerX + offRightX, playerY + targetHeight, playerZ + offRightZ);
+        const rawCamY = playerY + (inVehicle ? 1.75 : isAiming ? 1.48 : 1.35) + vert;
         const clampedCamY = isUnderground
           ? THREE.MathUtils.clamp(rawCamY, -13.2, -10.2)
           : Math.max(world.groundHeightAt(playerX, playerZ, false) + 0.65, rawCamY);
 
         _desiredCamPos.set(
-          playerX - Math.sin(camYaw) * horiz,
+          playerX + offRightX - Math.sin(camYaw) * horiz,
           clampedCamY,
-          playerZ - Math.cos(camYaw) * horiz,
+          playerZ + offRightZ - Math.cos(camYaw) * horiz,
         );
 
         if (!cameraSnapped) {
           camera.position.copy(_desiredCamPos);
           cameraSnapped = true;
         } else {
-          camera.position.lerp(_desiredCamPos, 1 - Math.exp(-14 * dt));
+          camera.position.lerp(_desiredCamPos, 1 - Math.exp(-(isAiming ? 18 : 14) * dt));
         }
         camera.lookAt(_camTarget);
       }
@@ -1561,6 +1981,7 @@ export function GameCanvas({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('wheel', onWheel);

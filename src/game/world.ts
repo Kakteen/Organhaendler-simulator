@@ -8,7 +8,7 @@ import {
   createSidewalkTexture,
   createSignTexture,
 } from './textures';
-import { buildNPC, CharacterRig } from './character';
+import { buildNPC, buildPistolModel, CharacterRig } from './character';
 import {
   createRagdollState,
   PedestrianState,
@@ -80,6 +80,9 @@ export interface BuiltWorld {
   trafficCars: WorldTrafficCar[];
   playerVan: PlayerVanRig;
   tableNpcGroup: THREE.Group;
+  workbenchPistolGroup: THREE.Group;
+  workbenchSuppressorMounted: THREE.Object3D;
+  workbenchSuppressorLoose: THREE.Object3D;
   boatMesh: THREE.Group;
   sewerBeacons: THREE.Mesh[];
   groundHeightAt: (x: number, z: number, underground: boolean, vanInterior?: boolean) => number;
@@ -2569,10 +2572,10 @@ export function buildOakbridgeWorld(
 
   // Bulkhead cab window at front
   const cabWindow = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 0.48, 0.08),
+    new THREE.BoxGeometry(1.1, 0.36, 0.08),
     new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.8 }),
   );
-  cabWindow.position.set(0, VY + 1.65, -2.84);
+  cabWindow.position.set(0, VY + 1.94, -2.84);
 
   // Ribbed interior wall struts
   for (let rz = -2.2; rz <= 2.2; rz += 1.1) {
@@ -2612,7 +2615,7 @@ export function buildOakbridgeWorld(
 
   // --- CENTRAL OPERATING TABLE ("Operationsliege") ---
   const opTable = new THREE.Group();
-  opTable.position.set(0, VY, -0.45);
+  opTable.position.set(-0.24, VY, 0.05);
   [
     [-0.38, -0.85],
     [0.38, -0.85],
@@ -2654,7 +2657,7 @@ export function buildOakbridgeWorld(
 
   // Lying NPC placeholder on the operating table (shown when an NPC is placed on it)
   const tableNpcGroup = new THREE.Group();
-  tableNpcGroup.position.set(0, VY + 1.06, -0.45);
+  tableNpcGroup.position.set(-0.24, VY + 1.06, 0.05);
   const tableNpcDummy = buildNPC(
     {
       skinHex: '#f1c7a4',
@@ -2678,37 +2681,155 @@ export function buildOakbridgeWorld(
   tablePad.userData.isTableNpc = true;
   tableFrame.userData.isTableNpc = true;
 
+  // --- WAFFEN-WERKBANK / CRAFTING-TABLE (Front wall inside Van Rear) ---
+  const craftBench = new THREE.Group();
+  craftBench.position.set(0.25, VY, -2.38);
+
+  const benchFrameMat = new THREE.MeshStandardMaterial({
+    color: 0x1e2228,
+    roughness: 0.45,
+    metalness: 0.65,
+  });
+  const benchOakMat = new THREE.MeshStandardMaterial({
+    color: 0x9a6b3e,
+    roughness: 0.72,
+    metalness: 0.05,
+  });
+  const gunMatSurface = new THREE.MeshStandardMaterial({
+    color: 0x14532d,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+
+  // 4 steel workbench legs + lower shelf
+  [
+    [-0.66, -0.26],
+    [0.66, -0.26],
+    [-0.66, 0.26],
+    [0.66, 0.26],
+  ].forEach(([lx, lz]) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.86, 0.06), benchFrameMat);
+    leg.position.set(lx, 0.43, lz);
+    craftBench.add(leg);
+  });
+  const lowerShelf = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.04, 0.54), benchFrameMat);
+  lowerShelf.position.set(0, 0.24, 0);
+  const benchAmmoBox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 0.2, 0.22),
+    new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.7 }),
+  );
+  benchAmmoBox.position.set(0.38, 0.36, 0.02);
+
+  // Heavy butcher-block top & tactical green gunsmithing mat
+  const benchTop = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.08, 0.64), benchOakMat);
+  benchTop.position.set(0, 0.89, 0);
+  const gunsmithMat = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.016, 0.44), gunMatSurface);
+  gunsmithMat.position.set(0.06, 0.938, 0.02);
+
+  // Bench vise (Schraubstock) clamped to left side of workbench
+  const viseBase = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.18), toolRedMat);
+  viseBase.position.set(-0.56, 0.97, 0.14);
+  const viseJaw = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.05), toolSteelMat);
+  viseJaw.position.set(-0.56, 1.03, 0.18);
+
+  // Warm amber overhead workbench lamp & sign plaque on front bulkhead
+  const craftLampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.62, 8), benchFrameMat);
+  craftLampPost.position.set(0.68, 1.23, -0.22);
+  const craftLampShade = new THREE.Mesh(
+    new THREE.ConeGeometry(0.13, 0.12, 12),
+    new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.45 }),
+  );
+  craftLampShade.position.set(0.58, 1.5, -0.1);
+  craftLampShade.rotation.z = 0.22;
+  const craftLight = new THREE.PointLight(0xfde68a, 7, 3.8, 1.5);
+  craftLight.position.set(0.15, 1.42, 0.0);
+
+  const craftBackboard = new THREE.Mesh(
+    new THREE.BoxGeometry(1.42, 0.74, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.78 }),
+  );
+  craftBackboard.position.set(0, 1.29, -0.39);
+
+  const craftSignTex = createSignTexture(
+    'CRAFTING-TABLE',
+    '#0f172a',
+    '#fef08a',
+    '#f59e0b',
+    anisotropy,
+  );
+  const craftSign = new THREE.Mesh(
+    new THREE.BoxGeometry(1.06, 0.26, 0.04),
+    new THREE.MeshStandardMaterial({
+      map: craftSignTex,
+      emissive: 0x451a03,
+      emissiveIntensity: 0.45,
+    }),
+  );
+  craftSign.position.set(-0.08, 1.44, -0.35);
+
+  // Live 3D Pistol + Suppressor display props resting flat on the green gunsmithing mat
+  const { pistol: wbPistol, suppressor: wbSuppMounted } = buildPistolModel();
+  wbPistol.scale.setScalar(1.55);
+  wbPistol.rotation.set(0, 0, Math.PI / 2);
+  wbPistol.position.set(0.1, 0.99, 0.04);
+
+  const { suppressor: wbSuppLoose } = buildPistolModel();
+  wbSuppLoose.scale.setScalar(1.55);
+  wbSuppLoose.visible = true;
+  wbSuppLoose.rotation.set(0, 0, Math.PI / 2);
+  wbSuppLoose.position.set(-0.22, 0.99, -0.09);
+
+  craftBench.add(
+    lowerShelf,
+    benchAmmoBox,
+    benchTop,
+    gunsmithMat,
+    viseBase,
+    viseJaw,
+    craftLampPost,
+    craftLampShade,
+    craftLight,
+    craftBackboard,
+    craftSign,
+    wbPistol,
+    wbSuppLoose,
+  );
+  craftBench.traverse((obj) => {
+    obj.userData.isCraftingTable = true;
+  });
+  vanInteriorGroup.add(craftBench);
+
   // --- HANDWERKER-WERKZEUGE AN DEN WÄNDEN (Pegboards + Tools) ---
   const buildToolWall = (wx: number, dir: 1 | -1) => {
     const board = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.95, 2.6), pegboardMat);
-    board.position.set(wx, VY + 1.48, -0.35);
+    board.position.set(wx, VY + 1.48, -0.2);
     vanInteriorGroup.add(board);
 
     const tx = wx + dir * 0.06;
 
     // 1. Big Wrench (Schraubenschlüssel)
     const wrenchShaft = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.06), toolSteelMat);
-    wrenchShaft.position.set(tx, VY + 1.52, -1.2);
+    wrenchShaft.position.set(tx, VY + 1.52, -1.05);
     const wrenchJaw = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.11, 0.14), toolSteelMat);
-    wrenchJaw.position.set(tx, VY + 1.74, -1.2);
+    wrenchJaw.position.set(tx, VY + 1.74, -1.05);
     vanInteriorGroup.add(wrenchShaft, wrenchJaw);
 
     // 2. Hammer
     const hammerHandle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.44, 0.05), woodDeckMat);
-    hammerHandle.position.set(tx, VY + 1.48, -0.75);
+    hammerHandle.position.set(tx, VY + 1.48, -0.6);
     const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 0.22), toolSteelMat);
-    hammerHead.position.set(tx, VY + 1.72, -0.75);
+    hammerHead.position.set(tx, VY + 1.72, -0.6);
     vanInteriorGroup.add(hammerHandle, hammerHead);
 
     // 3. Hand Saw (Fuchsschwanz-Säge)
     const sawBlade = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.56, 0.16), toolSteelMat);
-    sawBlade.position.set(tx, VY + 1.44, -0.2);
+    sawBlade.position.set(tx, VY + 1.44, -0.05);
     const sawGrip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.16, 0.18), toolRedMat);
-    sawGrip.position.set(tx, VY + 1.78, -0.2);
+    sawGrip.position.set(tx, VY + 1.78, -0.05);
     vanInteriorGroup.add(sawBlade, sawGrip);
 
     // 4. Screwdrivers (Schraubendreher)
-    [0.28, 0.48].forEach((sz, idx) => {
+    [0.43, 0.63].forEach((sz, idx) => {
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.28, 8), toolSteelMat);
       shaft.position.set(tx, VY + 1.42, sz);
       const grip = new THREE.Mesh(
@@ -2721,13 +2842,13 @@ export function buildOakbridgeWorld(
 
     // 5. Pliers (Zange)
     const pGripL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.03), toolRedMat);
-    pGripL.position.set(tx, VY + 1.45, 0.78);
+    pGripL.position.set(tx, VY + 1.45, 0.93);
     pGripL.rotation.x = 0.18;
     const pGripR = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.03), toolRedMat);
-    pGripR.position.set(tx, VY + 1.45, 0.85);
+    pGripR.position.set(tx, VY + 1.45, 1.0);
     pGripR.rotation.x = -0.18;
     const pHead = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.12, 0.09), toolSteelMat);
-    pHead.position.set(tx, VY + 1.62, 0.815);
+    pHead.position.set(tx, VY + 1.62, 0.965);
     vanInteriorGroup.add(pGripL, pGripR, pHead);
   };
 
@@ -2735,18 +2856,20 @@ export function buildOakbridgeWorld(
   buildToolWall(1.55, -1);
 
   // Red craftsman toolbox on the van floor front-left
-  const toolBox = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.34, 0.72), toolRedMat);
-  toolBox.position.set(-1.26, VY + 0.17, -2.2);
+  const toolBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.66), toolRedMat);
+  toolBox.position.set(-1.16, VY + 0.17, -2.34);
   vanInteriorGroup.add(toolBox);
 
-  // Colliders inside Van Interior (keep player inside narrow walls & around operating table)
+  // Colliders inside Van Interior (keep player inside narrow walls, around operating table & crafting bench)
   vanInteriorColliders.push(
     { minX: -2.0, maxX: -1.42, minZ: -3.2, maxZ: 3.2, maxY: -28 },
     { minX: 1.42, maxX: 2.0, minZ: -3.2, maxZ: 3.2, maxY: -28 },
     { minX: -2.0, maxX: 2.0, minZ: -3.2, maxZ: -2.65, maxY: -28 },
     { minX: -2.0, maxX: 2.0, minZ: 2.65, maxZ: 3.2, maxY: -28 },
-    // Operating table collider in the middle
-    { minX: -0.58, maxX: 0.58, minZ: -1.62, maxZ: 0.72, maxY: -28 },
+    // Operating table collider (shifted slightly left so right aisle reaches the Crafting-Table)
+    { minX: -0.78, maxX: 0.26, minZ: -1.12, maxZ: 1.22, maxY: -28 },
+    // Crafting-Table collider at the front wall
+    { minX: -0.52, maxX: 1.02, minZ: -2.74, maxZ: -2.0, maxY: -28 },
   );
 
   vanInteriorGroup.visible = false;
@@ -2760,6 +2883,9 @@ export function buildOakbridgeWorld(
     trafficCars,
     playerVan,
     tableNpcGroup,
+    workbenchPistolGroup: wbPistol,
+    workbenchSuppressorMounted: wbSuppMounted,
+    workbenchSuppressorLoose: wbSuppLoose,
     boatMesh,
     sewerBeacons,
     groundHeightAt,

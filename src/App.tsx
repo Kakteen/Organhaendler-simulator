@@ -3,6 +3,7 @@ import { GameCanvas } from './components/GameCanvas';
 import { HudOverlay } from './components/HudOverlay';
 import { LargeMapModal } from './components/Minimap';
 import { TouchControls } from './components/TouchControls';
+import { canAimWeapon, craftPistolWithSuppressor } from './game/combatPhysics';
 import {
   DEFAULT_KEY_BINDINGS,
   DISTRICTS,
@@ -36,6 +37,7 @@ const DEFAULT_SETTINGS: ControlSettings = {
   touchMode: 'auto',
   cameraSensitivity: 1.0,
   autoFollowCamera: true,
+  autoAim: true,
   invertY: false,
   cameraDistance: 6.2,
   muted: false,
@@ -87,6 +89,7 @@ function loadSettings(): ControlSettings {
         typeof p.cameraSensitivity === 'number' ? p.cameraSensitivity : 1.0,
       autoFollowCamera:
         typeof p.autoFollowCamera === 'boolean' ? p.autoFollowCamera : true,
+      autoAim: typeof p.autoAim === 'boolean' ? p.autoAim : true,
       invertY: typeof p.invertY === 'boolean' ? p.invertY : false,
       cameraDistance: typeof p.cameraDistance === 'number' ? p.cameraDistance : 6.2,
       muted: typeof p.muted === 'boolean' ? p.muted : false,
@@ -113,6 +116,7 @@ export default function App() {
   const [organBuyerOpen, setOrganBuyerOpen] = useState(false);
   const [weaponDealerOpen, setWeaponDealerOpen] = useState(false);
   const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [craftingTableOpen, setCraftingTableOpen] = useState(false);
   const [tableNpc, setTableNpc] = useState<{ name: string; organs: OrganItem[] } | null>(null);
 
   const [isTouchDevice] = useState<boolean>(() => {
@@ -137,6 +141,7 @@ export default function App() {
     sprint: false,
     crouch: false,
     brake: false,
+    aimActive: false,
     jumpPressed: false,
     interactPressed: false,
     punchPressed: false,
@@ -164,6 +169,9 @@ export default function App() {
     nearbyPrompt: null,
     isCrouching: false,
     isSprinting: false,
+    isAiming: false,
+    aimTargetInSight: false,
+    aimHeadLocked: false,
     playerX: -120,
     playerZ: 116,
     playerYaw: Math.PI * 0.42,
@@ -223,11 +231,13 @@ export default function App() {
         setOrganBuyerOpen(false);
         setWeaponDealerOpen(false);
         setTableModalOpen(false);
+        setCraftingTableOpen(false);
         setLargeMapOpen((v) => !v);
       } else if (e.code === 'Escape') {
         if (largeMapOpen) setLargeMapOpen(false);
         else if (organBuyerOpen) setOrganBuyerOpen(false);
         else if (weaponDealerOpen) setWeaponDealerOpen(false);
+        else if (craftingTableOpen) setCraftingTableOpen(false);
         else if (tableModalOpen) {
           setTableModalOpen(false);
           if (tableNpc && tableNpc.organs.length === 0) setTableNpc(null);
@@ -240,6 +250,7 @@ export default function App() {
         !organBuyerOpen &&
         !weaponDealerOpen &&
         !tableModalOpen &&
+        !craftingTableOpen &&
         !hud.inVehicle &&
         !hud.inVanInterior
       ) {
@@ -253,19 +264,11 @@ export default function App() {
           const targetId = slotMap[e.code];
           setSavedProgress((prev) => {
             if (targetId !== null && !prev.ownedWeapons.includes(targetId)) return prev;
-            soundEngine.playDoorLatch();
-            return { ...prev, equippedWeapon: targetId };
-          });
-        } else if (e.code === 'Digit5') {
-          setSavedProgress((prev) => {
-            if (
-              !prev.ownedWeapons.includes('weapon-pistol') ||
-              !prev.ownedWeapons.includes('item-suppressor')
-            ) {
-              return prev;
+            if (!canAimWeapon(targetId, hud.inVehicle, hud.inVanInterior, hud.carryingNpc)) {
+              inputRef.current.aimActive = false;
             }
             soundEngine.playDoorLatch();
-            return { ...prev, pistolSuppressed: !prev.pistolSuppressed };
+            return { ...prev, equippedWeapon: targetId };
           });
         }
       }
@@ -280,10 +283,12 @@ export default function App() {
     organBuyerOpen,
     weaponDealerOpen,
     tableModalOpen,
+    craftingTableOpen,
     tableNpc,
     settings.keyBindings.map,
     hud.inVehicle,
     hud.inVanInterior,
+    hud.carryingNpc,
   ]);
 
   const handlePlaceNpcOnTable = useCallback((npcName: string, organs: OrganItem[]) => {
@@ -382,10 +387,14 @@ export default function App() {
   const handleToggleEquipWeapon = useCallback((weaponId: string) => {
     setSavedProgress((prev) => {
       if (!prev.ownedWeapons.includes(weaponId)) return prev;
+      const nextEq = prev.equippedWeapon === weaponId ? null : weaponId;
+      if (nextEq !== 'weapon-pistol' && nextEq !== 'weapon-revolver') {
+        inputRef.current.aimActive = false;
+      }
       soundEngine.playDoorLatch();
       return {
         ...prev,
-        equippedWeapon: prev.equippedWeapon === weaponId ? null : weaponId,
+        equippedWeapon: nextEq,
       };
     });
   }, []);
@@ -394,6 +403,9 @@ export default function App() {
     setSavedProgress((prev) => {
       if (weaponId !== null && !prev.ownedWeapons.includes(weaponId)) return prev;
       if (prev.equippedWeapon === weaponId) return prev;
+      if (weaponId !== 'weapon-pistol' && weaponId !== 'weapon-revolver') {
+        inputRef.current.aimActive = false;
+      }
       soundEngine.playDoorLatch();
       return {
         ...prev,
@@ -402,21 +414,36 @@ export default function App() {
     });
   }, []);
 
-  const handleToggleSuppressor = useCallback(() => {
+  const handleCraftPistolSuppressor = useCallback((action: 'assemble' | 'detach') => {
     setSavedProgress((prev) => {
-      if (
-        !prev.ownedWeapons.includes('weapon-pistol') ||
-        !prev.ownedWeapons.includes('item-suppressor')
-      ) {
-        return prev;
-      }
+      const res = craftPistolWithSuppressor(prev.ownedWeapons, prev.pistolSuppressed, action);
+      if (!res.ok) return prev;
       soundEngine.playDoorLatch();
+      soundEngine.playPickup();
       return {
         ...prev,
-        pistolSuppressed: !prev.pistolSuppressed,
+        pistolSuppressed: res.pistolSuppressed,
       };
     });
   }, []);
+
+  const handleToggleAim = useCallback(() => {
+    if (
+      !canAimWeapon(
+        savedProgress.equippedWeapon,
+        hud.inVehicle,
+        hud.inVanInterior,
+        hud.carryingNpc,
+      )
+    ) {
+      inputRef.current.aimActive = false;
+      return;
+    }
+    const next = !inputRef.current.aimActive;
+    inputRef.current.aimActive = next;
+    soundEngine.playDoorLatch();
+    setHud((prev) => ({ ...prev, isAiming: next }));
+  }, [savedProgress.equippedWeapon, hud.inVehicle, hud.inVanInterior, hud.carryingNpc]);
 
   const handleResetSave = useCallback(() => {
     localStorage.removeItem(SAVE_KEY);
@@ -427,7 +454,12 @@ export default function App() {
   }, []);
 
   const anyModalOpen =
-    largeMapOpen || settingsOpen || organBuyerOpen || weaponDealerOpen || tableModalOpen;
+    largeMapOpen ||
+    settingsOpen ||
+    organBuyerOpen ||
+    weaponDealerOpen ||
+    tableModalOpen ||
+    craftingTableOpen;
   const kb = settings.keyBindings;
 
   useEffect(() => {
@@ -450,6 +482,7 @@ export default function App() {
         onOpenTableInventory={() => {
           if (tableNpc) setTableModalOpen(true);
         }}
+        onOpenCraftingTable={() => setCraftingTableOpen(true)}
         onPlaceNpcOnTable={handlePlaceNpcOnTable}
         onProgressChange={setSavedProgress}
         onHudUpdate={setHud}
@@ -462,6 +495,7 @@ export default function App() {
           settings={settings}
           settingsOpen={settingsOpen}
           tableModalOpen={tableModalOpen}
+          craftingTableOpen={craftingTableOpen}
           tableNpc={tableNpc}
           organBuyerOpen={organBuyerOpen}
           playerOrgans={savedProgress.organs}
@@ -475,6 +509,8 @@ export default function App() {
           onUpdateSettings={setSettings}
           onCapturingKeyChange={setCapturingKey}
           onCloseTableModal={handleCloseTableModal}
+          onCloseCraftingTable={() => setCraftingTableOpen(false)}
+          onCraftPistolSuppressor={handleCraftPistolSuppressor}
           onTakeOrgan={handleTakeOrgan}
           onTakeAllOrgans={handleTakeAllOrgans}
           onCloseOrganBuyer={() => setOrganBuyerOpen(false)}
@@ -484,7 +520,7 @@ export default function App() {
           onBuyWeapon={handleBuyWeapon}
           onToggleEquipWeapon={handleToggleEquipWeapon}
           onSelectWeapon={handleSelectWeapon}
-          onToggleSuppressor={handleToggleSuppressor}
+          onToggleAim={handleToggleAim}
           onResetSave={handleResetSave}
         />
       )}
@@ -515,6 +551,18 @@ export default function App() {
           inVehicle={hud.inVehicle}
           inVanInterior={hud.inVanInterior}
           carryingNpc={hud.carryingNpc}
+          canAim={canAimWeapon(
+            savedProgress.equippedWeapon,
+            hud.inVehicle,
+            hud.inVanInterior,
+            hud.carryingNpc,
+          )}
+          isAiming={hud.isAiming}
+          isGunEquipped={
+            savedProgress.equippedWeapon === 'weapon-pistol' ||
+            savedProgress.equippedWeapon === 'weapon-revolver'
+          }
+          onToggleAim={handleToggleAim}
         />
       )}
 

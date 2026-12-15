@@ -352,3 +352,139 @@ export function stepRagdollPhysics(
 export function canAttachSuppressor(ownedWeapons: string[]): boolean {
   return ownedWeapons.includes('weapon-pistol') && ownedWeapons.includes('item-suppressor');
 }
+
+export function craftPistolWithSuppressor(
+  ownedWeapons: string[],
+  currentlySuppressed: boolean,
+  action: 'assemble' | 'detach' | 'toggle',
+): { ok: boolean; pistolSuppressed: boolean; reason?: string } {
+  if (!ownedWeapons.includes('weapon-pistol')) {
+    return {
+      ok: false,
+      pistolSuppressed: false,
+      reason: 'Du benötigst zuerst die Pistole von Viktor.',
+    };
+  }
+  if (!ownedWeapons.includes('item-suppressor')) {
+    return {
+      ok: false,
+      pistolSuppressed: false,
+      reason: 'Du benötigst zuerst den Schalldämpfer von Viktor.',
+    };
+  }
+  if (action === 'assemble') {
+    return { ok: true, pistolSuppressed: true };
+  }
+  if (action === 'detach') {
+    return { ok: true, pistolSuppressed: false };
+  }
+  return { ok: true, pistolSuppressed: !currentlySuppressed };
+}
+
+export function canAimWeapon(
+  equippedWeapon: string | null,
+  inVehicle: boolean,
+  inVanInterior: boolean,
+  carryingNpc: boolean,
+): boolean {
+  if (inVehicle || inVanInterior || carryingNpc) return false;
+  return equippedWeapon === 'weapon-pistol' || equippedWeapon === 'weapon-revolver';
+}
+
+export interface AutoAimTargetCandidate {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  state: PedestrianState;
+}
+
+export interface AutoAimHeadLock {
+  pedId: string;
+  headX: number;
+  headY: number;
+  headZ: number;
+  targetYaw: number;
+  targetPitch: number;
+}
+
+/**
+ * Finds the best standing/recovering pedestrian currently inside the player's view cone
+ * while aiming and computes the exact camera yaw/pitch that centers the crosshair on their head.
+ */
+export function findAutoAimHeadTarget(
+  rayOrigin: { x: number; y: number; z: number },
+  rayDir: { x: number; y: number; z: number },
+  playerPos: { x: number; y: number; z: number },
+  aimPivot: { x: number; y: number; z: number },
+  maxRange: number,
+  peds: AutoAimTargetCandidate[],
+): AutoAimHeadLock | null {
+  let best: AutoAimHeadLock | null = null;
+  let bestScore = Infinity;
+
+  for (const ped of peds) {
+    if (
+      ped.state !== 'walking' &&
+      ped.state !== 'getting_up' &&
+      ped.state !== 'ragdoll_recover'
+    ) {
+      continue;
+    }
+
+    const playerDist = Math.hypot(ped.x - playerPos.x, ped.z - playerPos.z);
+    if (playerDist > maxRange || playerDist < 0.7) continue;
+
+    const headX = ped.x;
+    const headY = ped.state === 'walking' ? ped.y + 1.62 : ped.y + 1.02;
+    const headZ = ped.z;
+    const torsoY = ped.state === 'walking' ? ped.y + 1.05 : ped.y + 0.65;
+
+    const toTorsoX = ped.x - rayOrigin.x;
+    const toTorsoY = torsoY - rayOrigin.y;
+    const toTorsoZ = ped.z - rayOrigin.z;
+    const fwdDist = toTorsoX * rayDir.x + toTorsoY * rayDir.y + toTorsoZ * rayDir.z;
+    if (fwdDist <= 0.8) continue;
+
+    // Perpendicular distance from center view ray to torso and head
+    const crossTorsoX = toTorsoY * rayDir.z - toTorsoZ * rayDir.y;
+    const crossTorsoY = toTorsoZ * rayDir.x - toTorsoX * rayDir.z;
+    const crossTorsoZ = toTorsoX * rayDir.y - toTorsoY * rayDir.x;
+    const perpTorso = Math.hypot(crossTorsoX, crossTorsoY, crossTorsoZ);
+
+    const toHeadX = headX - rayOrigin.x;
+    const toHeadY = headY - rayOrigin.y;
+    const toHeadZ = headZ - rayOrigin.z;
+    const crossHeadX = toHeadY * rayDir.z - toHeadZ * rayDir.y;
+    const crossHeadY = toHeadZ * rayDir.x - toHeadX * rayDir.z;
+    const crossHeadZ = toHeadX * rayDir.y - toHeadY * rayDir.x;
+    const perpHead = Math.hypot(crossHeadX, crossHeadY, crossHeadZ);
+
+    const minPerp = Math.min(perpTorso, perpHead);
+    // Forgiving cone: within 1.35m of ray or ~14 degrees off-center when looking at an NPC
+    const coneLimit = Math.max(1.25, fwdDist * 0.24);
+    if (minPerp > coneLimit) continue;
+
+    const score = minPerp + playerDist * 0.04;
+    if (score < bestScore) {
+      bestScore = score;
+      const dx = headX - aimPivot.x;
+      const dy = headY - aimPivot.y;
+      const dz = headZ - aimPivot.z;
+      const flatDist = Math.max(0.25, Math.hypot(dx, dz));
+      const targetYaw = Math.atan2(dx, dz);
+      const rawPitch = -Math.atan2(dy, flatDist);
+      const targetPitch = Math.max(-0.38, Math.min(0.24, rawPitch));
+      best = {
+        pedId: ped.id,
+        headX,
+        headY,
+        headZ,
+        targetYaw,
+        targetPitch,
+      };
+    }
+  }
+
+  return best;
+}

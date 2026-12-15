@@ -1,5 +1,15 @@
 import { useRef, useState } from 'react';
-import { ArrowUp, Car, EyeOff, Hand, OctagonAlert, Swords, Zap } from 'lucide-react';
+import {
+  ArrowUp,
+  Car,
+  Crosshair,
+  EyeOff,
+  Focus,
+  Hand,
+  OctagonAlert,
+  Swords,
+  Zap,
+} from 'lucide-react';
 import { InputState } from '../types/game';
 
 interface TouchControlsProps {
@@ -11,6 +21,10 @@ interface TouchControlsProps {
   inVehicle: boolean;
   inVanInterior: boolean;
   carryingNpc: boolean;
+  canAim: boolean;
+  isAiming: boolean;
+  isGunEquipped: boolean;
+  onToggleAim: () => void;
 }
 
 export function TouchControls({
@@ -22,6 +36,10 @@ export function TouchControls({
   inVehicle,
   inVanInterior,
   carryingNpc,
+  canAim,
+  isAiming,
+  isGunEquipped,
+  onToggleAim,
 }: TouchControlsProps) {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const joyPointerId = useRef<number | null>(null);
@@ -109,88 +127,116 @@ export function TouchControls({
         onPointerMove={onJoyMove}
         onPointerUp={onJoyUp}
         onPointerCancel={onJoyUp}
-        className="pointer-events-auto absolute bottom-6 left-6 flex h-32 w-32 items-center justify-center rounded-full border-2 border-white/25 bg-neutral-950/60 touch-none"
+        className="pointer-events-auto absolute bottom-5 left-3.5 flex h-26 w-26 sm:h-32 sm:w-32 items-center justify-center rounded-full border-2 border-white/25 bg-neutral-950/60 touch-none"
         aria-label={inVehicle ? 'Lenken & Gas' : 'Bewegungs-Joystick'}
       >
-        <div className="h-16 w-16 rounded-full border border-white/15" />
+        <div className="h-12 w-12 sm:h-16 sm:w-16 rounded-full border border-white/15" />
         <div
           style={{
             transform: `translate3d(${knobOffset.x}px, ${knobOffset.y}px, 0)`,
           }}
-          className="absolute h-13 w-13 rounded-full border border-white/40 bg-amber-500/85 shadow-lg transition-transform duration-75"
+          className="absolute h-10 w-10 sm:h-13 sm:w-13 rounded-full border border-white/40 bg-amber-500/85 shadow-lg transition-transform duration-75"
         />
       </div>
 
-      {/* Right Ergonomic Action Buttons (>= 48px touch targets) */}
-      <div className="pointer-events-auto absolute bottom-6 right-5 flex items-end gap-3 touch-none">
-        {!inVehicle && !inVanInterior && (
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              inputRef.current.crouch = !inputRef.current.crouch;
-            }}
-            className={`flex h-13 w-13 flex-col items-center justify-center rounded-xl border text-[11px] font-semibold transition-colors ${
-              isCrouching
-                ? 'border-amber-400 bg-amber-500 text-neutral-950'
-                : 'border-white/20 bg-neutral-950/75 text-neutral-100'
-            }`}
-            aria-label="Ducken"
-          >
-            <EyeOff className="h-4 w-4 mb-0.5" />
-            <span>Ducken</span>
-          </button>
-        )}
+      {/* Right Ergonomic Action Buttons (>= 48px touch targets, 2-row layout for zero overlap on 390px) */}
+      <div className="pointer-events-auto absolute bottom-5 right-3.5 flex flex-col items-end gap-2 touch-none">
+        {/* Top Row: Stance / Aim / Sprint */}
+        <div className="flex items-center gap-2">
+          {!inVehicle && !inVanInterior && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                inputRef.current.crouch = !inputRef.current.crouch;
+              }}
+              className={`flex h-12 w-12 sm:h-13 sm:w-13 flex-col items-center justify-center rounded-xl border text-[10px] sm:text-[11px] font-semibold transition-colors ${
+                isCrouching
+                  ? 'border-amber-400 bg-amber-500 text-neutral-950'
+                  : 'border-white/20 bg-neutral-950/75 text-neutral-100'
+              }`}
+              aria-label="Ducken"
+            >
+              <EyeOff className="h-4 w-4 mb-0.5" />
+              <span>Ducken</span>
+            </button>
+          )}
 
-        {!inVanInterior && (
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              inputRef.current.sprint = true;
-            }}
-            onPointerUp={(e) => {
-              e.stopPropagation();
-              inputRef.current.sprint = false;
-            }}
-            onPointerCancel={() => {
-              inputRef.current.sprint = false;
-            }}
-            className={`flex h-13 w-13 flex-col items-center justify-center rounded-xl border text-[11px] font-semibold transition-colors ${
-              isSprinting
-                ? 'border-sky-400 bg-sky-500 text-neutral-950'
-                : 'border-white/20 bg-neutral-950/75 text-neutral-100'
-            }`}
-            aria-label={inVehicle ? 'Turbo' : 'Sprinten'}
-          >
-            <Zap className="h-4 w-4 mb-0.5" />
-            <span>{inVehicle ? 'Turbo' : 'Sprint'}</span>
-          </button>
-        )}
+          {!inVanInterior && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                inputRef.current.sprint = true;
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                inputRef.current.sprint = false;
+              }}
+              onPointerCancel={() => {
+                inputRef.current.sprint = false;
+              }}
+              className={`flex h-12 w-12 sm:h-13 sm:w-13 flex-col items-center justify-center rounded-xl border text-[10px] sm:text-[11px] font-semibold transition-colors ${
+                isSprinting
+                  ? 'border-sky-400 bg-sky-500 text-neutral-950'
+                  : 'border-white/20 bg-neutral-950/75 text-neutral-100'
+              }`}
+              aria-label={inVehicle ? 'Turbo' : 'Sprinten'}
+            >
+              <Zap className="h-4 w-4 mb-0.5" />
+              <span>{inVehicle ? 'Turbo' : 'Sprint'}</span>
+            </button>
+          )}
 
-        {!inVehicle && !inVanInterior && !carryingNpc && (
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              inputRef.current.punchPressed = true;
-            }}
-            className="flex h-14 w-14 flex-col items-center justify-center rounded-xl border border-red-400/60 bg-red-600/85 text-[11px] font-bold text-white shadow-lg active:scale-95"
-            aria-label="Schlagen"
-          >
-            <Swords className="h-5 w-5 mb-0.5" />
-            <span>Schlagen</span>
-          </button>
-        )}
+          {canAim && (
+            <button
+              type="button"
+              data-testid="touch-aim-btn"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleAim();
+              }}
+              className={`flex h-12 w-12 sm:h-13 sm:w-13 flex-col items-center justify-center rounded-xl border text-[10px] sm:text-[11px] font-bold transition-colors ${
+                isAiming
+                  ? 'border-emerald-300 bg-emerald-500 text-neutral-950 shadow-lg'
+                  : 'border-sky-400/50 bg-neutral-950/80 text-sky-200'
+              }`}
+              aria-label="Zielen"
+            >
+              <Focus className="h-4 w-4 mb-0.5" />
+              <span>Zielen</span>
+            </button>
+          )}
+        </div>
 
-        <div className="flex flex-col items-center gap-3">
+        {/* Bottom Row: Combat / Interact / Jump-or-Brake */}
+        <div className="flex items-center gap-2">
+          {!inVehicle && !inVanInterior && !carryingNpc && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                inputRef.current.punchPressed = true;
+              }}
+              className="flex h-13 w-13 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-xl border border-red-400/60 bg-red-600/85 text-[10px] sm:text-[11px] font-bold text-white shadow-lg active:scale-95"
+              aria-label={isGunEquipped ? 'Schießen' : 'Schlagen'}
+            >
+              {isGunEquipped ? (
+                <Crosshair className="h-4 w-4 sm:h-5 sm:w-5 mb-0.5" />
+              ) : (
+                <Swords className="h-4 w-4 sm:h-5 sm:w-5 mb-0.5" />
+              )}
+              <span>{isGunEquipped ? 'Schießen' : 'Schlagen'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onPointerDown={(e) => {
               e.stopPropagation();
               inputRef.current.interactPressed = true;
             }}
-            className={`flex h-14 min-w-14 px-3 flex-col items-center justify-center rounded-xl border text-[11px] font-bold transition-transform active:scale-95 ${
+            className={`flex h-13 min-w-13 sm:h-14 sm:min-w-14 px-2.5 sm:px-3 flex-col items-center justify-center rounded-xl border text-[10px] sm:text-[11px] font-bold transition-transform active:scale-95 ${
               inVehicle
                 ? 'border-amber-300 bg-amber-400 text-neutral-950 shadow-lg'
                 : hasInteractable || carryingNpc
@@ -199,7 +245,11 @@ export function TouchControls({
             }`}
             aria-label={inVehicle ? 'Aussteigen' : interactLabel || 'Aktion'}
           >
-            {inVehicle ? <Car className="h-5 w-5 mb-0.5" /> : <Hand className="h-5 w-5 mb-0.5" />}
+            {inVehicle ? (
+              <Car className="h-4 w-4 sm:h-5 sm:w-5 mb-0.5" />
+            ) : (
+              <Hand className="h-4 w-4 sm:h-5 sm:w-5 mb-0.5" />
+            )}
             <span className="whitespace-nowrap">
               {inVehicle ? 'Aussteigen' : carryingNpc && !hasInteractable ? 'Ablegen' : 'Aktion'}
             </span>
@@ -219,10 +269,10 @@ export function TouchControls({
               onPointerCancel={() => {
                 inputRef.current.brake = false;
               }}
-              className="flex h-14 w-14 flex-col items-center justify-center rounded-xl border border-red-400/50 bg-neutral-950/80 text-[11px] font-semibold text-red-200 active:scale-95"
+              className="flex h-13 w-13 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-xl border border-red-400/50 bg-neutral-950/80 text-[10px] sm:text-[11px] font-semibold text-red-200 active:scale-95"
               aria-label="Bremse"
             >
-              <OctagonAlert className="h-5 w-5 mb-0.5" />
+              <OctagonAlert className="h-4 w-4 sm:h-5 sm:w-5 mb-0.5" />
               <span>Bremse</span>
             </button>
           ) : !inVanInterior ? (
@@ -232,10 +282,10 @@ export function TouchControls({
                 e.stopPropagation();
                 inputRef.current.jumpPressed = true;
               }}
-              className="flex h-14 w-14 flex-col items-center justify-center rounded-xl border border-white/25 bg-neutral-950/75 text-[11px] font-semibold text-neutral-100 active:scale-95"
+              className="flex h-13 w-13 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-xl border border-white/25 bg-neutral-950/75 text-[10px] sm:text-[11px] font-semibold text-neutral-100 active:scale-95"
               aria-label="Springen"
             >
-              <ArrowUp className="h-5 w-5 mb-0.5" />
+              <ArrowUp className="h-4 w-4 sm:h-5 sm:w-5 mb-0.5" />
               <span>Sprung</span>
             </button>
           ) : null}

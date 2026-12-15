@@ -35,6 +35,7 @@ export type KeyAction =
   | 'jump'
   | 'interact'
   | 'punch'
+  | 'aim'
   | 'map';
 
 export type KeyBindings = Record<KeyAction, string>;
@@ -71,6 +72,7 @@ export interface InteractablePoint {
     | 'van_rear'
     | 'van_exit'
     | 'van_table'
+    | 'van_craft'
     | 'npc_knocked';
   title: string;
   subtitle: string;
@@ -101,6 +103,7 @@ export interface ControlSettings {
   touchMode: 'auto' | 'on' | 'off';
   cameraSensitivity: number;
   autoFollowCamera: boolean;
+  autoAim: boolean;
   invertY: boolean;
   cameraDistance: number;
   muted: boolean;
@@ -116,6 +119,7 @@ export interface InputState {
   jumpPressed: boolean;
   interactPressed: boolean;
   punchPressed: boolean;
+  aimActive: boolean;
   cameraDeltaYaw: number;
   cameraDeltaPitch: number;
 }
@@ -136,12 +140,15 @@ export interface HudSnapshot {
   organCount: number;
   equippedWeapon: string | null;
   pistolSuppressed: boolean;
+  isAiming: boolean;
+  aimTargetInSight: boolean;
+  aimHeadLocked: boolean;
   ownedUpgrades: string[];
   nearbyPrompt: {
     id: string;
     label: string;
     sublabel: string;
-    actionType: 'sewer' | 'vendor' | 'van' | 'npc' | 'table';
+    actionType: 'sewer' | 'vendor' | 'van' | 'npc' | 'table' | 'craft';
   } | null;
   isCrouching: boolean;
   isSprinting: boolean;
