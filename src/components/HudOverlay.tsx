@@ -3,11 +3,16 @@ import {
   BriefcaseMedical,
   Car,
   Crosshair,
+  Hammer,
+  Hand,
   HeartPulse,
+  Lock,
   Map,
   MapPin,
   RotateCcw,
   Settings,
+  Shield,
+  Sword,
   Swords,
   Volume2,
   VolumeX,
@@ -48,6 +53,7 @@ interface HudOverlayProps {
   onCloseWeaponDealer: () => void;
   onBuyWeapon: (item: WeaponItem) => void;
   onToggleEquipWeapon: (weaponId: string) => void;
+  onSelectWeapon: (weaponId: string | null) => void;
   onResetSave: () => void;
 }
 
@@ -90,6 +96,7 @@ export function HudOverlay({
   onCloseWeaponDealer,
   onBuyWeapon,
   onToggleEquipWeapon,
+  onSelectWeapon,
   onResetSave,
 }: HudOverlayProps) {
   const [confirmReset, setConfirmReset] = useState(false);
@@ -153,6 +160,7 @@ export function HudOverlay({
                 vanZ={hud.vanZ}
                 inVehicle={hud.inVehicle}
                 isUnderground={hud.isUnderground}
+                vanUnderground={hud.vanUnderground}
                 patrols={hud.patrols}
                 trafficCars={hud.trafficCars}
                 onOpenLargeMap={onOpenLargeMap}
@@ -270,7 +278,7 @@ export function HudOverlay({
         </div>
       )}
 
-      {/* CONTEXTUAL INTERACT PROMPT, SPEEDOMETER & DESKTOP CONTROLS BAR */}
+      {/* CONTEXTUAL INTERACT PROMPT, SPEEDOMETER, ITEM HOTBAR & DESKTOP CONTROLS BAR */}
       <div
         className={`pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 flex flex-col items-center gap-2 ${
           touchEnabled ? 'bottom-40' : 'bottom-4'
@@ -289,11 +297,93 @@ export function HudOverlay({
         {hud.nearbyPrompt && (
           <div className="rounded-xl border border-emerald-400/50 bg-neutral-950/92 px-4 py-2 text-center shadow-xl">
             <div className="text-xs font-bold text-emerald-300">
-              {touchEnabled
+              {touchEnabled || hud.inVehicle
                 ? hud.nearbyPrompt.label
                 : `[${formatKeyCode(kb.interact)}] ${hud.nearbyPrompt.label}`}
             </div>
             <div className="text-[11px] text-neutral-300">{hud.nearbyPrompt.sublabel}</div>
+          </div>
+        )}
+
+        {/* Bottom Item / Weapon Selection Hotbar */}
+        {!hud.inVehicle && !hud.inVanInterior && (
+          <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/92 p-1.5 shadow-xl">
+            {(
+              [
+                { id: null, label: 'Fäuste', key: '1', owned: true, icon: 'hand' as const },
+                {
+                  id: 'weapon-knuckles',
+                  label: 'Schlagring',
+                  key: '2',
+                  owned: ownedWeapons.includes('weapon-knuckles'),
+                  icon: 'knuckles' as const,
+                },
+                {
+                  id: 'weapon-bat',
+                  label: 'Schläger',
+                  key: '3',
+                  owned: ownedWeapons.includes('weapon-bat'),
+                  icon: 'bat' as const,
+                },
+                {
+                  id: 'weapon-knife',
+                  label: 'Messer',
+                  key: '4',
+                  owned: ownedWeapons.includes('weapon-knife'),
+                  icon: 'knife' as const,
+                },
+                {
+                  id: 'weapon-pistol',
+                  label: 'Pistole',
+                  key: '5',
+                  owned: ownedWeapons.includes('weapon-pistol'),
+                  icon: 'pistol' as const,
+                },
+              ] as const
+            ).map((slot) => {
+              const active = equippedWeapon === slot.id;
+              return (
+                <button
+                  key={slot.key}
+                  type="button"
+                  disabled={!slot.owned}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    if (slot.owned) onSelectWeapon(slot.id);
+                  }}
+                  title={
+                    slot.owned
+                      ? `${slot.label} [${slot.key}]`
+                      : `${slot.label} (bei Viktor im Schwarzmarkt)`
+                  }
+                  className={`relative flex h-12 min-w-[54px] sm:min-w-[66px] flex-col items-center justify-center rounded-lg border px-2 text-[10px] font-semibold transition-colors ${
+                    active
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-inner'
+                      : slot.owned
+                        ? 'border-neutral-700/80 bg-neutral-900/90 text-neutral-300 hover:border-neutral-500 hover:text-white'
+                        : 'border-neutral-800/70 bg-neutral-950/70 text-neutral-600 cursor-not-allowed'
+                  }`}
+                >
+                  <span className="absolute top-0.5 left-1 font-mono-num text-[9px] text-neutral-500">
+                    {slot.key}
+                  </span>
+                  {!slot.owned ? (
+                    <Lock className="h-3.5 w-3.5 mb-0.5 text-neutral-600" />
+                  ) : slot.icon === 'hand' ? (
+                    <Hand className="h-3.5 w-3.5 mb-0.5" />
+                  ) : slot.icon === 'knuckles' ? (
+                    <Shield className="h-3.5 w-3.5 mb-0.5" />
+                  ) : slot.icon === 'bat' ? (
+                    <Hammer className="h-3.5 w-3.5 mb-0.5" />
+                  ) : slot.icon === 'knife' ? (
+                    <Sword className="h-3.5 w-3.5 mb-0.5" />
+                  ) : (
+                    <Crosshair className="h-3.5 w-3.5 mb-0.5" />
+                  )}
+                  <span className="truncate max-w-[60px]">{slot.label}</span>
+                </button>
+              );
+            })}
           </div>
         )}
 

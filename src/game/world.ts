@@ -1108,8 +1108,132 @@ export function buildOakbridgeWorld(
   addContainer(60, 68, 0xd97706, 0, 0);
   addContainer(60, 74, 0x0e7490, 0, 0);
   addContainer(68, 71, 0xb91c1c, Math.PI / 2, 0);
-  addContainer(98, 68, 0x0284c7, 0, 0);
-  addContainer(104, 78, 0xf97316, Math.PI / 2, 0);
+  addContainer(54, 83, 0x0284c7, 0, 0);
+  addContainer(64, 86, 0xf97316, Math.PI / 2, 0);
+
+  // =========================================================================
+  // HAFEN SCHWARZMARKT-LAGERHALLE (Organ Storage & Van Garage Portal at x=104, z=72)
+  // =========================================================================
+  const bmWarehouse = new THREE.Group();
+  bmWarehouse.position.set(104, 0, 72);
+
+  // Paved driveway connecting East Harbor Ave (x=78) directly into the open garage bay (x=96)
+  const driveApron = new THREE.Mesh(
+    new THREE.BoxGeometry(20, 0.09, 9.2),
+    asphaltMat,
+  );
+  driveApron.position.set(-15, 0.045, 0);
+  driveApron.receiveShadow = true;
+  bmWarehouse.add(driveApron);
+
+  const whFloor = new THREE.Mesh(new THREE.BoxGeometry(16.2, 0.14, 14.2), concreteMat);
+  whFloor.position.set(0, 0.07, 0);
+  whFloor.receiveShadow = true;
+  bmWarehouse.add(whFloor);
+
+  const whWallMat = new THREE.MeshStandardMaterial({
+    color: 0x1e242b,
+    roughness: 0.72,
+    metalness: 0.35,
+  });
+  // Back wall (East), North & South walls, Roof
+  const whBack = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 14), whWallMat);
+  whBack.position.set(7.7, 3.4, 0);
+  whBack.castShadow = true;
+  const whNorth = new THREE.Mesh(new THREE.BoxGeometry(16, 6.8, 0.6), whWallMat);
+  whNorth.position.set(0, 3.4, -6.7);
+  whNorth.castShadow = true;
+  const whSouth = new THREE.Mesh(new THREE.BoxGeometry(16, 6.8, 0.6), whWallMat);
+  whSouth.position.set(0, 3.4, 6.7);
+  whSouth.castShadow = true;
+  const whRoof = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.45, 14.5), darkTrimMat);
+  whRoof.position.set(0, 6.9, 0);
+  whRoof.castShadow = true;
+
+  // West facade framing a wide open 6.6m Van Garage Bay (z = -3.3 .. +3.3)
+  const whFrontN = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 3.8), whWallMat);
+  whFrontN.position.set(-7.7, 3.4, -5.1);
+  const whFrontS = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 3.8), whWallMat);
+  whFrontS.position.set(-7.7, 3.4, 5.1);
+  const whHeader = new THREE.Mesh(new THREE.BoxGeometry(0.65, 2.5, 6.8), whWallMat);
+  whHeader.position.set(-7.7, 5.55, 0);
+
+  // Dark inner portal & glowing green Schwarzmarkt threshold inside bay
+  const whInnerDark = new THREE.Mesh(
+    new THREE.BoxGeometry(0.4, 4.3, 6.4),
+    new THREE.MeshBasicMaterial({ color: 0x050806 }),
+  );
+  whInnerDark.position.set(-4.2, 2.15, 0);
+  const whPortalGlow = new THREE.Mesh(
+    new THREE.BoxGeometry(1.4, 0.06, 6.0),
+    new THREE.MeshBasicMaterial({ color: 0x22c55e }),
+  );
+  whPortalGlow.position.set(-7.2, 0.14, 0);
+
+  // Roof cryo-cooling units (organ cold-storage)
+  [-3.2, 3.2].forEach((cz) => {
+    const unit = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 1.1, 2.2),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.6 }),
+    );
+    unit.position.set(1.5, 7.65, cz);
+    bmWarehouse.add(unit);
+  });
+
+  // Glowing Schwarzmarkt Harbor Sign facing West toward East Harbor Ave
+  const bmHarborSignTex = createSignTexture(
+    'SCHWARZMARKT LAGER',
+    '#052e16',
+    '#bef264',
+    '#22c55e',
+    anisotropy,
+  );
+  const bmHarborSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 1.35, 6.4),
+    new THREE.MeshStandardMaterial({
+      map: bmHarborSignTex,
+      emissive: 0x14532d,
+      emissiveIntensity: 0.6,
+    }),
+  );
+  bmHarborSign.position.set(-8.12, 5.65, 0);
+
+  const whBayLight = new THREE.PointLight(0x4ade80, 10, 14, 1.6);
+  whBayLight.position.set(-7.2, 4.0, 0);
+
+  bmWarehouse.add(
+    whBack,
+    whNorth,
+    whSouth,
+    whRoof,
+    whFrontN,
+    whFrontS,
+    whHeader,
+    whInnerDark,
+    whPortalGlow,
+    bmHarborSign,
+    whBayLight,
+  );
+  surfaceGroup.add(bmWarehouse);
+
+  // Building colliders leave x = 94..98.5, z = 68.8..75.2 open so the Van drives straight in!
+  addSurfaceCollider(106.5, 72, 11, 14, 7.5, 'Schwarzmarkt-Lager');
+  addSurfaceCollider(98.5, 66.8, 5, 3.6, 7.5, 'Schwarzmarkt-Lager');
+  addSurfaceCollider(98.5, 77.2, 5, 3.6, 7.5, 'Schwarzmarkt-Lager');
+
+  // Walk-in interactable at the Harbor Schwarzmarkt garage entrance
+  staticInteractables.push({
+    id: 'harbor-bm-door',
+    type: 'sewer_enter',
+    title: 'Schwarzmarkt-Lager betreten',
+    subtitle: 'Zu Fuß in die Organlager-Halle (oder mit Van hineinfahren)',
+    district: 'hafenviertel',
+    x: 94.0,
+    y: 0,
+    z: 72,
+    radius: 3.6,
+    targetSpawn: { x: 15.0, y: -14, z: -62, yaw: -Math.PI / 2, underground: true },
+  });
 
   // Yellow Harbor Crane
   const crane = new THREE.Group();
@@ -1963,8 +2087,84 @@ export function buildOakbridgeWorld(
   hallBackN.position.set(0, UY + 3.1, -74.2);
   const hallWallW = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 24.6), sewerWallMat);
   hallWallW.position.set(-13.2, UY + 3.1, -62);
-  const hallWallE = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 24.6), sewerWallMat);
-  hallWallE.position.set(13.2, UY + 3.1, -62);
+  const hallWallE_N = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 6.4), sewerWallMat);
+  hallWallE_N.position.set(13.2, UY + 3.1, -71);
+  const hallWallE_S = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 6.4), sewerWallMat);
+  hallWallE_S.position.set(13.2, UY + 3.1, -53);
+  const hallWallE_Arch = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.0, 12.2), sewerWallMat);
+  hallWallE_Arch.position.set(13.2, UY + 5.5, -62);
+
+  // --- UNDERGROUND ORGAN STORAGE & VAN GARAGE BAY (x: 13..27, z: -74..-50) ---
+  const bayFloor = new THREE.Mesh(new THREE.BoxGeometry(14.4, 0.4, 24.4), sewerFloorMat);
+  bayFloor.position.set(20.2, UY - 0.2, -62);
+  const bayCeil = new THREE.Mesh(new THREE.BoxGeometry(14.4, 0.5, 24.4), sewerWallMat);
+  bayCeil.position.set(20.2, UY + 6.4, -62);
+  const bayWallN = new THREE.Mesh(new THREE.BoxGeometry(14.4, 6.8, 0.6), sewerWallMat);
+  bayWallN.position.set(20.2, UY + 3.1, -74.2);
+  const bayWallS = new THREE.Mesh(new THREE.BoxGeometry(14.4, 6.8, 0.6), sewerWallMat);
+  bayWallS.position.set(20.2, UY + 3.1, -50.0);
+  const bayWallE = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 24.6), sewerWallMat);
+  bayWallE.position.set(27.2, UY + 3.1, -62);
+
+  // Glowing Cargo Lift Gate back up to Hafenviertel (East wall of bay)
+  const liftGateFrame = new THREE.Mesh(new THREE.BoxGeometry(0.4, 4.4, 6.8), darkTrimMat);
+  liftGateFrame.position.set(26.75, UY + 2.2, -62);
+  const liftGateStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(1.2, 0.06, 6.2),
+    new THREE.MeshBasicMaterial({ color: 0x22c55e }),
+  );
+  liftGateStrip.position.set(25.2, UY + 0.04, -62);
+  const liftSignTex = createSignTexture(
+    'AUSFAHRT HAFEN',
+    '#052e16',
+    '#bef264',
+    '#22c55e',
+    anisotropy,
+  );
+  const liftSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.25, 1.0, 5.2),
+    new THREE.MeshStandardMaterial({
+      map: liftSignTex,
+      emissive: 0x14532d,
+      emissiveIntensity: 0.6,
+    }),
+  );
+  liftSign.position.set(26.5, UY + 5.0, -62);
+  liftSign.rotation.y = -Math.PI / 2;
+
+  // Organ Cryo-Storage Freezers & Glowing Blue Organ Tanks along North wall of Bay
+  const cryoMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.7 });
+  const cryoGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.75,
+    roughness: 0.15,
+  });
+  for (let fx = 15.2; fx <= 24.2; fx += 3.0) {
+    const freezer = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.3, 1.3), cryoMat);
+    freezer.position.set(fx, UY + 1.15, -72.6);
+    const windowPanel = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.1, 0.08), cryoGlassMat);
+    windowPanel.position.set(fx, UY + 1.45, -71.92);
+    undergroundGroup.add(freezer, windowPanel);
+  }
+  const organStorageSignTex = createSignTexture(
+    'ORGAN-KÜHLLAGER',
+    '#0c4a6e',
+    '#e0f2fe',
+    '#38bdf8',
+    anisotropy,
+  );
+  const organStorageSign = new THREE.Mesh(
+    new THREE.BoxGeometry(5.2, 0.95, 0.2),
+    new THREE.MeshStandardMaterial({
+      map: organStorageSignTex,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.55,
+    }),
+  );
+  organStorageSign.position.set(19.7, UY + 3.4, -73.7);
+  undergroundGroup.add(organStorageSign);
+
   const hallWallSL = new THREE.Mesh(new THREE.BoxGeometry(9, 6.8, 0.6), sewerWallMat);
   hallWallSL.position.set(-8.8, UY + 3.1, -50);
   const hallWallSR = new THREE.Mesh(new THREE.BoxGeometry(9, 6.8, 0.6), sewerWallMat);
@@ -1977,7 +2177,17 @@ export function buildOakbridgeWorld(
     hallCeil,
     hallBackN,
     hallWallW,
-    hallWallE,
+    hallWallE_N,
+    hallWallE_S,
+    hallWallE_Arch,
+    bayFloor,
+    bayCeil,
+    bayWallN,
+    bayWallS,
+    bayWallE,
+    liftGateFrame,
+    liftGateStrip,
+    liftSign,
     hallWallSL,
     hallWallSR,
     hallArchTop,
@@ -1990,6 +2200,7 @@ export function buildOakbridgeWorld(
     [-6, UY + 5.2, -59, 0xf59e0b],
     [6, UY + 5.2, -59, 0xf59e0b],
     [0, UY + 5.2, -68, 0x10b981],
+    [20, UY + 5.2, -62, 0x38bdf8],
   ];
   sewerPointCoords.forEach(([lx, ly, lz, col]) => {
     const bulb = new THREE.Mesh(
@@ -2245,6 +2456,19 @@ export function buildOakbridgeWorld(
     underground: false,
   });
 
+  staticInteractables.push({
+    id: 'exit-harbor-warehouse',
+    type: 'sewer_exit',
+    title: 'Ausgang: Schwarzmarkt-Lager (Hafen)',
+    subtitle: 'Zurück zum Hafen-Gebäude gehen',
+    district: 'kanalisation',
+    x: 24.8,
+    y: UY,
+    z: -62,
+    radius: 3.0,
+    targetSpawn: { x: 91.5, y: 0, z: 72, yaw: -Math.PI / 2, underground: false },
+  });
+
   addUndergroundCollider(-10, 10, -14.5, -13);
   addUndergroundCollider(4.4, 15, -50, -14);
   addUndergroundCollider(-15, -4.4, -31, -14);
@@ -2253,8 +2477,14 @@ export function buildOakbridgeWorld(
   addUndergroundCollider(-13, -4.2, -31.2, -30.5);
   addUndergroundCollider(-13, -4.2, -37.5, -36.8);
   addUndergroundCollider(-15, -12.8, -75, -49);
-  addUndergroundCollider(12.8, 15, -75, -49);
-  addUndergroundCollider(-15, 15, -75.5, -73.8);
+  // Open archway between main hall and Van Garage Bay (z: -68..-56)
+  addUndergroundCollider(12.8, 13.6, -75, -68);
+  addUndergroundCollider(12.8, 13.6, -56, -49);
+  // East Organ Storage & Van Garage Bay walls & cryo-freezers
+  addUndergroundCollider(26.8, 28.5, -75, -49);
+  addUndergroundCollider(13.0, 27.5, -74.5, -71.7);
+  addUndergroundCollider(13.0, 27.5, -50.6, -49.4);
+  addUndergroundCollider(-15, 27.5, -75.5, -73.8);
   addUndergroundCollider(-15, -4.3, -50.6, -49.5);
   addUndergroundCollider(4.3, 15, -50.6, -49.5);
 

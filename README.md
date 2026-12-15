@@ -7,13 +7,13 @@ Ein stilisiertes 3D-Third-Person-Browsergame im Schedule-I-Look mit **React 19, 
 - **Marktplatz**: Altstadt, Marktbrunnen, Rathaus mit Uhrturm, Polizei-Station & Geschäfte
 - **Pinehurst Motel**: West-Ausfahrt, Retro-Motel, Oak Diner, Tankstelle & Trailer-Park
 - **Maple Heights**: Große Vorstadt-Siedlung mit zahlreichen Wohnhäusern, Gassen & Mini-Mart
-- **Hafenviertel**: Oak-River Piers, Hafenkran, Container-Labyrinth & Lagerhäuser
+- **Hafenviertel**: Oak-River Piers, Hafenkran, Container-Labyrinth sowie das **Schwarzmarkt-Lager** mit Garagen-Einfahrt direkt für deinen Van
 - **Rustmill Yard**: Auto-Werkstatt, Alte Mühle, Wasserturm & Hinterhöfe
-- **Kanalisation & Schwarzmarkt-Halle**: Erreichbar über die 3 Straßen-Gullys mit **Dr. Kroll (Organ-Ankauf)** und **Viktor (Waffenhändler)**
+- **Kanalisation & Schwarzmarkt-Halle**: Erreichbar über die 3 Straßen-Gullys oder direkt per Van durch das Hafen-Gebäude — mit **Dr. Kroll (Organ-Ankauf)**, **Viktor (Waffenhändler)** und **Organ-Kühllager**
 
 ## Funktionen & Steuerung
-- **Straßen-NPCs & Nahkampf**: Auf den Gehwegen laufen NPCs herum. Mit `F` (anpassbar in den Einstellungen) oder der Touch-Taste **Schlagen** schlägst du zu — nach 4 Treffern (mit Waffen schneller) gehen NPCs bewusstlos zu Boden.
-- **Schwarzer Van & First-Person-Laderaum**: Vorne einsteigen und fahren, hinten über die Hecktüren in den schmalen Laderaum wechseln (First-Person) mit zentraler **Operationsliege** und Handwerker-Werkzeugen an den Wänden. Bewusstlose NPCs können hinten hineingetragen werden, liegen automatisch auf der Liege und lassen sich per Klick oder `E` für die Organentnahme öffnen.
+- **Straßen-NPCs & Nahkampf**: Auf den Gehwegen laufen NPCs herum. Über die untere **Item-Leiste (`1`–`5`)** wählst du Fäuste oder gekaufte Waffen (z. B. schallgedämpfte Pistole) aus. Mit `F` (anpassbar) oder der Touch-Taste **Schlagen** gehen NPCs bewusstlos zu Boden.
+- **Schwarzer Van & First-Person-Laderaum**: Vorne einsteigen und durch das Hafen-Tor direkt in den Schwarzmarkt fahren; hinten über die Hecktüren in den schmalen Laderaum wechseln (First-Person) mit zentraler **Operationsliege** und Handwerker-Werkzeugen an den Wänden. Pro NPC lassen sich 3 zufällige Organe entnehmen.
 - **Freie Tastenbelegung & Kamera**: Alle Tasten sowie Kamera-Follow, Empfindlichkeit, Abstand und Touch-Modus lassen sich im Steuerungsmenü (`Esc`) frei anpassen.
 
 ## GitHub Pages Deployment

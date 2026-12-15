@@ -122,6 +122,7 @@ export interface HudSnapshot {
   district: DistrictInfo;
   discoveredDistricts: DistrictId[];
   isUnderground: boolean;
+  vanUnderground: boolean;
   inVehicle: boolean;
   inVanInterior: boolean;
   carryingNpc: boolean;

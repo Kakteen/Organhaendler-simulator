@@ -13,6 +13,7 @@ import { animateCharacterRig, buildAgent47 } from '../game/character';
 import { buildOakbridgeWorld, WorldPedestrian } from '../game/world';
 import {
   formatKeyCode,
+  generateNpcOrgans,
   getDistrictAt,
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
@@ -190,6 +191,7 @@ export function GameCanvas({
     let playerYaw = Math.PI * 0.42;
     let isGrounded = true;
     let isUnderground = false;
+    let vanUnderground = false;
     let inVehicle = false;
     let inVanInterior = false;
     let carriedPed: WorldPedestrian | null = null;
@@ -381,40 +383,43 @@ export function GameCanvas({
             return true;
           }
         }
-        if (!ignoreVan) {
-          const v = world.playerVan;
-          const dx = nx - v.x;
-          const dz = nz - v.z;
-          const cosY = Math.cos(-v.yaw);
-          const sinY = Math.sin(-v.yaw);
-          const lx = dx * cosY - dz * sinY;
-          const lz = dx * sinY + dz * cosY;
-          if (Math.abs(lx) < 1.38 && Math.abs(lz) < 2.68) {
-            return true;
-          }
+      }
+      if (!ignoreVan && vanUnderground === isUnderground) {
+        const v = world.playerVan;
+        const dx = nx - v.x;
+        const dz = nz - v.z;
+        const cosY = Math.cos(-v.yaw);
+        const sinY = Math.sin(-v.yaw);
+        const lx = dx * cosY - dz * sinY;
+        const lz = dx * sinY + dz * cosY;
+        if (Math.abs(lx) < 1.38 && Math.abs(lz) < 2.68) {
+          return true;
         }
       }
       return false;
     };
 
     const vanCollidesAt = (vx: number, vz: number, vyaw: number): boolean => {
-      if (vx < -144 || vx > 144 || vz < -134 || vz > 136) return true;
+      if (!isUnderground && (vx < -144 || vx > 144 || vz < -134 || vz > 136)) return true;
       const sinY = Math.sin(vyaw);
       const cosY = Math.cos(vyaw);
       const offsets = [-1.45, 0, 1.55];
       const r = 1.18;
+      const colliderList = isUnderground ? world.undergroundColliders : world.surfaceColliders;
       for (const off of offsets) {
         const cx = vx + sinY * off;
         const cz = vz + cosY * off;
-        for (let i = 0; i < world.surfaceColliders.length; i++) {
-          const c = world.surfaceColliders[i];
+        for (let i = 0; i < colliderList.length; i++) {
+          const c = colliderList[i];
           if (cx + r > c.minX && cx - r < c.maxX && cz + r > c.minZ && cz - r < c.maxZ) {
             return true;
           }
         }
-        for (const car of world.trafficCars) {
-          if (Math.hypot(cx - car.x, cz - car.z) < 2.35) {
-            return true;
+        if (!isUnderground) {
+          for (const car of world.trafficCars) {
+            if (Math.hypot(cx - car.x, cz - car.z) < 2.35) {
+              return true;
+            }
           }
         }
       }
@@ -548,7 +553,34 @@ export function GameCanvas({
             van.yaw = nextYaw;
           }
 
-          const vanGroundY = world.groundHeightAt(van.x, van.z, false);
+          // Check drive-in / drive-out portals at the Harbor Schwarzmarkt Warehouse
+          if (!vanUnderground && van.x >= 93.2 && van.x <= 97.6 && Math.abs(van.z - 72) <= 3.3) {
+            vanUnderground = true;
+            setEnvironmentLayer('underground');
+            world.undergroundGroup.add(van.mesh);
+            van.x = 18.5;
+            van.z = -62;
+            van.yaw = -Math.PI / 2;
+            van.speed = 0;
+            van.steerAngle = 0;
+            camYaw = van.yaw;
+            soundEngine.playSewerTransition();
+            showToast('In das unterirdische Schwarzmarkt-Lager eingefahren');
+          } else if (vanUnderground && van.x >= 23.6 && Math.abs(van.z - -62) <= 3.3) {
+            vanUnderground = false;
+            setEnvironmentLayer('surface');
+            world.surfaceGroup.add(van.mesh);
+            van.x = 89.0;
+            van.z = 72;
+            van.yaw = -Math.PI / 2;
+            van.speed = 0;
+            van.steerAngle = 0;
+            camYaw = van.yaw;
+            soundEngine.playSewerTransition();
+            showToast('Zurück am Hafen (Schwarzmarkt-Ausfahrt)');
+          }
+
+          const vanGroundY = world.groundHeightAt(van.x, van.z, isUnderground);
           van.mesh.position.set(van.x, vanGroundY, van.z);
           van.mesh.rotation.y = van.yaw;
 
@@ -810,6 +842,7 @@ export function GameCanvas({
               ped.currentIdx = 1 % ped.waypoints.length;
               ped.hits = 0;
               ped.state = 'walking';
+              ped.organs = generateNpcOrgans();
               ped.rig.root.visible = true;
               ped.rig.root.rotation.set(0, 0, 0);
             }
@@ -997,7 +1030,33 @@ export function GameCanvas({
               radius: 1.65,
             };
           }
-        } else if (!inVehicle) {
+        } else if (inVehicle) {
+          if (!vanUnderground && Math.hypot(van.x - 93, van.z - 72) < 9.5) {
+            closest = {
+              id: 'harbor-drive-in',
+              type: 'sewer_enter',
+              title: 'Schwarzmarkt-Lager (Hafen)',
+              subtitle: 'Mit dem Van direkt ins offene Tor fahren',
+              district: currentDistrict.id,
+              x: 94,
+              y: 0,
+              z: 72,
+              radius: 9.5,
+            };
+          } else if (vanUnderground && Math.hypot(van.x - 24.5, van.z - -62) < 6.5) {
+            closest = {
+              id: 'harbor-drive-out',
+              type: 'sewer_exit',
+              title: 'Ausfahrt zum Hafen',
+              subtitle: 'In das grüne Ausfahrtstor fahren',
+              district: currentDistrict.id,
+              x: 24.5,
+              y: -14,
+              z: -62,
+              radius: 6.5,
+            };
+          }
+        } else {
           for (const item of world.staticInteractables) {
             const itemUnderground = item.y < -5;
             if (itemUnderground !== isUnderground) continue;
@@ -1030,8 +1089,10 @@ export function GameCanvas({
                 }
               }
             }
+          }
 
-            // Rear cargo doors vs Front cab of Black Van
+          // Rear cargo doors vs Front cab of Black Van (works both above ground and inside Schwarzmarkt bay!)
+          if (vanUnderground === isUnderground) {
             const rearX = van.x - Math.sin(van.yaw) * 2.85;
             const rearZ = van.z - Math.cos(van.yaw) * 2.85;
             const cabX = van.x + Math.sin(van.yaw) * 1.25;
@@ -1047,7 +1108,7 @@ export function GameCanvas({
                 subtitle: 'Auf die Operationsliege legen',
                 district: currentDistrict.id,
                 x: rearX,
-                y: 0,
+                y: isUnderground ? -14 : 0,
                 z: rearZ,
                 radius: 3.6,
               };
@@ -1059,7 +1120,7 @@ export function GameCanvas({
                 subtitle: 'Laderaum (First-Person) betreten',
                 district: currentDistrict.id,
                 x: rearX,
-                y: 0,
+                y: isUnderground ? -14 : 0,
                 z: rearZ,
                 radius: 2.45,
               };
@@ -1068,10 +1129,12 @@ export function GameCanvas({
                 id: 'van-cab',
                 type: 'van_cab',
                 title: 'Schwarzer Van fahren',
-                subtitle: 'Einsteigen & durch Oakbridge fahren',
+                subtitle: isUnderground
+                  ? 'Einsteigen & zum Hafen-Ausgang fahren'
+                  : 'Einsteigen & durch Oakbridge fahren',
                 district: currentDistrict.id,
                 x: cabX,
-                y: 0,
+                y: isUnderground ? -14 : 0,
                 z: cabZ,
                 radius: 3.3,
               };
@@ -1092,7 +1155,7 @@ export function GameCanvas({
             ];
             let exitPos: [number, number] = candidates[0];
             for (const cand of candidates) {
-              if (!collidesAt(cand[0], cand[1], 0, true)) {
+              if (!collidesAt(cand[0], cand[1], isUnderground ? -14 : 0, true)) {
                 exitPos = cand;
                 break;
               }
@@ -1104,7 +1167,7 @@ export function GameCanvas({
             setVanHeadlights(false);
             playerX = exitPos[0];
             playerZ = exitPos[1];
-            playerY = world.groundHeightAt(playerX, playerZ, false);
+            playerY = world.groundHeightAt(playerX, playerZ, isUnderground);
             agent47.root.visible = true;
             agent47.root.position.set(playerX, playerY, playerZ);
             soundEngine.playDoorLatch();
@@ -1115,13 +1178,13 @@ export function GameCanvas({
             } else if (closest.type === 'van_exit') {
               const rearOutX = van.x - Math.sin(van.yaw) * 3.25;
               const rearOutZ = van.z - Math.cos(van.yaw) * 3.25;
-              setEnvironmentLayer('surface');
+              setEnvironmentLayer(vanUnderground ? 'underground' : 'surface');
               playerX = rearOutX;
               playerZ = rearOutZ;
-              playerY = world.groundHeightAt(playerX, playerZ, false);
+              playerY = world.groundHeightAt(playerX, playerZ, vanUnderground);
               playerYaw = van.yaw + Math.PI;
               camYaw = playerYaw;
-              camPitch = 0.32;
+              camPitch = 0.28;
               agent47.root.visible = true;
               soundEngine.playDoorLatch();
               showToast('Van-Laderaum verlassen');
@@ -1175,7 +1238,11 @@ export function GameCanvas({
               playerVelY = 0;
               setEnvironmentLayer('underground');
               soundEngine.playSewerTransition();
-              showToast('Abgestiegen in die Kanalisation — folge dem Tunnel zum Schwarzmarkt');
+              showToast(
+                closest.id === 'harbor-bm-door'
+                  ? 'Über das Hafen-Lager in die Schwarzmarkt-Halle gelangt'
+                  : 'Abgestiegen in die Kanalisation — folge dem Tunnel zum Schwarzmarkt',
+              );
             } else if (closest.type === 'sewer_exit' && closest.targetSpawn) {
               const sp = closest.targetSpawn;
               playerX = sp.x;
@@ -1223,6 +1290,7 @@ export function GameCanvas({
             district: currentDistrict,
             discoveredDistricts: progressRef.current.discoveredDistricts,
             isUnderground,
+            vanUnderground,
             inVehicle,
             inVanInterior,
             carryingNpc: Boolean(carriedPed),

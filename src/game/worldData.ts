@@ -153,15 +153,20 @@ export const SEWER_ENTRANCES = [
 
 export const ORGAN_TYPES = [
   { typeId: 'herz', name: 'Herz', value: 420 },
-  { typeId: 'niere', name: 'Niere', value: 260 },
   { typeId: 'leber', name: 'Leber', value: 310 },
+  { typeId: 'niere', name: 'Niere', value: 260 },
   { typeId: 'lunge', name: 'Lunge', value: 240 },
-  { typeId: 'hornhaut', name: 'Hornhaut', value: 180 },
+  { typeId: 'magen', name: 'Magen', value: 200 },
 ] as const;
 
 let _organSeq = 1;
 export function generateNpcOrgans(): OrganItem[] {
-  return ORGAN_TYPES.map((o) => ({
+  const pool = [...ORGAN_TYPES];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, 3).map((o) => ({
     uid: `org-${Date.now()}-${_organSeq++}-${o.typeId}`,
     typeId: o.typeId,
     name: o.name,

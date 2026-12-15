@@ -10,6 +10,7 @@ interface MapViewProps {
   vanZ: number;
   inVehicle: boolean;
   isUnderground: boolean;
+  vanUnderground: boolean;
   patrols: PatrolState[];
   trafficCars: TrafficCarState[];
   large?: boolean;
@@ -30,6 +31,7 @@ function MapSvg({
   vanZ,
   inVehicle,
   isUnderground,
+  vanUnderground,
   patrols,
   trafficCars,
   large = false,
@@ -38,7 +40,7 @@ function MapSvg({
   const H = large ? 580 : 134;
 
   if (isUnderground) {
-    const ux = (wx: number) => ((wx + 18) / 36) * W;
+    const ux = (wx: number) => ((wx + 17) / 48) * W;
     const uy = (wz: number) => ((wz + 78) / 68) * H;
     const px = ux(playerX);
     const py = uy(playerZ);
@@ -49,6 +51,7 @@ function MapSvg({
         viewBox={`0 0 ${W} ${H}`}
         className={`block rounded-lg bg-neutral-950 ${large ? 'w-full h-auto max-h-[68vh]' : 'w-[148px] h-[134px]'}`}
       >
+        {/* Main Schwarzmarkt Hall */}
         <rect
           x={ux(-13)}
           y={uy(-74)}
@@ -57,6 +60,18 @@ function MapSvg({
           fill="#14532d"
           fillOpacity={0.55}
           stroke="#4ade80"
+          strokeWidth={large ? 2 : 1}
+          rx={4}
+        />
+        {/* East Organ Cryo-Storage & Van Garage Bay */}
+        <rect
+          x={ux(13)}
+          y={uy(-74)}
+          width={ux(27) - ux(13)}
+          height={uy(-50) - uy(-74)}
+          fill="#0c4a6e"
+          fillOpacity={0.5}
+          stroke="#38bdf8"
           strokeWidth={large ? 2 : 1}
           rx={4}
         />
@@ -91,7 +106,7 @@ function MapSvg({
           y={uy(-57)}
           textAnchor="middle"
           fill="#bef264"
-          fontSize={large ? 15 : 7.5}
+          fontSize={large ? 14 : 6.5}
           fontWeight="700"
         >
           SCHWARZMARKT-HALLE
@@ -100,7 +115,7 @@ function MapSvg({
         <circle
           cx={ux(-5.6)}
           cy={uy(-67.5)}
-          r={large ? 6 : 2.5}
+          r={large ? 6 : 2.2}
           fill="#4ade80"
           stroke="#052e16"
           strokeWidth={large ? 1.5 : 0.7}
@@ -108,31 +123,51 @@ function MapSvg({
         <circle
           cx={ux(5.6)}
           cy={uy(-67.5)}
-          r={large ? 6 : 2.5}
+          r={large ? 6 : 2.2}
           fill="#fbbf24"
           stroke="#451a03"
           strokeWidth={large ? 1.5 : 0.7}
         />
         {large && (
           <>
-            <text x={ux(-2.8)} y={uy(-16)} textAnchor="middle" fill="#fde047" fontSize="11" fontWeight="600">
+            <text x={ux(-2.8)} y={uy(-16)} textAnchor="middle" fill="#fde047" fontSize="10.5" fontWeight="600">
               ↑ Marktplatz
             </text>
-            <text x={ux(2.8)} y={uy(-16)} textAnchor="middle" fill="#67e8f9" fontSize="11" fontWeight="600">
+            <text x={ux(2.8)} y={uy(-16)} textAnchor="middle" fill="#67e8f9" fontSize="10.5" fontWeight="600">
               ↑ Hafen
             </text>
-            <text x={ux(-6.5)} y={uy(-70.5)} textAnchor="middle" fill="#4ade80" fontSize="11" fontWeight="700">
+            <text x={ux(-6.5)} y={uy(-70.5)} textAnchor="middle" fill="#4ade80" fontSize="10.5" fontWeight="700">
               Dr. Kroll · Organ-Ankauf
             </text>
-            <text x={ux(6.5)} y={uy(-70.5)} textAnchor="middle" fill="#fbbf24" fontSize="11" fontWeight="700">
+            <text x={ux(6.5)} y={uy(-70.5)} textAnchor="middle" fill="#fbbf24" fontSize="10.5" fontWeight="700">
               Viktor · Waffenhändler
             </text>
+            <text x={ux(20)} y={uy(-70.5)} textAnchor="middle" fill="#7dd3fc" fontSize="10" fontWeight="700">
+              Organ-Lager
+            </text>
+            <text x={ux(24.5)} y={uy(-56)} textAnchor="middle" fill="#4ade80" fontSize="10" fontWeight="700">
+              Ausfahrt Hafen →
+            </text>
           </>
+        )}
+        {vanUnderground && !inVehicle && (
+          <g transform={`translate(${ux(vanX)}, ${uy(vanZ)})`}>
+            <rect
+              x={large ? -6 : -2.6}
+              y={large ? -4 : -1.8}
+              width={large ? 12 : 5.2}
+              height={large ? 8 : 3.6}
+              rx={1.5}
+              fill="#18181b"
+              stroke="#f59e0b"
+              strokeWidth={large ? 1.8 : 1}
+            />
+          </g>
         )}
         <g transform={`translate(${px}, ${py}) rotate(${deg})`}>
           <polygon
             points={large ? '0,-10 7,7 0,3.5 -7,7' : '0,-5.5 4,4 0,2 -4,4'}
-            fill="#ef4444"
+            fill={inVehicle ? '#f59e0b' : '#ef4444'}
             stroke="#ffffff"
             strokeWidth={large ? 1.8 : 1.1}
           />
@@ -243,6 +278,8 @@ function MapSvg({
         <line x1={toMapX(42, W)} y1={toMapY(48, H)} x2={toMapX(42, W)} y2={toMapY(96, H)} />
         <line x1={toMapX(122, W)} y1={toMapY(48, H)} x2={toMapX(122, W)} y2={toMapY(112, H)} />
         <line x1={toMapX(-96, W)} y1={toMapY(48, H)} x2={toMapX(-96, W)} y2={toMapY(96, H)} />
+        {/* Driveway to Harbor Schwarzmarkt-Lager */}
+        <line x1={toMapX(78, W)} y1={toMapY(72, H)} x2={toMapX(96, W)} y2={toMapY(72, H)} />
       </g>
 
       {/* 3 Bridges across Oak River */}
@@ -310,6 +347,34 @@ function MapSvg({
         </text>
       </g>
 
+      {/* Harbor Schwarzmarkt-Lager (Van Garage Entrance) */}
+      <g transform={`translate(${toMapX(104, W)}, ${toMapY(72, H)})`}>
+        <rect
+          x={large ? -14 : -4.6}
+          y={large ? -10 : -3.4}
+          width={large ? 28 : 9.2}
+          height={large ? 20 : 6.8}
+          rx={2}
+          fill="#052e16"
+          stroke="#22c55e"
+          strokeWidth={large ? 1.8 : 0.8}
+        />
+        <text
+          y={large ? 3.5 : 1.6}
+          textAnchor="middle"
+          fill="#bef264"
+          fontSize={large ? 8.5 : 4}
+          fontWeight="800"
+        >
+          {large ? 'LAGER' : 'S'}
+        </text>
+        {large && (
+          <text y={-14} textAnchor="middle" fill="#4ade80" fontSize="9.5" fontWeight="700">
+            Schwarzmarkt-Lager (Van)
+          </text>
+        )}
+      </g>
+
       {/* Sewer Entrances */}
       {SEWER_ENTRANCES.map((se) => (
         <g key={se.id} transform={`translate(${toMapX(se.x, W)}, ${toMapY(se.z, H)})`}>
@@ -350,8 +415,8 @@ function MapSvg({
         />
       ))}
 
-      {/* Player's Black Van Marker */}
-      {!inVehicle && (
+      {/* Player's Black Van Marker (when parked on surface) */}
+      {!inVehicle && !vanUnderground && (
         <g transform={`translate(${toMapX(vanX, W)}, ${toMapY(vanZ, H)})`}>
           <rect
             x={large ? -6 : -2.6}
@@ -415,12 +480,12 @@ export function LargeMapModal({ onClose, ...props }: LargeMapModalProps) {
         <div className="flex items-center justify-between border-b border-neutral-800 pb-3 mb-3">
           <div>
             <h2 className="font-display text-xl font-bold text-white">
-              {props.isUnderground ? 'Kanalisation & Schwarzmarkt' : 'Stadtkarte: Oakbridge'}
+              {props.isUnderground ? 'Kanalisation & Schwarzmarkt-Lager' : 'Stadtkarte: Oakbridge'}
             </h2>
             <p className="text-xs text-neutral-400 mt-0.5">
               {props.isUnderground
-                ? 'Unterirdisches Tunnelsystem mit Organ-Ankauf & Waffenhändler'
-                : '6 Bereiche, 3 Brücken, Live-Verkehr & dein Schwarzer Van'}
+                ? 'Organ-Ankauf, Waffenhändler, Organ-Kühllager & Hafen-Ausfahrt'
+                : '6 Bereiche, 3 Brücken, Schwarzmarkt-Lager am Hafen & dein Van'}
             </p>
           </div>
           <button
@@ -451,6 +516,10 @@ export function LargeMapModal({ onClose, ...props }: LargeMapModalProps) {
                   <span className="inline-block h-3 w-3 rounded-full bg-amber-400 border border-amber-950" />
                   Waffenhändler
                 </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-sky-400 border border-sky-950" />
+                  Organ-Lager
+                </span>
               </>
             ) : (
               <>
@@ -459,16 +528,16 @@ export function LargeMapModal({ onClose, ...props }: LargeMapModalProps) {
                   Polizeistation
                 </span>
                 <span className="flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-emerald-950 border border-green-500" />
+                  Schwarzmarkt-Lager
+                </span>
+                <span className="flex items-center gap-1.5">
                   <span className="inline-block h-2.5 w-3.5 rounded-sm bg-neutral-900 border border-amber-400" />
                   Schwarzer Van
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="inline-block h-3 w-3 rounded-full bg-lime-500 border border-black" />
                   Kanal-Einstieg
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-orange-500" />
-                  Verkehr
                 </span>
               </>
             )}

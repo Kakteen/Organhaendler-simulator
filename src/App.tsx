@@ -125,6 +125,7 @@ export default function App() {
     district: DISTRICTS[0],
     discoveredDistricts: savedProgress.discoveredDistricts,
     isUnderground: false,
+    vanUnderground: false,
     inVehicle: false,
     inVanInterior: false,
     carryingNpc: false,
@@ -194,6 +195,30 @@ export default function App() {
           if (tableNpc && tableNpc.organs.length === 0) setTableNpc(null);
         } else {
           setSettingsOpen((v) => !v);
+        }
+      } else if (
+        !settingsOpen &&
+        !largeMapOpen &&
+        !organBuyerOpen &&
+        !weaponDealerOpen &&
+        !tableModalOpen &&
+        !hud.inVehicle &&
+        !hud.inVanInterior
+      ) {
+        const slotMap: Record<string, string | null> = {
+          Digit1: null,
+          Digit2: 'weapon-knuckles',
+          Digit3: 'weapon-bat',
+          Digit4: 'weapon-knife',
+          Digit5: 'weapon-pistol',
+        };
+        if (e.code in slotMap) {
+          const targetId = slotMap[e.code];
+          setSavedProgress((prev) => {
+            if (targetId !== null && !prev.ownedWeapons.includes(targetId)) return prev;
+            soundEngine.playDoorLatch();
+            return { ...prev, equippedWeapon: targetId };
+          });
         }
       }
     };
@@ -306,6 +331,18 @@ export default function App() {
     });
   }, []);
 
+  const handleSelectWeapon = useCallback((weaponId: string | null) => {
+    setSavedProgress((prev) => {
+      if (weaponId !== null && !prev.ownedWeapons.includes(weaponId)) return prev;
+      if (prev.equippedWeapon === weaponId) return prev;
+      soundEngine.playDoorLatch();
+      return {
+        ...prev,
+        equippedWeapon: weaponId,
+      };
+    });
+  }, []);
+
   const handleResetSave = useCallback(() => {
     localStorage.removeItem(SAVE_KEY);
     setSavedProgress(DEFAULT_SAVE);
@@ -363,6 +400,7 @@ export default function App() {
           onCloseWeaponDealer={() => setWeaponDealerOpen(false)}
           onBuyWeapon={handleBuyWeapon}
           onToggleEquipWeapon={handleToggleEquipWeapon}
+          onSelectWeapon={handleSelectWeapon}
           onResetSave={handleResetSave}
         />
       )}
@@ -376,6 +414,7 @@ export default function App() {
           vanZ={hud.vanZ}
           inVehicle={hud.inVehicle}
           isUnderground={hud.isUnderground}
+          vanUnderground={hud.vanUnderground}
           patrols={hud.patrols}
           trafficCars={hud.trafficCars}
           onClose={() => setLargeMapOpen(false)}
