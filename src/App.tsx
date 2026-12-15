@@ -3,7 +3,12 @@ import { GameCanvas } from './components/GameCanvas';
 import { HudOverlay } from './components/HudOverlay';
 import { LargeMapModal } from './components/Minimap';
 import { TouchControls } from './components/TouchControls';
-import { DEFAULT_KEY_BINDINGS, DISTRICTS, formatKeyCode } from './game/worldData';
+import {
+  DEFAULT_KEY_BINDINGS,
+  DISTRICTS,
+  formatKeyCode,
+  getPreviousRequiredWeapon,
+} from './game/worldData';
 import { soundEngine } from './game/audio';
 import {
   ControlSettings,
@@ -23,6 +28,7 @@ const DEFAULT_SAVE: SavedProgress = {
   organs: [],
   ownedWeapons: [],
   equippedWeapon: null,
+  pistolSuppressed: false,
   ownedUpgrades: [],
 };
 
@@ -36,19 +42,33 @@ const DEFAULT_SETTINGS: ControlSettings = {
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
 
+const REMOVED_WEAPONS = new Set(['weapon-knuckles', 'weapon-knife']);
+
 function loadProgress(): SavedProgress {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return DEFAULT_SAVE;
     const parsed = JSON.parse(raw) as Partial<SavedProgress>;
+    const ownedWeapons = Array.isArray(parsed.ownedWeapons)
+      ? parsed.ownedWeapons.filter((w) => typeof w === 'string' && !REMOVED_WEAPONS.has(w))
+      : [];
+    const equippedWeapon =
+      typeof parsed.equippedWeapon === 'string' && !REMOVED_WEAPONS.has(parsed.equippedWeapon)
+        ? parsed.equippedWeapon
+        : null;
+    const pistolSuppressed =
+      Boolean(parsed.pistolSuppressed) &&
+      ownedWeapons.includes('weapon-pistol') &&
+      ownedWeapons.includes('item-suppressor');
     return {
       cash: typeof parsed.cash === 'number' ? parsed.cash : DEFAULT_SAVE.cash,
       discoveredDistricts: Array.isArray(parsed.discoveredDistricts)
         ? parsed.discoveredDistricts
         : DEFAULT_SAVE.discoveredDistricts,
       organs: Array.isArray(parsed.organs) ? parsed.organs : [],
-      ownedWeapons: Array.isArray(parsed.ownedWeapons) ? parsed.ownedWeapons : [],
-      equippedWeapon: typeof parsed.equippedWeapon === 'string' ? parsed.equippedWeapon : null,
+      ownedWeapons,
+      equippedWeapon,
+      pistolSuppressed,
       ownedUpgrades: Array.isArray(parsed.ownedUpgrades) ? parsed.ownedUpgrades : [],
     };
   } catch {
@@ -83,7 +103,10 @@ function loadSettings(): ControlSettings {
 export default function App() {
   const [savedProgress, setSavedProgress] = useState<SavedProgress>(() => loadProgress());
   const [settings, setSettings] = useState<ControlSettings>(() => loadSettings());
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('autostart') === '1';
+  });
   const [largeMapOpen, setLargeMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [capturingKey, setCapturingKey] = useState(false);
@@ -136,6 +159,7 @@ export default function App() {
     cash: savedProgress.cash,
     organCount: savedProgress.organs.length,
     equippedWeapon: savedProgress.equippedWeapon,
+    pistolSuppressed: savedProgress.pistolSuppressed,
     ownedUpgrades: savedProgress.ownedUpgrades,
     nearbyPrompt: null,
     isCrouching: false,
@@ -176,9 +200,23 @@ export default function App() {
     return () => document.removeEventListener('touchmove', preventPullRefresh);
   }, []);
 
-  // Global shortcuts: customizable Map key & Escape to close modals or open Settings
+  // Global shortcuts: Enter/Space to start on Title Screen, Map key, Escape, and Weapon Hotbar 1-5
   useEffect(() => {
-    if (!started) return;
+    if (!started) {
+      const onStartKey = (e: KeyboardEvent) => {
+        if (e.repeat) return;
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+          setStarted(true);
+        }
+      };
+      window.addEventListener('keydown', onStartKey);
+      return () => window.removeEventListener('keydown', onStartKey);
+    }
+
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || capturingKey) return;
       if (e.code === settings.keyBindings.map && !settingsOpen && !hud.inVanInterior) {
@@ -207,10 +245,9 @@ export default function App() {
       ) {
         const slotMap: Record<string, string | null> = {
           Digit1: null,
-          Digit2: 'weapon-knuckles',
-          Digit3: 'weapon-bat',
-          Digit4: 'weapon-knife',
-          Digit5: 'weapon-pistol',
+          Digit2: 'weapon-bat',
+          Digit3: 'weapon-revolver',
+          Digit4: 'weapon-pistol',
         };
         if (e.code in slotMap) {
           const targetId = slotMap[e.code];
@@ -218,6 +255,17 @@ export default function App() {
             if (targetId !== null && !prev.ownedWeapons.includes(targetId)) return prev;
             soundEngine.playDoorLatch();
             return { ...prev, equippedWeapon: targetId };
+          });
+        } else if (e.code === 'Digit5') {
+          setSavedProgress((prev) => {
+            if (
+              !prev.ownedWeapons.includes('weapon-pistol') ||
+              !prev.ownedWeapons.includes('item-suppressor')
+            ) {
+              return prev;
+            }
+            soundEngine.playDoorLatch();
+            return { ...prev, pistolSuppressed: !prev.pistolSuppressed };
           });
         }
       }
@@ -234,6 +282,7 @@ export default function App() {
     tableModalOpen,
     tableNpc,
     settings.keyBindings.map,
+    hud.inVehicle,
     hud.inVanInterior,
   ]);
 
@@ -276,20 +325,25 @@ export default function App() {
     }
   }, [tableNpc]);
 
-  const handleSellOrgan = useCallback((uid: string) => {
-    setSavedProgress((prev) => {
-      const target = prev.organs.find((o) => o.uid === uid);
-      if (!target) return prev;
-      soundEngine.playPickup();
-      return {
-        ...prev,
-        cash: prev.cash + target.value,
-        organs: prev.organs.filter((o) => o.uid !== uid),
-      };
-    });
-  }, []);
+  const handleSellOrgan = useCallback(
+    (uid: string) => {
+      if (!hud.vanUnderground || hud.inVehicle) return;
+      setSavedProgress((prev) => {
+        const target = prev.organs.find((o) => o.uid === uid);
+        if (!target) return prev;
+        soundEngine.playPickup();
+        return {
+          ...prev,
+          cash: prev.cash + target.value,
+          organs: prev.organs.filter((o) => o.uid !== uid),
+        };
+      });
+    },
+    [hud.vanUnderground, hud.inVehicle],
+  );
 
   const handleSellAllOrgans = useCallback(() => {
+    if (!hud.vanUnderground || hud.inVehicle) return;
     setSavedProgress((prev) => {
       if (prev.organs.length === 0) return prev;
       const sum = prev.organs.reduce((acc, o) => acc + o.value, 0);
@@ -300,11 +354,15 @@ export default function App() {
         organs: [],
       };
     });
-  }, []);
+  }, [hud.vanUnderground, hud.inVehicle]);
 
   const handleBuyWeapon = useCallback((item: WeaponItem) => {
     setSavedProgress((prev) => {
       if (prev.ownedWeapons.includes(item.id) || prev.cash < item.price) return prev;
+      if (!item.isGear) {
+        const prevReq = getPreviousRequiredWeapon(item.id);
+        if (prevReq && !prev.ownedWeapons.includes(prevReq.id)) return prev;
+      }
       soundEngine.playPickup();
       const nextOwnedWeapons = [...prev.ownedWeapons, item.id];
       const nextOwnedUpgrades = item.isGear
@@ -315,7 +373,8 @@ export default function App() {
         cash: prev.cash - item.price,
         ownedWeapons: nextOwnedWeapons,
         ownedUpgrades: nextOwnedUpgrades,
-        equippedWeapon: item.isGear ? prev.equippedWeapon : item.id,
+        equippedWeapon:
+          item.isGear || item.isAttachment ? prev.equippedWeapon : item.id,
       };
     });
   }, []);
@@ -343,6 +402,22 @@ export default function App() {
     });
   }, []);
 
+  const handleToggleSuppressor = useCallback(() => {
+    setSavedProgress((prev) => {
+      if (
+        !prev.ownedWeapons.includes('weapon-pistol') ||
+        !prev.ownedWeapons.includes('item-suppressor')
+      ) {
+        return prev;
+      }
+      soundEngine.playDoorLatch();
+      return {
+        ...prev,
+        pistolSuppressed: !prev.pistolSuppressed,
+      };
+    });
+  }, []);
+
   const handleResetSave = useCallback(() => {
     localStorage.removeItem(SAVE_KEY);
     setSavedProgress(DEFAULT_SAVE);
@@ -355,8 +430,15 @@ export default function App() {
     largeMapOpen || settingsOpen || organBuyerOpen || weaponDealerOpen || tableModalOpen;
   const kb = settings.keyBindings;
 
+  useEffect(() => {
+    document.body.dataset.state = !started ? 'title' : anyModalOpen ? 'paused' : 'playing';
+  }, [started, anyModalOpen]);
+
   return (
-    <div className="relative h-full w-full overflow-hidden bg-neutral-950 touch-none">
+    <div
+      data-testid="game-canvas-wrap"
+      className="relative h-full w-full overflow-hidden bg-neutral-950 touch-none"
+    >
       <GameCanvas
         inputRef={inputRef}
         initialProgress={savedProgress}
@@ -386,6 +468,7 @@ export default function App() {
           weaponDealerOpen={weaponDealerOpen}
           ownedWeapons={savedProgress.ownedWeapons}
           equippedWeapon={savedProgress.equippedWeapon}
+          pistolSuppressed={savedProgress.pistolSuppressed}
           onOpenLargeMap={() => setLargeMapOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onCloseSettings={() => setSettingsOpen(false)}
@@ -401,6 +484,7 @@ export default function App() {
           onBuyWeapon={handleBuyWeapon}
           onToggleEquipWeapon={handleToggleEquipWeapon}
           onSelectWeapon={handleSelectWeapon}
+          onToggleSuppressor={handleToggleSuppressor}
           onResetSave={handleResetSave}
         />
       )}
@@ -471,6 +555,7 @@ export default function App() {
             <div className="mt-5 flex items-center gap-3">
               <button
                 type="button"
+                data-start="true"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   setStarted(true);

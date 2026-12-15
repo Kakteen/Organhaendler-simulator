@@ -9,6 +9,11 @@ import {
   createSignTexture,
 } from './textures';
 import { buildNPC, CharacterRig } from './character';
+import {
+  createRagdollState,
+  PedestrianState,
+  RagdollBody,
+} from './combatPhysics';
 import { generateNpcOrgans, SEWER_ENTRANCES } from './worldData';
 
 export interface WorldPatrol {
@@ -22,20 +27,18 @@ export interface WorldPatrol {
   speed: number;
 }
 
-export interface WorldPedestrian {
+export interface WorldPedestrian extends RagdollBody {
   id: string;
   name: string;
   rig: CharacterRig;
   waypoints: THREE.Vector2[];
   currentIdx: number;
-  x: number;
-  z: number;
-  yaw: number;
   speed: number;
   hits: number;
   hitFlash: number;
-  state: 'walking' | 'knocked_out' | 'carried' | 'on_table' | 'done';
+  state: PedestrianState;
   respawnTimer: number;
+  vanImpactCooldown: number;
   organs: OrganItem[];
 }
 
@@ -511,6 +514,20 @@ export function buildOakbridgeWorld(
         win.position.set(wx, wy, faceZ);
         g.add(frame, win);
       });
+      if (opts.d >= 8) {
+        [-opts.w / 2 - 0.04, opts.w / 2 + 0.04].forEach((sx) => {
+          [-opts.d * 0.24, opts.d * 0.24].forEach((sz) => {
+            const sFrame = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.45, 1.85), darkTrimMat);
+            sFrame.position.set(sx, wy, sz);
+            const sWin = new THREE.Mesh(
+              new THREE.BoxGeometry(0.18, 1.2, 1.55),
+              s === 0 ? warmWindowMat : windowGlassMat,
+            );
+            sWin.position.set(sx, wy, sz);
+            g.add(sFrame, sWin);
+          });
+        });
+      }
     }
 
     if (opts.awningColor !== undefined) {
@@ -1811,22 +1828,22 @@ export function buildOakbridgeWorld(
   // =========================================================================
   const patrolRoutes: THREE.Vector2[][] = [
     [
-      new THREE.Vector2(-30, -28),
-      new THREE.Vector2(30, -28),
-      new THREE.Vector2(30, 8),
-      new THREE.Vector2(-30, 8),
+      new THREE.Vector2(-31, -29),
+      new THREE.Vector2(31, -29),
+      new THREE.Vector2(31, 7),
+      new THREE.Vector2(-31, 7),
     ],
     [
-      new THREE.Vector2(-104, -30),
-      new THREE.Vector2(-70, -30),
-      new THREE.Vector2(-70, 8),
-      new THREE.Vector2(-104, 8),
+      new THREE.Vector2(-105, -29),
+      new THREE.Vector2(-81, -29),
+      new THREE.Vector2(-81, 7),
+      new THREE.Vector2(-105, 7),
     ],
     [
-      new THREE.Vector2(36, 52),
-      new THREE.Vector2(84, 52),
-      new THREE.Vector2(84, 92),
-      new THREE.Vector2(36, 92),
+      new THREE.Vector2(47, 52.8),
+      new THREE.Vector2(73, 52.8),
+      new THREE.Vector2(73, 91),
+      new THREE.Vector2(47, 91),
     ],
   ];
 
@@ -1875,7 +1892,7 @@ export function buildOakbridgeWorld(
       pants: '#1e293b',
       skin: '#f1c7a4',
       hair: '#451a03',
-      waypoints: [[-18, -28], [18, -28], [18, 4], [-18, 4]],
+      waypoints: [[-16, -28.5], [16, -28.5], [16, 6.5], [-16, 6.5]],
     },
     {
       name: 'Passantin Mia',
@@ -1883,7 +1900,7 @@ export function buildOakbridgeWorld(
       pants: '#334155',
       skin: '#f5d0b5',
       hair: '#78350f',
-      waypoints: [[12, -39], [-24, -39], [-24, -56], [12, -56]],
+      waypoints: [[-10.5, -40], [-31, -40], [-31, -57], [-10.5, -57]],
     },
     {
       name: 'Arbeiter Bernd',
@@ -1891,7 +1908,7 @@ export function buildOakbridgeWorld(
       pants: '#292524',
       skin: '#e5b899',
       hat: '#facc15',
-      waypoints: [[-66, 54], [-38, 54], [-38, 90], [-66, 90]],
+      waypoints: [[-71, 53], [-47, 53], [-47, 69.5], [-71, 69.5]],
     },
     {
       name: 'Hafenarbeiter Tom',
@@ -1899,7 +1916,7 @@ export function buildOakbridgeWorld(
       pants: '#0f172a',
       skin: '#d4a373',
       hat: '#1e293b',
-      waypoints: [[18, 54], [72, 54], [72, 90], [18, 90]],
+      waypoints: [[73, 91], [47, 91], [47, 52.8], [73, 52.8]],
     },
     {
       name: 'Nachbarin Clara',
@@ -1907,7 +1924,7 @@ export function buildOakbridgeWorld(
       pants: '#1e293b',
       skin: '#f1c7a4',
       hair: '#ca8a04',
-      waypoints: [[70, -82], [116, -82], [116, -40], [70, -40]],
+      waypoints: [[83, -83], [116, -83], [116, -65], [83, -65]],
     },
     {
       name: 'Jogger Jan',
@@ -1915,7 +1932,7 @@ export function buildOakbridgeWorld(
       pants: '#18181b',
       skin: '#e5b899',
       hair: '#27272a',
-      waypoints: [[44, -28], [72, -28], [72, 6], [44, 6]],
+      waypoints: [[41, -29], [72, -29], [72, 6.5], [41, 6.5]],
     },
     {
       name: 'Motel-Gast Rico',
@@ -1923,7 +1940,7 @@ export function buildOakbridgeWorld(
       pants: '#1e293b',
       skin: '#c68b59',
       hat: '#991b1b',
-      waypoints: [[-106, -42], [-84, -42], [-84, 6], [-106, 6]],
+      waypoints: [[-81, 6.5], [-105, 6.5], [-105, -29], [-81, -29]],
     },
     {
       name: 'Kunde Paul',
@@ -1931,7 +1948,7 @@ export function buildOakbridgeWorld(
       pants: '#27272a',
       skin: '#f0c8a8',
       hair: '#52525b',
-      waypoints: [[-42, -82], [-8, -82], [-8, -42], [-42, -42]],
+      waypoints: [[-33, -83], [-9.5, -83], [-9.5, -67], [-33, -67]],
     },
     {
       name: 'Passant Jonas',
@@ -1939,7 +1956,7 @@ export function buildOakbridgeWorld(
       pants: '#1f2937',
       skin: '#f1c7a4',
       hair: '#18181b',
-      waypoints: [[-70, 6], [-32, 6], [-32, -28], [-70, -28]],
+      waypoints: [[-71, 6.5], [-41, 6.5], [-41, -29], [-71, -29]],
     },
     {
       name: 'Passantin Nina',
@@ -1947,7 +1964,7 @@ export function buildOakbridgeWorld(
       pants: '#3f3f46',
       skin: '#e5b899',
       hair: '#92400e',
-      waypoints: [[84, 6], [116, 6], [116, -28], [84, -28]],
+      waypoints: [[83, -5.5], [116, -5.5], [116, -29], [83, -29]],
     },
     {
       name: 'Mechaniker Kai',
@@ -1955,7 +1972,7 @@ export function buildOakbridgeWorld(
       pants: '#18181b',
       skin: '#d4a373',
       hat: '#ea580c',
-      waypoints: [[-90, 54], [-90, 90], [-52, 90], [-52, 54]],
+      waypoints: [[-91, 53], [-91, 91], [-79, 91], [-79, 53]],
     },
     {
       name: 'Passant Felix',
@@ -1963,7 +1980,7 @@ export function buildOakbridgeWorld(
       pants: '#292524',
       skin: '#f5d0b5',
       hair: '#713f12',
-      waypoints: [[-104, -82], [-70, -82], [-70, -40], [-104, -40]],
+      waypoints: [[-111, -83], [-81, -83], [-81, -67], [-111, -67]],
     },
   ];
 
@@ -1989,14 +2006,13 @@ export function buildOakbridgeWorld(
       rig,
       waypoints: wps,
       currentIdx: 1,
-      x: wps[0].x,
-      z: wps[0].y,
-      yaw: 0,
+      ...createRagdollState(wps[0].x, wps[0].y, 0),
       speed: 2.0 + (idx % 3) * 0.25,
       hits: 0,
       hitFlash: 0,
       state: 'walking',
       respawnTimer: 0,
+      vanImpactCooldown: 0,
       organs: generateNpcOrgans(),
     });
   });

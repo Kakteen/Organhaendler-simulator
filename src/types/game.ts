@@ -53,8 +53,10 @@ export interface WeaponItem {
   price: number;
   hitsToKnockout: number;
   range: number;
+  cooldown?: number;
   isRanged?: boolean;
   isGear?: boolean;
+  isAttachment?: boolean;
   effectLabel: string;
 }
 
@@ -133,6 +135,7 @@ export interface HudSnapshot {
   cash: number;
   organCount: number;
   equippedWeapon: string | null;
+  pistolSuppressed: boolean;
   ownedUpgrades: string[];
   nearbyPrompt: {
     id: string;
@@ -156,5 +159,6 @@ export interface SavedProgress {
   organs: OrganItem[];
   ownedWeapons: string[];
   equippedWeapon: string | null;
+  pistolSuppressed: boolean;
   ownedUpgrades: string[];
 }

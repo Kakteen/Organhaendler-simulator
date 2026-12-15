@@ -5,6 +5,8 @@ import {
   createNpcFaceTexture,
 } from './textures';
 
+import type { RagdollLimbAngles } from './combatPhysics';
+
 export interface CharacterRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
@@ -15,6 +17,7 @@ export interface CharacterRig {
   rightLeg: THREE.Group;
   briefcase?: THREE.Group;
   weapons?: Record<string, THREE.Group>;
+  pistolSuppressor?: THREE.Mesh;
   walkPhase: number;
 }
 
@@ -302,15 +305,6 @@ export function buildAgent47(anisotropy: number): CharacterRig {
   const darkGunMat = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.65, roughness: 0.35 });
   const woodBatMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.55 });
 
-  // Knuckles
-  const knuckles = new THREE.Group();
-  knuckles.position.set(0, -0.62, 0.08);
-  const kRing = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.09), steelMat);
-  knuckles.add(kRing);
-  knuckles.visible = false;
-  right.armGroup.add(knuckles);
-  weapons['weapon-knuckles'] = knuckles;
-
   // Bat
   const bat = new THREE.Group();
   bat.position.set(0, -0.62, 0.1);
@@ -322,19 +316,30 @@ export function buildAgent47(anisotropy: number): CharacterRig {
   right.armGroup.add(bat);
   weapons['weapon-bat'] = bat;
 
-  // Knife
-  const knife = new THREE.Group();
-  knife.position.set(0, -0.6, 0.14);
-  knife.rotation.x = Math.PI * 0.5;
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.05), darkGunMat);
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.28, 0.05), steelMat);
-  blade.position.y = 0.21;
-  knife.add(handle, blade);
-  knife.visible = false;
-  right.armGroup.add(knife);
-  weapons['weapon-knife'] = knife;
+  // Revolver
+  const revolver = new THREE.Group();
+  revolver.position.set(0, -0.58, 0.12);
+  revolver.rotation.x = Math.PI * 0.5;
+  const revGrip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.15, 0.08), woodBatMat);
+  revGrip.position.set(0, 0.03, 0.025);
+  const revFrame = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.14, 0.075), steelMat);
+  revFrame.position.set(0, 0.1, -0.035);
+  const revCylinder = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.044, 0.044, 0.08, 10),
+    darkGunMat,
+  );
+  revCylinder.position.set(0, 0.12, -0.04);
+  const revBarrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.024, 0.22, 8),
+    steelMat,
+  );
+  revBarrel.position.set(0, 0.25, -0.05);
+  revolver.add(revGrip, revFrame, revCylinder, revBarrel);
+  revolver.visible = false;
+  right.armGroup.add(revolver);
+  weapons['weapon-revolver'] = revolver;
 
-  // Silenced Pistol
+  // Standard 9mm Pistol + detachable Suppressor
   const pistol = new THREE.Group();
   pistol.position.set(0, -0.58, 0.12);
   pistol.rotation.x = Math.PI * 0.5;
@@ -344,6 +349,7 @@ export function buildAgent47(anisotropy: number): CharacterRig {
   slide.position.set(0, 0.14, -0.04);
   const suppressor = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.22, 10), steelMat);
   suppressor.position.set(0, 0.36, -0.04);
+  suppressor.visible = false;
   pistol.add(grip, slide, suppressor);
   pistol.visible = false;
   right.armGroup.add(pistol);
@@ -359,6 +365,7 @@ export function buildAgent47(anisotropy: number): CharacterRig {
     rightLeg,
     briefcase: right.briefcase,
     weapons,
+    pistolSuppressor: suppressor,
     walkPhase: 0,
   };
 }
@@ -510,6 +517,16 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
   };
 }
 
+export function applyRagdollPose(rig: CharacterRig, limbs: RagdollLimbAngles) {
+  rig.bodyPivot.position.y = 0;
+  rig.bodyPivot.rotation.set(limbs.torsoPitch, 0, limbs.torsoRoll);
+  rig.head.rotation.set(limbs.headX, 0, limbs.headZ);
+  rig.leftArm.rotation.set(limbs.leftArmX, 0, limbs.leftArmZ);
+  rig.rightArm.rotation.set(limbs.rightArmX, 0, limbs.rightArmZ);
+  rig.leftLeg.rotation.set(limbs.leftLegX, 0, limbs.leftLegZ);
+  rig.rightLeg.rotation.set(limbs.rightLegX, 0, limbs.rightLegZ);
+}
+
 export function animateCharacterRig(
   rig: CharacterRig,
   dt: number,
@@ -520,6 +537,7 @@ export function animateCharacterRig(
   punchProgress = 0,
   isCarrying = false,
   equippedWeapon: string | null = null,
+  pistolSuppressed = false,
 ) {
   const moving = speed > 0.25;
   const freq = speed > 6.5 ? 12.5 : 8.5;
@@ -533,6 +551,13 @@ export function animateCharacterRig(
   const targetLeanX = isCrouch ? 0.22 : speed > 6.5 ? 0.12 : 0;
   rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, targetBodyY, 14, dt);
   rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, targetLeanX, 12, dt);
+  rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 14, dt);
+  rig.head.rotation.x = THREE.MathUtils.damp(rig.head.rotation.x, 0, 14, dt);
+  rig.head.rotation.z = THREE.MathUtils.damp(rig.head.rotation.z, 0, 14, dt);
+  rig.leftArm.rotation.z = THREE.MathUtils.damp(rig.leftArm.rotation.z, 0, 14, dt);
+  rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, 0, 14, dt);
+  rig.leftLeg.rotation.z = THREE.MathUtils.damp(rig.leftLeg.rotation.z, 0, 14, dt);
+  rig.rightLeg.rotation.z = THREE.MathUtils.damp(rig.rightLeg.rotation.z, 0, 14, dt);
 
   if (!isGrounded) {
     rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0.45, 12, dt);
@@ -583,5 +608,9 @@ export function animateCharacterRig(
     Object.entries(rig.weapons).forEach(([id, mesh]) => {
       mesh.visible = !isCarrying && id === equippedWeapon;
     });
+  }
+  if (rig.pistolSuppressor) {
+    rig.pistolSuppressor.visible =
+      !isCarrying && equippedWeapon === 'weapon-pistol' && pistolSuppressed;
   }
 }

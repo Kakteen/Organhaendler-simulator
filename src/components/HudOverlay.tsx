@@ -11,9 +11,8 @@ import {
   MapPin,
   RotateCcw,
   Settings,
-  Shield,
-  Sword,
   Swords,
+  Target,
   Volume2,
   VolumeX,
   X,
@@ -22,6 +21,7 @@ import { ControlSettings, HudSnapshot, KeyAction, OrganItem, WeaponItem } from '
 import {
   DEFAULT_KEY_BINDINGS,
   formatKeyCode,
+  getPreviousRequiredWeapon,
   KEY_ACTION_LABELS,
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
@@ -39,6 +39,7 @@ interface HudOverlayProps {
   weaponDealerOpen: boolean;
   ownedWeapons: string[];
   equippedWeapon: string | null;
+  pistolSuppressed: boolean;
   onOpenLargeMap: () => void;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
@@ -54,6 +55,7 @@ interface HudOverlayProps {
   onBuyWeapon: (item: WeaponItem) => void;
   onToggleEquipWeapon: (weaponId: string) => void;
   onSelectWeapon: (weaponId: string | null) => void;
+  onToggleSuppressor: () => void;
   onResetSave: () => void;
 }
 
@@ -82,6 +84,7 @@ export function HudOverlay({
   weaponDealerOpen,
   ownedWeapons,
   equippedWeapon,
+  pistolSuppressed,
   onOpenLargeMap,
   onOpenSettings,
   onCloseSettings,
@@ -97,6 +100,7 @@ export function HudOverlay({
   onBuyWeapon,
   onToggleEquipWeapon,
   onSelectWeapon,
+  onToggleSuppressor,
   onResetSave,
 }: HudOverlayProps) {
   const [confirmReset, setConfirmReset] = useState(false);
@@ -147,9 +151,9 @@ export function HudOverlay({
   return (
     <>
       {/* TOP BAR HUD */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-3 p-3 sm:p-4">
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-2.5 sm:gap-3 sm:p-4">
         {/* Top-Left: Clickable Minimap + District / Van Info */}
-        <div className="pointer-events-auto flex items-start gap-3">
+        <div className="pointer-events-auto flex min-w-0 items-start gap-2 sm:gap-3">
           {!hud.inVanInterior && (
             <div className="hidden sm:block">
               <Minimap
@@ -168,22 +172,22 @@ export function HudOverlay({
             </div>
           )}
 
-          <div className="rounded-xl border border-neutral-700/80 bg-neutral-950/90 px-3.5 py-2.5 shadow-lg">
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 max-w-[190px] sm:max-w-none rounded-xl border border-neutral-700/80 bg-neutral-950/90 px-2.5 py-2 sm:px-3.5 sm:py-2.5 shadow-lg">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <MapPin
                 className="h-4 w-4 shrink-0"
                 style={{ color: hud.inVanInterior ? '#f59e0b' : hud.district.accentColor }}
               />
-              <span className="font-display text-base font-bold tracking-wide text-white whitespace-nowrap">
+              <span className="font-display truncate text-sm sm:text-base font-bold tracking-wide text-white">
                 {hud.inVanInterior ? 'Schwarzer Van · Laderaum' : hud.district.name}
               </span>
             </div>
-            <p className="text-xs text-neutral-400 mt-0.5 whitespace-nowrap">
+            <p className="text-[11px] sm:text-xs text-neutral-400 mt-0.5 truncate sm:whitespace-nowrap">
               {hud.inVanInterior
                 ? 'First-Person · Operationsliege & Werkzeugwand'
                 : hud.district.subtitle}
             </p>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-neutral-400 font-mono-num">
+            <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-neutral-400 font-mono-num">
               <span>{hud.discoveredDistricts.length}/7 Bereiche</span>
               {hud.carryingNpc && (
                 <>
@@ -194,7 +198,13 @@ export function HudOverlay({
               {equippedWeaponInfo && !hud.carryingNpc && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-sky-300">{equippedWeaponInfo.name}</span>
+                  <span className="text-sky-300">
+                    {equippedWeaponInfo.id === 'weapon-pistol' &&
+                    pistolSuppressed &&
+                    ownedWeapons.includes('item-suppressor')
+                      ? 'Pistole (Schallgedämpft)'
+                      : equippedWeaponInfo.name}
+                  </span>
                 </>
               )}
             </div>
@@ -202,19 +212,19 @@ export function HudOverlay({
         </div>
 
         {/* Top-Right: Organs, Cash, Map, Controls Settings, Mute */}
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           {hud.organCount > 0 && (
-            <div className="rounded-xl border border-rose-500/40 bg-neutral-950/90 px-3 py-2 shadow-lg">
-              <div className="text-[11px] text-neutral-400">Organe</div>
-              <div className="font-mono-num text-base font-bold text-rose-400">
+            <div className="rounded-xl border border-rose-500/40 bg-neutral-950/90 px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-lg">
+              <div className="text-[10px] sm:text-[11px] text-neutral-400">Organe</div>
+              <div className="font-mono-num text-sm sm:text-base font-bold text-rose-400">
                 {hud.organCount}
               </div>
             </div>
           )}
 
-          <div className="rounded-xl border border-neutral-700/80 bg-neutral-950/90 px-3.5 py-2 shadow-lg">
-            <div className="text-[11px] text-neutral-400">Bargeld</div>
-            <div className="font-mono-num text-base font-bold text-emerald-400">
+          <div className="rounded-xl border border-neutral-700/80 bg-neutral-950/90 px-2.5 py-1.5 sm:px-3.5 sm:py-2 shadow-lg">
+            <div className="text-[10px] sm:text-[11px] text-neutral-400">Bargeld</div>
+            <div className="font-mono-num text-sm sm:text-base font-bold text-emerald-400">
               ${hud.cash.toLocaleString('de-DE')}
             </div>
           </div>
@@ -226,8 +236,9 @@ export function HudOverlay({
                 e.currentTarget.blur();
                 onOpenLargeMap();
               }}
-              className="flex h-11 items-center gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/90 px-3 text-xs font-semibold text-neutral-200 shadow-lg hover:bg-neutral-900 hover:text-white transition-colors whitespace-nowrap shrink-0"
+              className="flex h-10 w-10 sm:w-auto sm:h-11 items-center justify-center sm:gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/90 sm:px-3 text-xs font-semibold text-neutral-200 shadow-lg hover:bg-neutral-900 hover:text-white transition-colors whitespace-nowrap shrink-0"
               title={`Große Karte öffnen (${formatKeyCode(kb.map)})`}
+              aria-label="Karte"
             >
               <Map className="h-4 w-4 text-amber-400" />
               <span className="hidden sm:inline">Karte</span>
@@ -241,8 +252,9 @@ export function HudOverlay({
               setConfirmReset(false);
               onOpenSettings();
             }}
-            className="flex h-11 items-center gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/90 px-3 text-xs font-semibold text-neutral-200 shadow-lg hover:bg-neutral-900 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            className="flex h-10 w-10 sm:w-auto sm:h-11 items-center justify-center sm:gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/90 sm:px-3 text-xs font-semibold text-neutral-200 shadow-lg hover:bg-neutral-900 hover:text-white transition-colors whitespace-nowrap shrink-0"
             title="Steuerungseinstellungen (Esc)"
+            aria-label="Steuerung"
           >
             <Settings className="h-4 w-4 text-sky-400" />
             <span className="hidden sm:inline">Steuerung</span>
@@ -254,7 +266,7 @@ export function HudOverlay({
               e.currentTarget.blur();
               onUpdateSettings({ ...settings, muted: !settings.muted });
             }}
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-neutral-700/80 bg-neutral-950/90 text-neutral-300 shadow-lg hover:text-white transition-colors shrink-0"
+            className="hidden sm:flex h-11 w-11 items-center justify-center rounded-xl border border-neutral-700/80 bg-neutral-950/90 text-neutral-300 shadow-lg hover:text-white transition-colors shrink-0"
             aria-label={settings.muted ? 'Ton einschalten' : 'Ton stummschalten'}
           >
             {settings.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
@@ -307,41 +319,41 @@ export function HudOverlay({
 
         {/* Bottom Item / Weapon Selection Hotbar */}
         {!hud.inVehicle && !hud.inVanInterior && (
-          <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/92 p-1.5 shadow-xl">
+          <div
+            data-testid="weapon-hotbar"
+            className="pointer-events-auto flex max-w-[96vw] flex-wrap items-center justify-center gap-1 sm:gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/92 p-1.5 shadow-xl"
+          >
             {(
               [
                 { id: null, label: 'Fäuste', key: '1', owned: true, icon: 'hand' as const },
                 {
-                  id: 'weapon-knuckles',
-                  label: 'Schlagring',
-                  key: '2',
-                  owned: ownedWeapons.includes('weapon-knuckles'),
-                  icon: 'knuckles' as const,
-                },
-                {
                   id: 'weapon-bat',
                   label: 'Schläger',
-                  key: '3',
+                  key: '2',
                   owned: ownedWeapons.includes('weapon-bat'),
                   icon: 'bat' as const,
                 },
                 {
-                  id: 'weapon-knife',
-                  label: 'Messer',
-                  key: '4',
-                  owned: ownedWeapons.includes('weapon-knife'),
-                  icon: 'knife' as const,
+                  id: 'weapon-revolver',
+                  label: 'Revolver',
+                  key: '3',
+                  owned: ownedWeapons.includes('weapon-revolver'),
+                  icon: 'revolver' as const,
                 },
                 {
                   id: 'weapon-pistol',
                   label: 'Pistole',
-                  key: '5',
+                  key: '4',
                   owned: ownedWeapons.includes('weapon-pistol'),
                   icon: 'pistol' as const,
                 },
               ] as const
             ).map((slot) => {
               const active = equippedWeapon === slot.id;
+              const isSuppressedPistol =
+                slot.id === 'weapon-pistol' &&
+                pistolSuppressed &&
+                ownedWeapons.includes('item-suppressor');
               return (
                 <button
                   key={slot.key}
@@ -353,10 +365,10 @@ export function HudOverlay({
                   }}
                   title={
                     slot.owned
-                      ? `${slot.label} [${slot.key}]`
+                      ? `${slot.label}${isSuppressedPistol ? ' (Schallgedämpft)' : ''} [${slot.key}]`
                       : `${slot.label} (bei Viktor im Schwarzmarkt)`
                   }
-                  className={`relative flex h-12 min-w-[54px] sm:min-w-[66px] flex-col items-center justify-center rounded-lg border px-2 text-[10px] font-semibold transition-colors ${
+                  className={`relative flex h-11 sm:h-12 min-w-[52px] sm:min-w-[68px] flex-col items-center justify-center rounded-lg border px-1.5 sm:px-2 text-[10px] font-semibold transition-colors ${
                     active
                       ? 'border-amber-400 bg-amber-500/20 text-amber-200 shadow-inner'
                       : slot.owned
@@ -367,16 +379,20 @@ export function HudOverlay({
                   <span className="absolute top-0.5 left-1 font-mono-num text-[9px] text-neutral-500">
                     {slot.key}
                   </span>
+                  {isSuppressedPistol && (
+                    <span
+                      className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-400"
+                      title="Schalldämpfer montiert"
+                    />
+                  )}
                   {!slot.owned ? (
                     <Lock className="h-3.5 w-3.5 mb-0.5 text-neutral-600" />
                   ) : slot.icon === 'hand' ? (
                     <Hand className="h-3.5 w-3.5 mb-0.5" />
-                  ) : slot.icon === 'knuckles' ? (
-                    <Shield className="h-3.5 w-3.5 mb-0.5" />
                   ) : slot.icon === 'bat' ? (
                     <Hammer className="h-3.5 w-3.5 mb-0.5" />
-                  ) : slot.icon === 'knife' ? (
-                    <Sword className="h-3.5 w-3.5 mb-0.5" />
+                  ) : slot.icon === 'revolver' ? (
+                    <Target className="h-3.5 w-3.5 mb-0.5" />
                   ) : (
                     <Crosshair className="h-3.5 w-3.5 mb-0.5" />
                   )}
@@ -384,6 +400,36 @@ export function HudOverlay({
                 </button>
               );
             })}
+
+            {ownedWeapons.includes('weapon-pistol') &&
+              ownedWeapons.includes('item-suppressor') && (
+                <button
+                  type="button"
+                  data-testid="suppressor-toggle-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleSuppressor();
+                  }}
+                  title="Schalldämpfer an Pistole anbauen/abnehmen [5]"
+                  className={`relative flex h-11 sm:h-12 min-w-[68px] sm:min-w-[74px] flex-col items-center justify-center rounded-lg border px-1.5 sm:px-2 text-[10px] font-semibold transition-colors ${
+                    pistolSuppressed
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : 'border-neutral-700/80 bg-neutral-900/90 text-neutral-300 hover:border-neutral-500 hover:text-white'
+                  }`}
+                >
+                  <span className="absolute top-0.5 left-1 font-mono-num text-[9px] text-neutral-500">
+                    5
+                  </span>
+                  <span className="text-[10px] leading-tight">Schalldämpfer</span>
+                  <span
+                    className={`text-[9px] font-bold ${
+                      pistolSuppressed ? 'text-emerald-300' : 'text-amber-300'
+                    }`}
+                  >
+                    {pistolSuppressed ? 'Montiert' : 'Anbauen'}
+                  </span>
+                </button>
+              )}
           </div>
         )}
 
@@ -758,89 +804,110 @@ export function HudOverlay({
       )}
 
       {/* DR. KROLL - ORGAN BUYER MODAL */}
-      {organBuyerOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-emerald-500/40 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
-              <div className="flex items-center gap-2.5">
-                <HeartPulse className="h-5 w-5 text-emerald-400" />
-                <div>
-                  <h2 className="font-display text-xl font-bold text-white">
-                    Dr. Kroll · Organ-Ankauf
-                  </h2>
-                  <p className="text-xs text-neutral-400">
-                    Bargeld:{' '}
-                    <span className="font-mono-num text-emerald-400 font-semibold">
-                      ${hud.cash.toLocaleString('de-DE')}
-                    </span>{' '}
-                    · Inventar: {playerOrgans.length} Organe
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onCloseOrganBuyer}
-                className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 hover:text-white"
-                aria-label="Schließen"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-2.5 overflow-y-auto pr-1">
-              {playerOrgans.length === 0 ? (
-                <div className="rounded-xl border border-neutral-800 bg-neutral-950/75 p-5 text-center text-sm text-neutral-400">
-                  Du hast aktuell keine Organe dabei. Schlage in der Stadt einen NPC bewusstlos,
-                  trage ihn hinten in deinen Schwarzen Van und entnimm die Organe auf der
-                  Operationsliege.
-                </div>
-              ) : (
-                playerOrgans.map((organ) => (
-                  <div
-                    key={organ.uid}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/75 px-4 py-3"
-                  >
-                    <div>
-                      <div className="text-sm font-semibold text-white">{organ.name}</div>
-                      <div className="text-xs font-mono-num text-emerald-400">
-                        Ankaufspreis: +${organ.value}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onSellOrgan(organ.uid)}
-                      className="rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-bold text-neutral-950 hover:bg-emerald-400"
-                    >
-                      Verkaufen (+${organ.value})
-                    </button>
+      {organBuyerOpen && (() => {
+        const vanParkedInBlackMarket = hud.vanUnderground && !hud.inVehicle;
+        return (
+          <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
+            <div className="w-full max-w-lg rounded-2xl border border-emerald-500/40 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <HeartPulse className="h-5 w-5 text-emerald-400" />
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-white">
+                      Dr. Kroll · Organ-Ankauf
+                    </h2>
+                    <p className="text-xs text-neutral-400">
+                      Bargeld:{' '}
+                      <span className="font-mono-num text-emerald-400 font-semibold">
+                        ${hud.cash.toLocaleString('de-DE')}
+                      </span>{' '}
+                      · Inventar: {playerOrgans.length} Organe
+                    </p>
                   </div>
-                ))
-              )}
-            </div>
-
-            <div className="mt-4 flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
-              {playerOrgans.length > 0 ? (
+                </div>
                 <button
                   type="button"
-                  onClick={onSellAllOrgans}
-                  className="rounded-lg bg-emerald-400 px-4 py-2 text-xs font-bold text-neutral-950 hover:bg-emerald-300"
+                  onClick={onCloseOrganBuyer}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 hover:text-white"
+                  aria-label="Schließen"
                 >
-                  Alle verkaufen (+${totalOrganInventoryValue.toLocaleString('de-DE')})
+                  <X className="h-5 w-5" />
                 </button>
-              ) : (
-                <span />
+              </div>
+
+              {!vanParkedInBlackMarket && (
+                <div className="mt-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-3 text-xs text-amber-200">
+                  Dein Schwarzer Van muss zuerst im unterirdischen{' '}
+                  <span className="font-semibold text-amber-300">Schwarzmarkt-Lager</span>{' '}
+                  (Garagen-Einfahrt am Hafen) geparkt sein, bevor Dr. Kroll Organe ankauft.
+                </div>
               )}
-              <button
-                type="button"
-                onClick={onCloseOrganBuyer}
-                className="rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white"
-              >
-                Zurück in die Halle
-              </button>
+
+              <div className="mt-4 space-y-2.5 overflow-y-auto pr-1">
+                {playerOrgans.length === 0 ? (
+                  <div className="rounded-xl border border-neutral-800 bg-neutral-950/75 p-5 text-center text-sm text-neutral-400">
+                    Du hast aktuell keine Organe dabei. Schlage in der Stadt einen NPC bewusstlos,
+                    trage ihn hinten in deinen Schwarzen Van und entnimm die Organe auf der
+                    Operationsliege.
+                  </div>
+                ) : (
+                  playerOrgans.map((organ) => (
+                    <div
+                      key={organ.uid}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/75 px-4 py-3"
+                    >
+                      <div>
+                        <div className="text-sm font-semibold text-white">{organ.name}</div>
+                        <div className="text-xs font-mono-num text-emerald-400">
+                          Ankaufspreis: +${organ.value}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!vanParkedInBlackMarket}
+                        onClick={() => onSellOrgan(organ.uid)}
+                        className={`rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
+                          vanParkedInBlackMarket
+                            ? 'bg-emerald-500 text-neutral-950 hover:bg-emerald-400'
+                            : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                        }`}
+                      >
+                        Verkaufen (+${organ.value})
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
+                {playerOrgans.length > 0 ? (
+                  <button
+                    type="button"
+                    disabled={!vanParkedInBlackMarket}
+                    onClick={onSellAllOrgans}
+                    className={`rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+                      vanParkedInBlackMarket
+                        ? 'bg-emerald-400 text-neutral-950 hover:bg-emerald-300'
+                        : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                    }`}
+                  >
+                    Alle verkaufen (+${totalOrganInventoryValue.toLocaleString('de-DE')})
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  onClick={onCloseOrganBuyer}
+                  className="rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white"
+                >
+                  Zurück in die Halle
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* VIKTOR - WEAPON DEALER MODAL */}
       {weaponDealerOpen && (
@@ -857,7 +924,8 @@ export function HudOverlay({
                     Bargeld verfügbar:{' '}
                     <span className="font-mono-num text-emerald-400 font-semibold">
                       ${hud.cash.toLocaleString('de-DE')}
-                    </span>
+                    </span>{' '}
+                    · Waffen werden nacheinander freigeschaltet
                   </p>
                 </div>
               </div>
@@ -875,12 +943,16 @@ export function HudOverlay({
               {WEAPON_SHOP_ITEMS.map((item) => {
                 const owned = ownedWeapons.includes(item.id);
                 const isEquipped = equippedWeapon === item.id;
+                const prevRequired = item.isGear ? null : getPreviousRequiredWeapon(item.id);
+                const unlocked = !prevRequired || ownedWeapons.includes(prevRequired.id);
                 const canAfford = hud.cash >= item.price;
 
                 return (
                   <div
                     key={item.id}
-                    className="rounded-xl border border-neutral-800 bg-neutral-950/75 p-4 flex items-center justify-between gap-3"
+                    className={`rounded-xl border border-neutral-800 bg-neutral-950/75 p-4 flex items-center justify-between gap-3 ${
+                      !owned && !unlocked ? 'opacity-65' : ''
+                    }`}
                   >
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
@@ -888,7 +960,11 @@ export function HudOverlay({
                         <span className="text-sm font-semibold text-white">{item.name}</span>
                       </div>
                       <p className="text-xs text-neutral-400">{item.description}</p>
-                      <div className="text-xs font-mono-num text-amber-400">{item.effectLabel}</div>
+                      <div className="text-xs font-mono-num text-amber-400">
+                        {!owned && !unlocked && prevRequired
+                          ? `Benötigt zuerst: ${prevRequired.name}`
+                          : item.effectLabel}
+                      </div>
                     </div>
 
                     {owned ? (
@@ -896,6 +972,18 @@ export function HudOverlay({
                         <span className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 whitespace-nowrap">
                           Aktiv
                         </span>
+                      ) : item.isAttachment ? (
+                        <button
+                          type="button"
+                          onClick={onToggleSuppressor}
+                          className={`shrink-0 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                            pistolSuppressed
+                              ? 'border border-emerald-400 bg-emerald-500 text-neutral-950 hover:bg-emerald-400'
+                              : 'border border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                          }`}
+                        >
+                          {pistolSuppressed ? 'Angebaut (Abnehmen)' : 'An Pistole anbauen'}
+                        </button>
                       ) : (
                         <button
                           type="button"
@@ -909,6 +997,11 @@ export function HudOverlay({
                           {isEquipped ? 'Ausgerüstet' : 'Ausrüsten'}
                         </button>
                       )
+                    ) : !unlocked ? (
+                      <span className="shrink-0 flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-400 whitespace-nowrap">
+                        <Lock className="h-3.5 w-3.5" />
+                        <span>${item.price}</span>
+                      </span>
                     ) : (
                       <button
                         type="button"

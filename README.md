@@ -12,7 +12,7 @@ Ein stilisiertes 3D-Third-Person-Browsergame im Schedule-I-Look mit **React 19, 
 - **Kanalisation & Schwarzmarkt-Halle**: Erreichbar über die 3 Straßen-Gullys oder direkt per Van durch das Hafen-Gebäude — mit **Dr. Kroll (Organ-Ankauf)**, **Viktor (Waffenhändler)** und **Organ-Kühllager**
 
 ## Funktionen & Steuerung
-- **Straßen-NPCs & Nahkampf**: Auf den Gehwegen laufen NPCs herum. Über die untere **Item-Leiste (`1`–`5`)** wählst du Fäuste oder gekaufte Waffen (z. B. schallgedämpfte Pistole) aus. Mit `F` (anpassbar) oder der Touch-Taste **Schlagen** gehen NPCs bewusstlos zu Boden.
+- **Straßen-NPCs, Waffen & Ragdoll-Physik**: Über die untere **Item-Leiste (`1`–`4` + `5` Schalldämpfer)** wählst du Fäuste, Baseballschläger, langsamen Revolver oder Pistole (mit selbst montierbarem Schalldämpfer). Der erste Schlag mit dem Schläger wirft NPCs per Ragdoll-Physik um, bevor sie sich wieder aufrichten — erst der zweite Schlag schaltet sie aus. Van-Kollisionen schleudern Passanten je nach Geschwindigkeit ohne Schaden weg.
 - **Schwarzer Van & First-Person-Laderaum**: Vorne einsteigen und durch das Hafen-Tor direkt in den Schwarzmarkt fahren; hinten über die Hecktüren in den schmalen Laderaum wechseln (First-Person) mit zentraler **Operationsliege** und Handwerker-Werkzeugen an den Wänden. Pro NPC lassen sich 3 zufällige Organe entnehmen.
 - **Freie Tastenbelegung & Kamera**: Alle Tasten sowie Kamera-Follow, Empfindlichkeit, Abstand und Touch-Modus lassen sich im Steuerungsmenü (`Esc`) frei anpassen.
 

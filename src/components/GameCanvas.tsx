@@ -9,7 +9,13 @@ import {
   OrganItem,
   SavedProgress,
 } from '../types/game';
-import { animateCharacterRig, buildAgent47 } from '../game/character';
+import { animateCharacterRig, applyRagdollPose, buildAgent47 } from '../game/character';
+import {
+  applyPlayerAttackHit,
+  applyVanCollisionRagdoll,
+  createRagdollState,
+  stepRagdollPhysics,
+} from '../game/combatPhysics';
 import { buildOakbridgeWorld, WorldPedestrian } from '../game/world';
 import {
   formatKeyCode,
@@ -201,6 +207,7 @@ export function GameCanvas({
     let camYaw = Math.PI * 0.42;
     let camPitch = 0.32;
     let camDist = settingsRef.current.cameraDistance;
+    let cameraSnapped = false;
     let manualLookGrace = 0;
     let stepTimer = 0;
     let toastText: string | null = null;
@@ -215,6 +222,7 @@ export function GameCanvas({
     const setEnvironmentLayer = (layer: 'surface' | 'underground' | 'van_interior') => {
       isUnderground = layer === 'underground';
       inVanInterior = layer === 'van_interior';
+      cameraSnapped = false;
       world.surfaceGroup.visible = layer === 'surface';
       world.undergroundGroup.visible = layer === 'underground';
       world.vanInteriorGroup.visible = layer === 'van_interior';
@@ -426,6 +434,69 @@ export function GameCanvas({
       return false;
     };
 
+    const npcCollidesAt = (nx: number, nz: number, ignoreVan = false): boolean => {
+      if (nx < -144 || nx > 144 || nz < -134 || nz > 136) return true;
+      const r = 0.45;
+      for (let i = 0; i < world.surfaceColliders.length; i++) {
+        const c = world.surfaceColliders[i];
+        if (c.maxY < 0.8) continue;
+        if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
+          return true;
+        }
+      }
+      if (!ignoreVan && !vanUnderground) {
+        const v = world.playerVan;
+        const dx = nx - v.x;
+        const dz = nz - v.z;
+        const cosY = Math.cos(-v.yaw);
+        const sinY = Math.sin(-v.yaw);
+        const lx = dx * cosY - dz * sinY;
+        const lz = dx * sinY + dz * cosY;
+        if (Math.abs(lx) < 1.38 && Math.abs(lz) < 2.68) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const moveNpcSafely = (
+      npc: { x: number; z: number; yaw: number; speed: number },
+      nx: number,
+      nz: number,
+      dt: number,
+    ): number => {
+      const step = npc.speed * dt;
+      const candX = npc.x + nx * step;
+      const candZ = npc.z + nz * step;
+      if (!npcCollidesAt(candX, candZ)) {
+        npc.x = candX;
+        npc.z = candZ;
+        npc.yaw = dampAngle(npc.yaw, Math.atan2(nx, nz), 8, dt);
+        return npc.speed;
+      }
+      const tries: [number, number][] = [
+        [nx, 0],
+        [0, nz],
+        [-nz, nx],
+        [nz, -nx],
+      ];
+      for (const [tx, tz] of tries) {
+        const len = Math.hypot(tx, tz);
+        if (len < 0.05) continue;
+        const sx = tx / len;
+        const sz = tz / len;
+        const nextX = npc.x + sx * step * 0.85;
+        const nextZ = npc.z + sz * step * 0.85;
+        if (!npcCollidesAt(nextX, nextZ)) {
+          npc.x = nextX;
+          npc.z = nextZ;
+          npc.yaw = dampAngle(npc.yaw, Math.atan2(sx, sz), 8, dt);
+          return npc.speed * 0.85;
+        }
+      }
+      return 0;
+    };
+
     const clock = new THREE.Clock();
     let frameId = 0;
     let disposed = false;
@@ -592,6 +663,37 @@ export function GameCanvas({
             wm.rotation.x += wheelSpin;
           }
 
+          // Van vs Pedestrian Ragdoll Impact (0 damage, flight scales with van speed)
+          if (!vanUnderground && Math.abs(van.speed) >= 1.1) {
+            const cosV = Math.cos(-van.yaw);
+            const sinV = Math.sin(-van.yaw);
+            for (const ped of world.pedestrians) {
+              if (ped.vanImpactCooldown > 0) continue;
+              if (ped.state === 'carried' || ped.state === 'on_table' || ped.state === 'done') {
+                continue;
+              }
+              const pdx = ped.x - van.x;
+              const pdz = ped.z - van.z;
+              const lx = pdx * cosV - pdz * sinV;
+              const lz = pdx * sinV + pdz * cosV;
+              if (Math.abs(lx) < 1.36 && Math.abs(lz) < 2.66) {
+                const hit = applyVanCollisionRagdoll(
+                  ped,
+                  van.x,
+                  van.z,
+                  vx,
+                  vz,
+                  van.speed,
+                  Math.random(),
+                );
+                if (hit) {
+                  ped.vanImpactCooldown = 0.65;
+                  soundEngine.playPunch(true);
+                }
+              }
+            }
+          }
+
           playerX = van.x;
           playerY = vanGroundY;
           playerZ = van.z;
@@ -699,18 +801,27 @@ export function GameCanvas({
           if (inp.punchPressed) {
             inp.punchPressed = false;
             if (!isUnderground && !carriedPed && punchCooldown <= 0) {
-              punchCooldown = 0.36;
-              punchAnimTimer = 0.28;
-
               const weaponDef = equippedWeapon
                 ? WEAPON_SHOP_ITEMS.find((w) => w.id === equippedWeapon)
                 : undefined;
-              const hitsNeeded = weaponDef ? weaponDef.hitsToKnockout : 4;
+              punchCooldown = weaponDef?.cooldown ?? 0.36;
+              punchAnimTimer = 0.28;
+
               const range = weaponDef ? weaponDef.range : 2.35;
               const isRanged = Boolean(weaponDef?.isRanged);
+              const pistolHasSuppressor =
+                equippedWeapon === 'weapon-pistol' &&
+                progressRef.current.pistolSuppressed &&
+                progressRef.current.ownedWeapons.includes('item-suppressor');
 
               if (isRanged) {
-                soundEngine.playSilencedShot();
+                if (equippedWeapon === 'weapon-revolver') {
+                  soundEngine.playRevolverShot();
+                } else if (equippedWeapon === 'weapon-pistol' && !pistolHasSuppressor) {
+                  soundEngine.playPistolShot();
+                } else {
+                  soundEngine.playSilencedShot();
+                }
               }
 
               const fX = Math.sin(playerYaw);
@@ -719,7 +830,13 @@ export function GameCanvas({
               let bestDist = Infinity;
 
               for (const ped of world.pedestrians) {
-                if (ped.state !== 'walking') continue;
+                if (
+                  ped.state !== 'walking' &&
+                  ped.state !== 'getting_up' &&
+                  ped.state !== 'ragdoll_recover'
+                ) {
+                  continue;
+                }
                 const pdx = ped.x - playerX;
                 const pdz = ped.z - playerZ;
                 const dist = Math.hypot(pdx, pdz);
@@ -732,19 +849,26 @@ export function GameCanvas({
               }
 
               if (bestPed) {
-                bestPed.hits += 1;
-                bestPed.hitFlash = 0.25;
-                if (bestPed.hits >= hitsNeeded) {
-                  bestPed.state = 'knocked_out';
-                  bestPed.rig.root.rotation.x = -Math.PI / 2;
-                  bestPed.rig.root.position.set(bestPed.x, 0.24, bestPed.z);
+                const outcome = applyPlayerAttackHit(
+                  bestPed,
+                  weaponDef,
+                  fX,
+                  fZ,
+                  Math.random(),
+                );
+                if (outcome.knockedOut) {
                   soundEngine.playKnockout();
                   showToast(
                     `${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`,
                   );
+                } else if (outcome.knockdownOnly) {
+                  soundEngine.playPunch(true);
+                  showToast(
+                    `${bestPed.name} umgeworfen — richtet sich wieder auf (1/${outcome.hitsNeeded})`,
+                  );
                 } else {
                   if (!isRanged) soundEngine.playPunch(true);
-                  showToast(`${bestPed.name}: Treffer (${bestPed.hits}/${hitsNeeded})`);
+                  showToast(`${bestPed.name}: Treffer (${outcome.hits}/${outcome.hitsNeeded})`);
                 }
               } else if (!isRanged) {
                 soundEngine.playPunch(false);
@@ -756,6 +880,9 @@ export function GameCanvas({
           agent47.root.position.set(playerX, playerY, playerZ);
           agent47.root.rotation.y = playerYaw;
           const punchProg = punchAnimTimer > 0 ? 1 - punchAnimTimer / 0.28 : 0;
+          const pistolSuppressedActive =
+            progressRef.current.pistolSuppressed &&
+            progressRef.current.ownedWeapons.includes('item-suppressor');
           animateCharacterRig(
             agent47,
             dt,
@@ -766,6 +893,7 @@ export function GameCanvas({
             punchProg,
             Boolean(carriedPed),
             equippedWeapon,
+            pistolSuppressedActive,
           );
 
           // Update Carried Unconscious NPC over Agent 47's shoulder
@@ -790,61 +918,76 @@ export function GameCanvas({
           b.position.y = 1.45 + Math.sin(elapsed * 3) * 0.12;
         });
 
-        // Update Police Patrols
+        // Update Police Patrols (wall & van collision safe)
         for (const p of world.patrols) {
           const wp = p.waypoints[p.currentIdx];
           const dx = wp.x - p.x;
           const dz = wp.y - p.z;
           const dist = Math.hypot(dx, dz);
+          let movedSpeed = 0;
           if (dist < 0.7) {
             p.currentIdx = (p.currentIdx + 1) % p.waypoints.length;
           } else {
-            const nx = dx / dist;
-            const nz = dz / dist;
-            p.x += nx * p.speed * dt;
-            p.z += nz * p.speed * dt;
-            p.yaw = dampAngle(p.yaw, Math.atan2(nx, nz), 8, dt);
+            movedSpeed = moveNpcSafely(p, dx / dist, dz / dist, dt);
           }
           p.rig.root.position.set(p.x, world.groundHeightAt(p.x, p.z, false), p.z);
           p.rig.root.rotation.y = p.yaw;
-          animateCharacterRig(p.rig, dt, p.speed, false, true, false);
+          animateCharacterRig(p.rig, dt, movedSpeed, false, true, false);
         }
 
-        // Update Street Pedestrians
+        // Update Street Pedestrians (wall & van collision safe + full ragdoll physics)
         for (const ped of world.pedestrians) {
           if (ped.hitFlash > 0) {
             ped.hitFlash = Math.max(0, ped.hitFlash - dt);
           }
+          if (ped.vanImpactCooldown > 0) {
+            ped.vanImpactCooldown = Math.max(0, ped.vanImpactCooldown - dt);
+          }
+
           if (ped.state === 'walking') {
             const wp = ped.waypoints[ped.currentIdx];
             const dx = wp.x - ped.x;
             const dz = wp.y - ped.z;
             const dist = Math.hypot(dx, dz);
+            let movedSpeed = 0;
             if (dist < 0.7) {
               ped.currentIdx = (ped.currentIdx + 1) % ped.waypoints.length;
             } else {
-              const nx = dx / dist;
-              const nz = dz / dist;
-              ped.x += nx * ped.speed * dt;
-              ped.z += nz * ped.speed * dt;
-              ped.yaw = dampAngle(ped.yaw, Math.atan2(nx, nz), 8, dt);
+              movedSpeed = moveNpcSafely(ped, dx / dist, dz / dist, dt);
             }
+            ped.y = world.groundHeightAt(ped.x, ped.z, false);
             ped.rig.root.visible = true;
-            ped.rig.root.position.set(ped.x, world.groundHeightAt(ped.x, ped.z, false), ped.z);
+            ped.rig.root.position.set(ped.x, ped.y, ped.z);
             ped.rig.root.rotation.set(0, ped.yaw, 0);
-            animateCharacterRig(ped.rig, dt, ped.speed, false, true, false);
+            animateCharacterRig(ped.rig, dt, movedSpeed, false, true, false);
+          } else if (
+            ped.state === 'ragdoll_recover' ||
+            ped.state === 'ragdoll_ko' ||
+            ped.state === 'getting_up'
+          ) {
+            const groundY = world.groundHeightAt(ped.x, ped.z, false);
+            stepRagdollPhysics(ped, dt, groundY, (nx, nz) => npcCollidesAt(nx, nz, true));
+            ped.rig.root.visible = true;
+            ped.rig.root.position.set(ped.x, ped.y, ped.z);
+            ped.rig.root.rotation.set(ped.rotX, ped.yaw, ped.rotZ);
+            applyRagdollPose(ped.rig, ped.limbs);
+          } else if (ped.state === 'knocked_out') {
+            ped.rig.root.visible = true;
+            ped.rig.root.position.set(ped.x, ped.y, ped.z);
+            ped.rig.root.rotation.set(ped.rotX, ped.yaw, ped.rotZ);
+            applyRagdollPose(ped.rig, ped.limbs);
           } else if (ped.state === 'done') {
             ped.respawnTimer -= dt;
             if (ped.respawnTimer <= 0) {
               const startWp = ped.waypoints[0];
-              ped.x = startWp.x;
-              ped.z = startWp.y;
+              Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
               ped.currentIdx = 1 % ped.waypoints.length;
               ped.hits = 0;
               ped.state = 'walking';
               ped.organs = generateNpcOrgans();
               ped.rig.root.visible = true;
               ped.rig.root.rotation.set(0, 0, 0);
+              applyRagdollPose(ped.rig, ped.limbs);
             }
           }
         }
@@ -1264,10 +1407,17 @@ export function GameCanvas({
             const dropX = playerX + Math.sin(playerYaw) * 0.9;
             const dropZ = playerZ + Math.cos(playerYaw) * 0.9;
             carriedPed.x = dropX;
+            carriedPed.y = 0.25;
             carriedPed.z = dropZ;
+            carriedPed.vx = 0;
+            carriedPed.vy = 0;
+            carriedPed.vz = 0;
+            carriedPed.rotX = -Math.PI * 0.48;
+            carriedPed.rotZ = 0;
+            carriedPed.staysDown = true;
             carriedPed.state = 'knocked_out';
-            carriedPed.rig.root.position.set(dropX, 0.24, dropZ);
-            carriedPed.rig.root.rotation.set(-Math.PI / 2, 0, 0);
+            carriedPed.rig.root.position.set(dropX, 0.25, dropZ);
+            carriedPed.rig.root.rotation.set(-Math.PI * 0.48, carriedPed.yaw, 0);
             carriedPed = null;
             showToast('NPC abgelegt');
           }
@@ -1301,12 +1451,18 @@ export function GameCanvas({
             cash: progressRef.current.cash,
             organCount: progressRef.current.organs.length,
             equippedWeapon: progressRef.current.equippedWeapon,
+            pistolSuppressed:
+              progressRef.current.pistolSuppressed &&
+              progressRef.current.ownedWeapons.includes('item-suppressor'),
             ownedUpgrades: progressRef.current.ownedUpgrades,
             nearbyPrompt: closest
               ? {
                   id: closest.id,
                   label: closest.title,
-                  sublabel: closest.subtitle,
+                  sublabel:
+                    closest.type === 'organ_buyer' && !vanUnderground
+                      ? 'Parke deinen Van zuerst im Schwarzmarkt-Lager (Hafen)'
+                      : closest.subtitle,
                   actionType:
                     closest.type === 'van_cab' ||
                     closest.type === 'van_rear' ||
@@ -1373,7 +1529,12 @@ export function GameCanvas({
           playerZ - Math.cos(camYaw) * horiz,
         );
 
-        camera.position.lerp(_desiredCamPos, 1 - Math.exp(-14 * dt));
+        if (!cameraSnapped) {
+          camera.position.copy(_desiredCamPos);
+          cameraSnapped = true;
+        } else {
+          camera.position.lerp(_desiredCamPos, 1 - Math.exp(-14 * dt));
+        }
         camera.lookAt(_camTarget);
       }
 

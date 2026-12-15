@@ -176,41 +176,46 @@ export function generateNpcOrgans(): OrganItem[] {
 
 export const WEAPON_SHOP_ITEMS: WeaponItem[] = [
   {
-    id: 'weapon-knuckles',
-    name: 'Schlagring',
-    description: 'Kompakter Stahl-Schlagring — schaltet Straßen-NPCs bereits nach 2 Schlägen aus.',
-    price: 250,
-    hitsToKnockout: 2,
-    range: 2.3,
-    effectLabel: 'K.O. in 2 Schlägen',
-  },
-  {
     id: 'weapon-bat',
     name: 'Baseballschläger',
-    description: 'Schwerer Alu-Schläger mit größerer Reichweite für schnelle Knockouts.',
-    price: 450,
+    description: 'Schwerer Alu-Schläger — 1. Schlag wirft NPCs per Ragdoll um, 2. Schlag schaltet sie aus.',
+    price: 400,
     hitsToKnockout: 2,
     range: 2.9,
-    effectLabel: 'K.O. in 2 Schlägen · +Reichweite',
+    cooldown: 0.42,
+    effectLabel: '1. Schlag: Umwerfen · 2. Schlag: K.O.',
   },
   {
-    id: 'weapon-knife',
-    name: 'Taktisches Kampfmesser',
-    description: 'Präzise Klinge für sofortiges Ausschalten aus nächster Nähe.',
+    id: 'weapon-revolver',
+    name: 'Revolver',
+    description: 'Schwerer Sechsschüsser mit hoher Durchschlagskraft, aber langsamerer Schussfolge.',
     price: 750,
     hitsToKnockout: 1,
-    range: 2.4,
-    effectLabel: 'Sofort-K.O. (1 Schlag)',
+    range: 15.0,
+    cooldown: 1.05,
+    isRanged: true,
+    effectLabel: 'Fernkampf · Langsamer Schuss · Sofort-K.O.',
   },
   {
     id: 'weapon-pistol',
-    name: 'Schallgedämpfte Pistole',
-    description: 'Agent-47-Klassiker mit Schalldämpfer — schaltet Ziele auf mittlere Distanz sofort aus.',
-    price: 1200,
+    name: 'Pistole',
+    description: 'Halbautomatische 9mm-Pistole — schnelle Schussfolge, laut ohne Schalldämpfer.',
+    price: 1050,
+    hitsToKnockout: 1,
+    range: 17.5,
+    cooldown: 0.36,
+    isRanged: true,
+    effectLabel: 'Fernkampf · Schnellfeuer · Sofort-K.O.',
+  },
+  {
+    id: 'item-suppressor',
+    name: 'Schalldämpfer',
+    description: 'Passender Aufsatz für deine Pistole — kann nach dem Kauf selbst an- und abgebaut werden.',
+    price: 450,
     hitsToKnockout: 1,
     range: 18.0,
-    isRanged: true,
-    effectLabel: 'Fernkampf · Sofort-K.O.',
+    isAttachment: true,
+    effectLabel: 'Pistolen-Aufsatz · Leiser Schuss',
   },
   {
     id: 'item-runners',
@@ -223,3 +228,11 @@ export const WEAPON_SHOP_ITEMS: WeaponItem[] = [
     effectLabel: '+20% Lauftempo',
   },
 ];
+
+export const WEAPON_PROGRESSION = WEAPON_SHOP_ITEMS.filter((w) => !w.isGear);
+
+export function getPreviousRequiredWeapon(weaponId: string): WeaponItem | null {
+  const idx = WEAPON_PROGRESSION.findIndex((w) => w.id === weaponId);
+  if (idx <= 0) return null;
+  return WEAPON_PROGRESSION[idx - 1];
+}
