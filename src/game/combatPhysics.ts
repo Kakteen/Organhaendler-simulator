@@ -147,28 +147,54 @@ export function applyPlayerAttackHit(
   dirX: number,
   dirZ: number,
   seed = 0.5,
-): { knockedOut: boolean; knockdownOnly: boolean; hits: number; hitsNeeded: number } {
+  isHeadshot = false,
+): {
+  knockedOut: boolean;
+  knockdownOnly: boolean;
+  hits: number;
+  hitsNeeded: number;
+  headshot: boolean;
+} {
   const hitsNeeded = weaponDef ? weaponDef.hitsToKnockout : 4;
   const isBat = weaponDef?.id === 'weapon-bat';
   const isRanged = Boolean(weaponDef?.isRanged);
+  const headshotKo = isRanged && isHeadshot;
 
-  ped.hits += 1;
+  ped.hits += headshotKo ? hitsNeeded : 1;
   ped.hitFlash = 0.25;
 
   if (ped.hits >= hitsNeeded) {
     const hSpeed = isRanged ? 6.8 : isBat ? 7.6 : 4.2;
     const vSpeed = isRanged ? 3.2 : isBat ? 3.9 : 2.1;
     launchRagdoll(ped, dirX, dirZ, hSpeed, vSpeed, true, 0, seed);
-    return { knockedOut: true, knockdownOnly: false, hits: ped.hits, hitsNeeded };
+    return {
+      knockedOut: true,
+      knockdownOnly: false,
+      hits: ped.hits,
+      hitsNeeded: headshotKo ? 1 : hitsNeeded,
+      headshot: headshotKo,
+    };
   }
 
   if (isBat) {
     // First hit with baseball bat ragdolls the NPC to the ground, then they stand back up
     launchRagdoll(ped, dirX, dirZ, 6.4, 3.4, false, 2.1, seed);
-    return { knockedOut: false, knockdownOnly: true, hits: ped.hits, hitsNeeded };
+    return {
+      knockedOut: false,
+      knockdownOnly: true,
+      hits: ped.hits,
+      hitsNeeded,
+      headshot: false,
+    };
   }
 
-  return { knockedOut: false, knockdownOnly: false, hits: ped.hits, hitsNeeded };
+  return {
+    knockedOut: false,
+    knockdownOnly: false,
+    hits: ped.hits,
+    hitsNeeded,
+    headshot: false,
+  };
 }
 
 /**
@@ -389,6 +415,10 @@ export function canAimWeapon(
 ): boolean {
   if (inVehicle || inVanInterior || carryingNpc) return false;
   return equippedWeapon === 'weapon-pistol' || equippedWeapon === 'weapon-revolver';
+}
+
+export function supportsAutoAim(equippedWeapon: string | null): boolean {
+  return equippedWeapon === 'weapon-pistol';
 }
 
 export interface AutoAimTargetCandidate {

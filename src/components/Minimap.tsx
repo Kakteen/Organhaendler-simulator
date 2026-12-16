@@ -23,6 +23,49 @@ function toMapY(wz: number, h: number): number {
   return ((wz + 138) / 276) * h;
 }
 
+const RIVER_POINTS: [number, number][] = [
+  [22, -154],
+  [48, -132],
+  [61, -104],
+  [63, -64],
+  [63, -28],
+  [63, 4],
+  [63, 24],
+  [62, 46],
+  [48, 55],
+  [16, 55],
+  [-6, 55],
+  [-34, 55],
+  [-56, 55],
+  [-78, 60],
+  [-92, 76],
+  [-93, 98],
+  [-80, 116],
+  [-60, 122],
+  [-42, 123],
+  [-8, 124],
+  [32, 122],
+  [76, 115],
+  [114, 102],
+  [136, 78],
+  [144, 34],
+  [146, -18],
+  [142, -74],
+];
+
+function buildSmoothRiverPath(w: number, h: number): string {
+  const pts = RIVER_POINTS.map(([x, z]) => [toMapX(x, w), toMapY(z, h)] as const);
+  let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const xc = (pts[i][0] + pts[i + 1][0]) / 2;
+    const yc = (pts[i][1] + pts[i + 1][1]) / 2;
+    d += ` Q ${pts[i][0].toFixed(1)} ${pts[i][1].toFixed(1)}, ${xc.toFixed(1)} ${yc.toFixed(1)}`;
+  }
+  const last = pts[pts.length - 1];
+  d += ` L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`;
+  return d;
+}
+
 function MapSvg({
   playerX,
   playerZ,
@@ -111,7 +154,6 @@ function MapSvg({
         >
           SCHWARZMARKT-HALLE
         </text>
-        {/* Two Dealer Stalls */}
         <circle
           cx={ux(-5.6)}
           cy={uy(-67.5)}
@@ -131,10 +173,10 @@ function MapSvg({
         {large && (
           <>
             <text x={ux(-2.8)} y={uy(-16)} textAnchor="middle" fill="#fde047" fontSize="10.5" fontWeight="600">
-              ↑ Marktplatz
+              ↑ Stadtmitte
             </text>
             <text x={ux(2.8)} y={uy(-16)} textAnchor="middle" fill="#67e8f9" fontSize="10.5" fontWeight="600">
-              ↑ Hafen
+              ↑ Osthafen
             </text>
             <text x={ux(-6.5)} y={uy(-70.5)} textAnchor="middle" fill="#4ade80" fontSize="10.5" fontWeight="700">
               Dr. Kroll · Organ-Ankauf
@@ -179,211 +221,361 @@ function MapSvg({
   const px = toMapX(playerX, W);
   const py = toMapY(playerZ, H);
   const deg = (-playerYaw * 180) / Math.PI + 180;
-  const roadStroke = large ? 9 : 2.1;
+  const roadStroke = large ? 7.5 : 1.8;
+  const riverPath = buildSmoothRiverPath(W, H);
 
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
-      className={`block rounded-lg bg-neutral-900 ${large ? 'w-full h-auto max-h-[68vh]' : 'w-[148px] h-[134px]'}`}
+      className={`block rounded-lg bg-[#273822] ${large ? 'w-full h-auto max-h-[68vh]' : 'w-[148px] h-[134px]'}`}
     >
-      {/* Surface Districts */}
-      <rect x={0} y={0} width={toMapX(-46, W)} height={toMapY(24, H)} fill="#701a4a" fillOpacity={0.34} />
+      {/* Forest / Terrain Zones */}
+      <rect x={0} y={0} width={toMapX(-100, W)} height={H} fill="#1b3a1a" fillOpacity={0.55} />
+      <rect x={0} y={0} width={W} height={toMapY(-118, H)} fill="#1b3a1a" fillOpacity={0.45} />
       <rect
-        x={toMapX(-46, W)}
-        y={0}
-        width={toMapX(46, W) - toMapX(-46, W)}
-        height={toMapY(24, H)}
-        fill="#78350f"
-        fillOpacity={0.38}
-      />
-      <rect
-        x={toMapX(46, W)}
-        y={0}
-        width={W - toMapX(46, W)}
-        height={toMapY(24, H)}
-        fill="#065f46"
-        fillOpacity={0.34}
-      />
-      <rect
-        x={0}
-        y={toMapY(38, H)}
-        width={toMapX(6, W)}
-        height={H - toMapY(38, H)}
-        fill="#7c2d12"
-        fillOpacity={0.36}
-      />
-      <rect
-        x={toMapX(6, W)}
-        y={toMapY(38, H)}
-        width={W - toMapX(6, W)}
-        height={H - toMapY(38, H)}
-        fill="#155e75"
-        fillOpacity={0.4}
-      />
-      {/* West-Waldstück Corner Forest */}
-      <rect
-        x={0}
-        y={toMapY(88, H)}
-        width={toMapX(-98, W)}
-        height={H - toMapY(88, H)}
-        fill="#14532d"
-        fillOpacity={0.72}
+        x={toMapX(68, W)}
+        y={toMapY(-46, H)}
+        width={toMapX(134, W) - toMapX(68, W)}
+        height={toMapY(92, H) - toMapY(-46, H)}
+        fill="#334155"
+        fillOpacity={0.35}
+        rx={4}
       />
 
-      {/* Oak River (z = 24..38) */}
+      {/* Curved Oak River */}
+      <path
+        d={riverPath}
+        fill="none"
+        stroke="#0e7490"
+        strokeWidth={large ? 26 : 6.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d={riverPath}
+        fill="none"
+        stroke="#06b6d4"
+        strokeOpacity={0.78}
+        strokeWidth={large ? 20 : 4.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* East Harbor Water Bay (blends smoothly with river mouth) */}
       <rect
-        x={0}
-        y={toMapY(24, H)}
-        width={W}
-        height={toMapY(38, H) - toMapY(24, H)}
+        x={toMapX(134, W)}
+        y={0}
+        width={W - toMapX(134, W)}
+        height={H}
         fill="#0891b2"
-        fillOpacity={0.88}
+        fillOpacity={0.9}
       />
 
-      {/* Forest Clearing Dirt Track */}
-      <g stroke="#926b47" strokeWidth={large ? 6 : 1.5} strokeLinecap="round">
-        <line x1={toMapX(-118, W)} y1={toMapY(114, H)} x2={toMapX(-96, W)} y2={toMapY(114, H)} />
-        <line x1={toMapX(-96, W)} y1={toMapY(96, H)} x2={toMapX(-96, W)} y2={toMapY(114, H)} />
+      {/* West Forest Dirt Track */}
+      <g stroke="#926b47" strokeWidth={large ? 5.5 : 1.4} strokeLinecap="round">
+        <line x1={toMapX(-144, W)} y1={toMapY(76, H)} x2={toMapX(-122, W)} y2={toMapY(72, H)} />
+        <line x1={toMapX(-122, W)} y1={toMapY(72, H)} x2={toMapX(-120, W)} y2={toMapY(42, H)} />
+        <line x1={toMapX(-120, W)} y1={toMapY(42, H)} x2={toMapX(-104, W)} y2={toMapY(24, H)} />
       </g>
 
-      {/* Winding Road Network */}
+      {/* Road Network */}
       <g stroke="#52525b" strokeWidth={roadStroke} strokeLinecap="round">
-        <line x1={toMapX(-132, W)} y1={toMapY(12, H)} x2={toMapX(132, W)} y2={toMapY(12, H)} />
-        <line x1={toMapX(-132, W)} y1={toMapY(-34, H)} x2={toMapX(132, W)} y2={toMapY(-34, H)} />
-        <line x1={toMapX(-114, W)} y1={toMapY(-88, H)} x2={toMapX(120, W)} y2={toMapY(-88, H)} />
-        <line x1={toMapX(-36, W)} y1={toMapY(-62, H)} x2={toMapX(38, W)} y2={toMapY(-62, H)} />
-        <line x1={toMapX(-116, W)} y1={toMapY(-62, H)} x2={toMapX(-76, W)} y2={toMapY(-62, H)} />
-        <line x1={toMapX(78, W)} y1={toMapY(-60, H)} x2={toMapX(122, W)} y2={toMapY(-60, H)} />
-        <line x1={toMapX(78, W)} y1={toMapY(-10, H)} x2={toMapX(122, W)} y2={toMapY(-10, H)} />
+        {/* Main Town E-W */}
+        <line x1={toMapX(-88, W)} y1={toMapY(-96, H)} x2={toMapX(46, W)} y2={toMapY(-96, H)} />
+        <line x1={toMapX(-102, W)} y1={toMapY(-62, H)} x2={toMapX(46, W)} y2={toMapY(-62, H)} />
+        <line x1={toMapX(-102, W)} y1={toMapY(-28, H)} x2={toMapX(48, W)} y2={toMapY(-28, H)} />
+        <line x1={toMapX(-102, W)} y1={toMapY(-2, H)} x2={toMapX(46, W)} y2={toMapY(-2, H)} />
+        <line x1={toMapX(-102, W)} y1={toMapY(24, H)} x2={toMapX(48, W)} y2={toMapY(24, H)} />
+        <line x1={toMapX(-56, W)} y1={toMapY(40, H)} x2={toMapX(46, W)} y2={toMapY(40, H)} />
 
-        <line x1={toMapX(0, W)} y1={toMapY(-88, H)} x2={toMapX(0, W)} y2={toMapY(16, H)} />
-        <line x1={toMapX(-76, W)} y1={toMapY(-88, H)} x2={toMapX(-76, W)} y2={toMapY(16, H)} />
-        <line x1={toMapX(78, W)} y1={toMapY(-88, H)} x2={toMapX(78, W)} y2={toMapY(16, H)} />
-        <line x1={toMapX(-36, W)} y1={toMapY(-62, H)} x2={toMapX(-36, W)} y2={toMapY(12, H)} />
-        <line x1={toMapX(36, W)} y1={toMapY(-34, H)} x2={toMapX(36, W)} y2={toMapY(12, H)} />
-        <line x1={toMapX(-38, W)} y1={toMapY(-88, H)} x2={toMapX(-38, W)} y2={toMapY(-34, H)} />
-        <line x1={toMapX(38, W)} y1={toMapY(-88, H)} x2={toMapX(38, W)} y2={toMapY(-34, H)} />
-        <line x1={toMapX(-116, W)} y1={toMapY(-88, H)} x2={toMapX(-116, W)} y2={toMapY(-34, H)} />
-        <line x1={toMapX(-110, W)} y1={toMapY(-34, H)} x2={toMapX(-110, W)} y2={toMapY(12, H)} />
-        <line x1={toMapX(122, W)} y1={toMapY(-88, H)} x2={toMapX(122, W)} y2={toMapY(-10, H)} />
+        {/* Main Town N-S + NW/SW Perimeter Curves */}
+        <line x1={toMapX(-102, W)} y1={toMapY(-82, H)} x2={toMapX(-102, W)} y2={toMapY(24, H)} />
+        <line x1={toMapX(-102, W)} y1={toMapY(-82, H)} x2={toMapX(-88, W)} y2={toMapY(-96, H)} />
+        <line x1={toMapX(-102, W)} y1={toMapY(24, H)} x2={toMapX(-86, W)} y2={toMapY(38, H)} />
+        <line x1={toMapX(-86, W)} y1={toMapY(38, H)} x2={toMapX(-56, W)} y2={toMapY(40, H)} />
+        <line x1={toMapX(-56, W)} y1={toMapY(-96, H)} x2={toMapX(-56, W)} y2={toMapY(42, H)} />
+        <line x1={toMapX(-26, W)} y1={toMapY(-96, H)} x2={toMapX(-26, W)} y2={toMapY(40, H)} />
+        <line x1={toMapX(2.5, W)} y1={toMapY(-96, H)} x2={toMapX(2.5, W)} y2={toMapY(42, H)} />
+        <line x1={toMapX(32, W)} y1={toMapY(-96, H)} x2={toMapX(32, W)} y2={toMapY(40, H)} />
+        <line x1={toMapX(46, W)} y1={toMapY(-96, H)} x2={toMapX(46, W)} y2={toMapY(40, H)} />
 
-        <line x1={toMapX(-100, W)} y1={toMapY(48, H)} x2={toMapX(132, W)} y2={toMapY(48, H)} />
-        <line x1={toMapX(-96, W)} y1={toMapY(96, H)} x2={toMapX(122, W)} y2={toMapY(96, H)} />
-        <line x1={toMapX(-76, W)} y1={toMapY(74, H)} x2={toMapX(-42, W)} y2={toMapY(74, H)} />
+        {/* Southern Peninsula */}
+        <line x1={toMapX(-56, W)} y1={toMapY(68, H)} x2={toMapX(-56, W)} y2={toMapY(96, H)} />
+        <line x1={toMapX(-56, W)} y1={toMapY(68, H)} x2={toMapX(-72, W)} y2={toMapY(80, H)} />
+        <line x1={toMapX(-72, W)} y1={toMapY(80, H)} x2={toMapX(-70, W)} y2={toMapY(94, H)} />
+        <line x1={toMapX(-70, W)} y1={toMapY(94, H)} x2={toMapX(-56, W)} y2={toMapY(96, H)} />
+        <line x1={toMapX(-56, W)} y1={toMapY(72, H)} x2={toMapX(34, W)} y2={toMapY(72, H)} />
+        <line x1={toMapX(-56, W)} y1={toMapY(96, H)} x2={toMapX(34, W)} y2={toMapY(96, H)} />
+        <line x1={toMapX(34, W)} y1={toMapY(72, H)} x2={toMapX(34, W)} y2={toMapY(96, H)} />
+        <line x1={toMapX(-42, W)} y1={toMapY(96, H)} x2={toMapX(-42, W)} y2={toMapY(110, H)} />
+        <line x1={toMapX(-42, W)} y1={toMapY(136, H)} x2={toMapX(-42, W)} y2={toMapY(152, H)} />
 
-        <line x1={toMapX(0, W)} y1={toMapY(46, H)} x2={toMapX(0, W)} y2={toMapY(118, H)} />
-        <line x1={toMapX(-76, W)} y1={toMapY(46, H)} x2={toMapX(-76, W)} y2={toMapY(96, H)} />
-        <line x1={toMapX(78, W)} y1={toMapY(46, H)} x2={toMapX(78, W)} y2={toMapY(118, H)} />
-        <line x1={toMapX(-42, W)} y1={toMapY(48, H)} x2={toMapX(-42, W)} y2={toMapY(118, H)} />
-        <line x1={toMapX(42, W)} y1={toMapY(48, H)} x2={toMapX(42, W)} y2={toMapY(96, H)} />
-        <line x1={toMapX(122, W)} y1={toMapY(48, H)} x2={toMapX(122, W)} y2={toMapY(112, H)} />
-        <line x1={toMapX(-96, W)} y1={toMapY(48, H)} x2={toMapX(-96, W)} y2={toMapY(96, H)} />
-        {/* Driveway to Harbor Schwarzmarkt-Lager */}
-        <line x1={toMapX(78, W)} y1={toMapY(72, H)} x2={toMapX(96, W)} y2={toMapY(72, H)} />
+        {/* East Harbor Roads */}
+        <line x1={toMapX(84, W)} y1={toMapY(-46, H)} x2={toMapX(84, W)} y2={toMapY(84, H)} />
+        <line x1={toMapX(120, W)} y1={toMapY(-46, H)} x2={toMapX(120, W)} y2={toMapY(84, H)} />
+        <line x1={toMapX(84, W)} y1={toMapY(-46, H)} x2={toMapX(120, W)} y2={toMapY(-46, H)} />
+        <line x1={toMapX(78, W)} y1={toMapY(-28, H)} x2={toMapX(120, W)} y2={toMapY(-28, H)} />
+        <line x1={toMapX(84, W)} y1={toMapY(-2, H)} x2={toMapX(120, W)} y2={toMapY(-2, H)} />
+        <line x1={toMapX(78, W)} y1={toMapY(24, H)} x2={toMapX(124, W)} y2={toMapY(24, H)} />
+        <line x1={toMapX(84, W)} y1={toMapY(82, H)} x2={toMapX(120, W)} y2={toMapY(82, H)} />
+        <line x1={toMapX(84, W)} y1={toMapY(54, H)} x2={toMapX(99, W)} y2={toMapY(54, H)} />
       </g>
 
-      {/* 3 Bridges across Oak River */}
+      {/* Roundabouts */}
       {[
-        { x: 0, halfW: 6.2, color: '#d4d4d8' },
-        { x: -76, halfW: 4.6, color: '#b45309' },
-        { x: 78, halfW: 4.6, color: '#b45309' },
-      ].map((b) => (
-        <rect
-          key={b.x}
-          x={toMapX(b.x - b.halfW, W)}
-          y={toMapY(16, H)}
-          width={toMapX(b.x + b.halfW, W) - toMapX(b.x - b.halfW, W)}
-          height={toMapY(46, H) - toMapY(16, H)}
-          fill={b.color}
+        [-56, 24],
+        [84, 82],
+      ].map(([rx, rz], i) => (
+        <circle
+          key={i}
+          cx={toMapX(rx, W)}
+          cy={toMapY(rz, H)}
+          r={large ? 9 : 2.3}
+          fill="#52525b"
+          stroke="#22c55e"
+          strokeWidth={large ? 2 : 0.6}
         />
       ))}
 
-      {/* District Labels */}
-      <text x={toMapX(-96, W)} y={toMapY(-116, H)} textAnchor="middle" fill="#f9a8d4" fontSize={large ? 13 : 5.8} fontWeight="700">
-        PINEHURST
-      </text>
-      <text x={toMapX(0, W)} y={toMapY(-116, H)} textAnchor="middle" fill="#fcd34d" fontSize={large ? 13 : 5.8} fontWeight="700">
-        MARKTPLATZ
-      </text>
-      <text x={toMapX(96, W)} y={toMapY(-116, H)} textAnchor="middle" fill="#6ee7b7" fontSize={large ? 13 : 5.8} fontWeight="700">
-        MAPLE HEIGHTS
-      </text>
-      <text x={toMapX(-52, W)} y={toMapY(126, H)} textAnchor="middle" fill="#fdba74" fontSize={large ? 13 : 5.8} fontWeight="700">
-        RUSTMILL
-      </text>
-      <text x={toMapX(78, W)} y={toMapY(126, H)} textAnchor="middle" fill="#67e8f9" fontSize={large ? 13 : 5.8} fontWeight="700">
-        HAFENVIERTEL
-      </text>
-      <text x={toMapX(-124, W)} y={toMapY(129, H)} textAnchor="middle" fill="#86efac" fontSize={large ? 12 : 5.5} fontWeight="700">
-        WALDSTÜCK
-      </text>
-
-      {large && (
-        <text x={toMapX(39, W)} y={toMapY(33, H)} textAnchor="middle" fill="#cffafe" fontSize="11" fontWeight="600">
-          OAK RIVER
-        </text>
-      )}
-
-      {/* Oakbridge Polizei-Station */}
-      <g transform={`translate(${toMapX(0, W)}, ${toMapY(-110, H)})`}>
+      {/* 5 Bridges */}
+      {[
+        { x: 48, z: -33, w: 30, d: 10, color: '#d4d4d8' },
+        { x: 48, z: 19, w: 30, d: 10, color: '#d4d4d8' },
+        { x: -61.5, z: 42, w: 11, d: 26, color: '#d4d4d8' },
+        { x: -1.9, z: 42, w: 8.8, d: 26, color: '#a16207' },
+        { x: -46.6, z: 110, w: 9.2, d: 26, color: '#a16207' },
+      ].map((b, idx) => (
         <rect
-          x={large ? -13 : -4.5}
-          y={large ? -7 : -2.5}
-          width={large ? 26 : 9}
-          height={large ? 14 : 5}
+          key={idx}
+          x={toMapX(b.x, W)}
+          y={toMapY(b.z, H)}
+          width={toMapX(b.x + b.w, W) - toMapX(b.x, W)}
+          height={toMapY(b.z + b.d, H) - toMapY(b.z, H)}
+          fill={b.color}
+          rx={1}
+        />
+      ))}
+
+      {/* East Pier */}
+      <rect
+        x={toMapX(122, W)}
+        y={toMapY(8, H)}
+        width={toMapX(138, W) - toMapX(122, W)}
+        height={toMapY(36, H) - toMapY(8, H)}
+        fill="#92400e"
+        fillOpacity={0.85}
+      />
+
+      {/* Landmarks */}
+      {/* Motel (North) */}
+      <g transform={`translate(${toMapX(12, W)}, ${toMapY(-112, H)})`}>
+        <rect
+          x={large ? -18 : -5.5}
+          y={large ? -7 : -2.3}
+          width={large ? 36 : 11}
+          height={large ? 14 : 4.6}
+          rx={2}
+          fill="#9d174d"
+          stroke="#f9a8d4"
+          strokeWidth={large ? 1.5 : 0.7}
+        />
+        <text y={large ? 3.5 : 1.5} textAnchor="middle" fill="#fdf2f8" fontSize={large ? 8.5 : 3.8} fontWeight="800">
+          MOTEL
+        </text>
+      </g>
+
+      {/* Water Tower (NW) */}
+      <g transform={`translate(${toMapX(-70, W)}, ${toMapY(-110, H)})`}>
+        <circle r={large ? 7 : 2.2} fill="#64748b" stroke="#e2e8f0" strokeWidth={large ? 1.4 : 0.6} />
+        {large && (
+          <text y={-10} textAnchor="middle" fill="#cbd5e1" fontSize="8.5" fontWeight="700">
+            Wasserturm
+          </text>
+        )}
+      </g>
+
+      {/* Polizei (Center) */}
+      <g transform={`translate(${toMapX(-10, W)}, ${toMapY(-14, H)})`}>
+        <rect
+          x={large ? -18 : -4.4}
+          y={large ? -7 : -2.4}
+          width={large ? 36 : 8.8}
+          height={large ? 14 : 4.8}
           rx={2}
           fill="#1d4ed8"
           stroke="#e2e8f0"
           strokeWidth={large ? 1.5 : 0.7}
         />
-        <text
-          y={large ? 3.5 : 1.6}
-          textAnchor="middle"
-          fill="#ffffff"
-          fontSize={large ? 9 : 4}
-          fontWeight="800"
-        >
+        <text y={large ? 3 : 1.5} textAnchor="middle" fill="#ffffff" fontSize={large ? 8 : 3.8} fontWeight="800">
           {large ? 'POLIZEI' : 'P'}
         </text>
       </g>
 
-      {/* Harbor Schwarzmarkt-Lager (Van Garage Entrance) */}
-      <g transform={`translate(${toMapX(104, W)}, ${toMapY(72, H)})`}>
+      {/* Rathaus (Center) */}
+      <g transform={`translate(${toMapX(15, W)}, ${toMapY(-14, H)})`}>
         <rect
-          x={large ? -14 : -4.6}
-          y={large ? -10 : -3.4}
-          width={large ? 28 : 9.2}
-          height={large ? 20 : 6.8}
+          x={large ? -19 : -4.6}
+          y={large ? -7 : -2.4}
+          width={large ? 38 : 9.2}
+          height={large ? 14 : 4.8}
           rx={2}
-          fill="#052e16"
-          stroke="#22c55e"
-          strokeWidth={large ? 1.8 : 0.8}
+          fill="#0f766e"
+          stroke="#fef3c7"
+          strokeWidth={large ? 1.5 : 0.7}
         />
-        <text
-          y={large ? 3.5 : 1.6}
-          textAnchor="middle"
-          fill="#bef264"
-          fontSize={large ? 8.5 : 4}
-          fontWeight="800"
-        >
-          {large ? 'LAGER' : 'S'}
+        <text y={large ? 3 : 1.5} textAnchor="middle" fill="#fef9c3" fontSize={large ? 7.6 : 3.8} fontWeight="800">
+          {large ? 'RATHAUS' : 'R'}
+        </text>
+      </g>
+
+      {/* Klinik (West) */}
+      <g transform={`translate(${toMapX(-82, W)}, ${toMapY(-16, H)})`}>
+        <rect
+          x={large ? -9 : -3}
+          y={large ? -9 : -3}
+          width={large ? 18 : 6}
+          height={large ? 18 : 6}
+          rx={2}
+          fill="#f8fafc"
+          stroke="#dc2626"
+          strokeWidth={large ? 1.5 : 0.7}
+        />
+        <text y={large ? 4 : 1.7} textAnchor="middle" fill="#dc2626" fontSize={large ? 12 : 4.6} fontWeight="900">
+          +
+        </text>
+      </g>
+
+      {/* Two Enlarged Tankstellen (West & South Peninsula) */}
+      {[
+        { x: -76, z: 10.5, label: 'West-Tanke' },
+        { x: -24, z: 84, label: 'Süd-Tanke' },
+      ].map((t, i) => (
+        <g key={i} transform={`translate(${toMapX(t.x, W)}, ${toMapY(t.z, H)})`}>
+          <rect
+            x={large ? -11 : -3.4}
+            y={large ? -9 : -3.0}
+            width={large ? 22 : 6.8}
+            height={large ? 18 : 6.0}
+            rx={2}
+            fill="#b91c1c"
+            stroke="#fecaca"
+            strokeWidth={large ? 1.5 : 0.7}
+          />
+          <text y={large ? 3.5 : 1.5} textAnchor="middle" fill="#ffffff" fontSize={large ? 9.5 : 4} fontWeight="800">
+            T
+          </text>
+          {large && (
+            <text y={-12} textAnchor="middle" fill="#fca5a5" fontSize="8.5" fontWeight="700">
+              {t.label}
+            </text>
+          )}
+        </g>
+      ))}
+
+      {/* Two Cafés (Center & South Peninsula) */}
+      {[
+        { x: -10, z: 11, label: 'Café' },
+        { x: 14, z: 84, label: 'Café' },
+      ].map((c, i) => (
+        <g key={i} transform={`translate(${toMapX(c.x, W)}, ${toMapY(c.z, H)})`}>
+          <rect
+            x={large ? -10 : -3}
+            y={large ? -7 : -2.4}
+            width={large ? 20 : 6}
+            height={large ? 14 : 4.8}
+            rx={2}
+            fill="#92400e"
+            stroke="#fde68a"
+            strokeWidth={large ? 1.4 : 0.6}
+          />
+          <text y={large ? 3.5 : 1.5} textAnchor="middle" fill="#fef3c7" fontSize={large ? 8 : 3.6} fontWeight="800">
+            {large ? 'CAFÉ' : 'C'}
+          </text>
+        </g>
+      ))}
+
+      {/* Boutique (Center) */}
+      <g transform={`translate(${toMapX(15, W)}, ${toMapY(11, H)})`}>
+        <rect
+          x={large ? -10 : -3}
+          y={large ? -7 : -2.4}
+          width={large ? 20 : 6}
+          height={large ? 14 : 4.8}
+          rx={2}
+          fill="#831843"
+          stroke="#f9a8d4"
+          strokeWidth={large ? 1.3 : 0.6}
+        />
+        <text y={large ? 3.5 : 1.5} textAnchor="middle" fill="#fdf2f8" fontSize={large ? 7.5 : 3.5} fontWeight="800">
+          {large ? 'SHOP' : 'B'}
+        </text>
+      </g>
+
+      {/* Werkstatt Ost & Fisch Laden */}
+      <g transform={`translate(${toMapX(100, W)}, ${toMapY(-36, H)})`}>
+        <rect
+          x={large ? -21 : -4.4}
+          y={large ? -7 : -2.4}
+          width={large ? 42 : 8.8}
+          height={large ? 14 : 4.8}
+          rx={2}
+          fill="#27272a"
+          stroke="#f97316"
+          strokeWidth={large ? 1.4 : 0.6}
+        />
+        <text y={large ? 2.8 : 1.5} textAnchor="middle" fill="#fdba74" fontSize={large ? 7 : 3.6} fontWeight="800">
+          {large ? 'WERKSTATT' : 'W'}
+        </text>
+      </g>
+
+      <g transform={`translate(${toMapX(102, W)}, ${toMapY(14, H)})`}>
+        <rect
+          x={large ? -16 : -4.4}
+          y={large ? -7 : -2.4}
+          width={large ? 32 : 8.8}
+          height={large ? 14 : 4.8}
+          rx={2}
+          fill="#0c4a6e"
+          stroke="#38bdf8"
+          strokeWidth={large ? 1.4 : 0.6}
+        />
+        <text y={large ? 3 : 1.5} textAnchor="middle" fill="#e0f2fe" fontSize={large ? 8 : 3.6} fontWeight="800">
+          {large ? 'FISCH' : 'F'}
+        </text>
+      </g>
+
+      {/* Harbor Open Elevator Container */}
+      <g transform={`translate(${toMapX(104, W)}, ${toMapY(54, H)})`}>
+        <rect
+          x={large ? -14 : -4.4}
+          y={large ? -7 : -2.4}
+          width={large ? 28 : 8.8}
+          height={large ? 14 : 4.8}
+          rx={2}
+          fill="#334139"
+          stroke="#eab308"
+          strokeWidth={large ? 1.6 : 0.7}
+        />
+        <text y={large ? 3.2 : 1.5} textAnchor="middle" fill="#fef08a" fontSize={large ? 7.4 : 3.6} fontWeight="800">
+          {large ? 'CONTAINER' : 'C'}
         </text>
         {large && (
-          <text y={-14} textAnchor="middle" fill="#4ade80" fontSize="9.5" fontWeight="700">
-            Schwarzmarkt-Lager (Van)
+          <text y={-12} textAnchor="middle" fill="#fde047" fontSize="8" fontWeight="700">
+            Offener Container (Aufzug)
           </text>
         )}
       </g>
 
+      {large && (
+        <text x={toMapX(16, W)} y={toMapY(57, H)} textAnchor="middle" fill="#cffafe" fontSize="9.5" fontWeight="700">
+          OAK RIVER
+        </text>
+      )}
+
       {/* Sewer Entrances */}
       {SEWER_ENTRANCES.map((se) => (
         <g key={se.id} transform={`translate(${toMapX(se.x, W)}, ${toMapY(se.z, H)})`}>
-          <circle r={large ? 6 : 2.5} fill="#84cc16" stroke="#09090b" strokeWidth={large ? 1.5 : 0.7} />
-          {large && (
-            <text y={-9} textAnchor="middle" fill="#bef264" fontSize="10" fontWeight="600">
-              Kanal-Einstieg
-            </text>
-          )}
+          <circle r={large ? 5 : 2.1} fill="#84cc16" stroke="#09090b" strokeWidth={large ? 1.4 : 0.6} />
         </g>
       ))}
 
@@ -391,10 +583,10 @@ function MapSvg({
       {trafficCars.map((car) => (
         <rect
           key={car.id}
-          x={toMapX(car.x, W) - (large ? 4 : 1.4)}
-          y={toMapY(car.z, H) - (large ? 2.5 : 1)}
-          width={large ? 8 : 2.8}
-          height={large ? 5 : 2}
+          x={toMapX(car.x, W) - (large ? 3.8 : 1.3)}
+          y={toMapY(car.z, H) - (large ? 2.4 : 0.9)}
+          width={large ? 7.6 : 2.6}
+          height={large ? 4.8 : 1.8}
           rx={1}
           fill={car.color}
           stroke="#09090b"
@@ -408,29 +600,29 @@ function MapSvg({
           key={p.id}
           cx={toMapX(p.x, W)}
           cy={toMapY(p.z, H)}
-          r={large ? 4.5 : 2}
+          r={large ? 4.2 : 1.8}
           fill="#60a5fa"
           stroke="#09090b"
-          strokeWidth={large ? 1.3 : 0.7}
+          strokeWidth={large ? 1.2 : 0.6}
         />
       ))}
 
-      {/* Player's Black Van Marker (when parked on surface) */}
+      {/* Player's Black Van Marker */}
       {!inVehicle && !vanUnderground && (
         <g transform={`translate(${toMapX(vanX, W)}, ${toMapY(vanZ, H)})`}>
           <rect
-            x={large ? -6 : -2.6}
-            y={large ? -4 : -1.8}
-            width={large ? 12 : 5.2}
-            height={large ? 8 : 3.6}
+            x={large ? -6.5 : -2.8}
+            y={large ? -4.2 : -1.8}
+            width={large ? 13 : 5.6}
+            height={large ? 8.4 : 3.6}
             rx={1.5}
             fill="#18181b"
             stroke="#f59e0b"
             strokeWidth={large ? 1.8 : 1}
           />
           {large && (
-            <text y={-8} textAnchor="middle" fill="#fbbf24" fontSize="10" fontWeight="700">
-              Dein Van
+            <text y={-8} textAnchor="middle" fill="#fbbf24" fontSize="9.5" fontWeight="700">
+              Schwarzer Van
             </text>
           )}
         </g>
@@ -485,7 +677,7 @@ export function LargeMapModal({ onClose, ...props }: LargeMapModalProps) {
             <p className="text-xs text-neutral-400 mt-0.5">
               {props.isUnderground
                 ? 'Organ-Ankauf, Waffenhändler, Organ-Kühllager & Hafen-Ausfahrt'
-                : '6 Bereiche, 3 Brücken, Schwarzmarkt-Lager am Hafen & dein Van'}
+                : 'Fluss mit 5 Brücken, Motel im Norden, Polizei & Rathaus in der Mitte, Fisch Laden im Osten'}
             </p>
           </div>
           <button
@@ -501,7 +693,7 @@ export function LargeMapModal({ onClose, ...props }: LargeMapModalProps) {
         <MapSvg {...props} large />
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-300">
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3.5">
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-3 w-3 rounded-full bg-red-500 border border-white" />
               Agent 47
@@ -525,19 +717,23 @@ export function LargeMapModal({ onClose, ...props }: LargeMapModalProps) {
               <>
                 <span className="flex items-center gap-1.5">
                   <span className="inline-block h-2.5 w-3.5 rounded-sm bg-blue-700 border border-slate-200" />
-                  Polizeistation
+                  Polizei / Rathaus
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-emerald-950 border border-green-500" />
-                  Schwarzmarkt-Lager
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-red-700 border border-red-200" />
+                  Tankstelle
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-sky-900 border border-sky-400" />
+                  Fisch Laden
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-emerald-950 border border-yellow-400" />
+                  Container-Aufzug
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="inline-block h-2.5 w-3.5 rounded-sm bg-neutral-900 border border-amber-400" />
                   Schwarzer Van
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="inline-block h-3 w-3 rounded-full bg-lime-500 border border-black" />
-                  Kanal-Einstieg
                 </span>
               </>
             )}

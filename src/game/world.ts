@@ -7,6 +7,7 @@ import {
   createGrassTexture,
   createSidewalkTexture,
   createSignTexture,
+  createWaterTexture,
 } from './textures';
 import { buildNPC, buildPistolModel, CharacterRig } from './character';
 import {
@@ -85,6 +86,7 @@ export interface BuiltWorld {
   workbenchSuppressorLoose: THREE.Object3D;
   boatMesh: THREE.Group;
   sewerBeacons: THREE.Mesh[];
+  waterTextures: THREE.CanvasTexture[];
   groundHeightAt: (x: number, z: number, underground: boolean, vanInterior?: boolean) => number;
   staticInteractables: InteractablePoint[];
   surfaceGroup: THREE.Group;
@@ -175,7 +177,7 @@ export function buildOakbridgeWorld(
     emissiveIntensity: 0.42,
   });
 
-  // --- GROUND HEIGHT FUNCTION (3 Bridges + Underground + Van Interior) ---
+  // --- GROUND HEIGHT FUNCTION (5 Bridges + Underground + Van Interior) ---
   const groundHeightAt = (
     x: number,
     z: number,
@@ -184,28 +186,36 @@ export function buildOakbridgeWorld(
   ): number => {
     if (vanInterior) return -32;
     if (underground) return -14;
-    if (z >= 20 && z <= 42) {
-      // Main Oakbridge at x = 0
-      if (x >= -6.4 && x <= 6.4) {
-        const t = (z - 20) / 22;
-        return Math.sin(t * Math.PI) * 0.78 + 0.08;
-      }
-      // West Bridge at x = -76
-      if (x >= -81.4 && x <= -70.6) {
-        const t = (z - 20) / 22;
-        return Math.sin(t * Math.PI) * 0.62 + 0.08;
-      }
-      // East Bridge at x = 78
-      if (x >= 72.6 && x <= 83.4) {
-        const t = (z - 20) / 22;
-        return Math.sin(t * Math.PI) * 0.62 + 0.08;
-      }
+    // 1. North-East Bridge (z = -28, x = 48..78)
+    if (z >= -33.2 && z <= -22.8 && x >= 48 && x <= 78) {
+      const t = (x - 48) / 30;
+      return Math.sin(t * Math.PI) * 0.78 + 0.16;
+    }
+    // 2. Mid-East Bridge (z = 24, x = 48..78)
+    if (z >= 18.8 && z <= 29.2 && x >= 48 && x <= 78) {
+      const t = (x - 48) / 30;
+      return Math.sin(t * Math.PI) * 0.78 + 0.16;
+    }
+    // 3. West-South Bridge (x = -56, z = 42..68)
+    if (x >= -61.5 && x <= -50.5 && z >= 42 && z <= 68) {
+      const t = (z - 42) / 26;
+      return Math.sin(t * Math.PI) * 0.78 + 0.16;
+    }
+    // 4. Center-South Small Bridge (x = 2.5, z = 42..68)
+    if (x >= -2.0 && x <= 7.0 && z >= 42 && z <= 68) {
+      const t = (z - 42) / 26;
+      return Math.sin(t * Math.PI) * 0.68 + 0.16;
+    }
+    // 5. Bottom-South Bridge (x = -42, z = 110..136)
+    if (x >= -46.8 && x <= -37.2 && z >= 110 && z <= 136) {
+      const t = (z - 110) / 26;
+      return Math.sin(t * Math.PI) * 0.68 + 0.16;
     }
     return 0;
   };
 
   // --- EXPANDED TERRAIN & ROLLING HILLS ---
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), grassMat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(540, 540), grassMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   surfaceGroup.add(ground);
@@ -228,43 +238,147 @@ export function buildOakbridgeWorld(
     surfaceGroup.add(hill);
   });
 
-  // --- OAK RIVER (z = 24..38, cleanly separated from north z<=18 and south z>=44) ---
-  const riverBed = new THREE.Mesh(
-    new THREE.PlaneGeometry(500, 16),
-    new THREE.MeshStandardMaterial({ color: 0x164e63, roughness: 0.9 }),
-  );
-  riverBed.rotation.x = -Math.PI / 2;
-  riverBed.position.set(0, 0.015, 31);
-  surfaceGroup.add(riverBed);
-
+  // --- CURVED OAK RIVER & EAST HARBOR WATER BASIN (Matching Reference Map) ---
+  const riverWaterTex = createWaterTexture(anisotropy, 2, 34);
+  const bayWaterTex = createWaterTexture(anisotropy, 12, 28);
+  const riverBedMat = new THREE.MeshStandardMaterial({
+    color: 0x0c3d52,
+    roughness: 0.92,
+    side: THREE.DoubleSide,
+  });
   const waterMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0891b2,
+    map: riverWaterTex,
+    color: 0x38bdf8,
+    emissive: 0x0369a1,
+    emissiveIntensity: 0.24,
     roughness: 0.14,
-    metalness: 0.15,
+    metalness: 0.12,
     clearcoat: 0.85,
     transparent: true,
-    opacity: 0.84,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
   });
-  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(500, 13.6, 40, 4), waterMat);
-  waterMesh.rotation.x = -Math.PI / 2;
-  waterMesh.position.set(0, 0.04, 31);
-  waterMesh.receiveShadow = true;
-  surfaceGroup.add(waterMesh);
+  const bayWaterMat = new THREE.MeshPhysicalMaterial({
+    map: bayWaterTex,
+    color: 0x38bdf8,
+    emissive: 0x0369a1,
+    emissiveIntensity: 0.24,
+    roughness: 0.14,
+    metalness: 0.12,
+    clearcoat: 0.85,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+  });
 
-  const bankGeo = new THREE.BoxGeometry(500, 0.48, 1.4);
-  const northBank = new THREE.Mesh(bankGeo, concreteMat);
-  northBank.position.set(0, 0.22, 23.5);
-  const southBank = new THREE.Mesh(bankGeo, concreteMat);
-  southBank.position.set(0, 0.22, 38.5);
-  surfaceGroup.add(northBank, southBank);
+  const riverPathPoints: [number, number][] = [
+    [22, -154],
+    [48, -132],
+    [61, -104],
+    [63, -64],
+    [63, -28],
+    [63, 4],
+    [63, 24],
+    [62, 46],
+    [48, 55],
+    [16, 55],
+    [-6, 55],
+    [-34, 55],
+    [-56, 55],
+    [-78, 60],
+    [-92, 76],
+    [-93, 98],
+    [-80, 116],
+    [-60, 122],
+    [-42, 123],
+    [-8, 124],
+    [32, 122],
+    [76, 115],
+    [114, 102],
+    [136, 78],
+    [144, 34],
+    [146, -18],
+    [142, -74],
+  ];
 
-  // --- WINDING ROAD NETWORK (Zero road segments ever cross z = 20..42!) ---
+  const riverCurve = new THREE.CatmullRomCurve3(
+    riverPathPoints.map(([rx, rz]) => new THREE.Vector3(rx, 0, rz)),
+    false,
+    'catmullrom',
+    0.45,
+  );
+
+  const buildRiverRibbon = (halfWidth: number, yPos: number, mat: THREE.Material) => {
+    const steps = 140;
+    const pts = riverCurve.getPoints(steps);
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const uvs: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const tan = riverCurve.getTangent(i / steps).normalize();
+      const perpX = -tan.z;
+      const perpZ = tan.x;
+      positions.push(p.x - perpX * halfWidth, yPos, p.z - perpZ * halfWidth);
+      positions.push(p.x + perpX * halfWidth, yPos, p.z + perpZ * halfWidth);
+      uvs.push(0, i / steps, 1, i / steps);
+      if (i < pts.length - 1) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        // CCW triangle winding so face normals point +Y (upward)
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    surfaceGroup.add(mesh);
+  };
+
+  buildRiverRibbon(8.3, 0.025, riverBedMat);
+  buildRiverRibbon(7.5, 0.08, waterMat);
+
+  // East Harbor open water bay beyond the pier (x = 135..260, z = -120..160)
+  const eastBayBed = new THREE.Mesh(new THREE.PlaneGeometry(130, 320), riverBedMat);
+  eastBayBed.rotation.x = -Math.PI / 2;
+  eastBayBed.position.set(198, 0.025, 18);
+  const eastBayWater = new THREE.Mesh(new THREE.PlaneGeometry(126, 316), bayWaterMat);
+  eastBayWater.rotation.x = -Math.PI / 2;
+  eastBayWater.position.set(198, 0.08, 18);
+  eastBayWater.receiveShadow = true;
+  surfaceGroup.add(eastBayBed, eastBayWater);
+
+  // Subtle concrete/stone river bank segments along main town & harbor channels
+  const addBankStrip = (bx: number, bz: number, w: number, d: number) => {
+    const bank = new THREE.Mesh(new THREE.BoxGeometry(w, 0.44, d), concreteMat);
+    bank.position.set(bx, 0.2, bz);
+    surfaceGroup.add(bank);
+  };
+  addBankStrip(55.4, -84, 1.3, 98);
+  addBankStrip(70.6, -84, 1.3, 98);
+  addBankStrip(55.4, -2, 1.3, 40);
+  addBankStrip(70.6, -2, 1.3, 40);
+  addBankStrip(55.4, 41, 1.3, 22);
+  addBankStrip(70.6, 41, 1.3, 22);
+  addBankStrip(24, 47.4, 52, 1.3);
+  addBankStrip(24, 62.6, 52, 1.3);
+  addBankStrip(-31, 47.4, 38, 1.3);
+  addBankStrip(-31, 62.6, 38, 1.3);
+  addBankStrip(132.5, 22, 1.5, 130);
+
+  // --- ROAD NETWORK (Connected, Clean Grid + Roundabouts + West Forest Dirt Track) ---
   const addRoadSegment = (
     x1: number,
     z1: number,
     x2: number,
     z2: number,
-    width = 8.5,
+    width = 8.4,
     isDirt = false,
   ) => {
     const cx = (x1 + x2) / 2;
@@ -272,78 +386,117 @@ export function buildOakbridgeWorld(
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz);
-    const vertical = Math.abs(dz) > Math.abs(dx);
-    const w = vertical ? width : len + width * 0.5;
-    const d = vertical ? len + width * 0.5 : width;
+    const angle = Math.atan2(dx, dz);
+    const alignedVertical = Math.abs(dx) < 0.05;
+    const alignedHoriz = Math.abs(dz) < 0.05;
 
-    if (!isDirt) {
-      const walk = new THREE.Mesh(new THREE.BoxGeometry(w + 3.4, 0.08, d + 3.4), sidewalkMat);
-      walk.position.set(cx, 0.04, cz);
-      walk.receiveShadow = true;
-      surfaceGroup.add(walk);
-    }
+    if (alignedVertical || alignedHoriz) {
+      const vertical = alignedVertical;
+      const w = vertical ? width : len + width * 0.5;
+      const d = vertical ? len + width * 0.5 : width;
 
-    const road = new THREE.Mesh(
-      new THREE.BoxGeometry(w, 0.05, d),
-      isDirt ? dirtMat : asphaltMat,
-    );
-    road.position.set(cx, isDirt ? 0.035 : 0.068, cz);
-    road.receiveShadow = true;
-    surfaceGroup.add(road);
-
-    if (!isDirt) {
-      const dashMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
-      const count = Math.floor(len / 5.8);
-      for (let i = 0; i < count; i++) {
-        const offset = -len / 2 + 2.9 + i * 5.8;
-        const dash = new THREE.Mesh(
-          new THREE.BoxGeometry(vertical ? 0.22 : 2.4, 0.015, vertical ? 2.4 : 0.22),
-          dashMat,
-        );
-        dash.position.set(vertical ? cx : cx + offset, 0.098, vertical ? cz + offset : cz);
-        surfaceGroup.add(dash);
+      if (!isDirt) {
+        const walk = new THREE.Mesh(new THREE.BoxGeometry(w + 3.2, 0.08, d + 3.2), sidewalkMat);
+        walk.position.set(cx, 0.04, cz);
+        walk.receiveShadow = true;
+        surfaceGroup.add(walk);
       }
+
+      const road = new THREE.Mesh(
+        new THREE.BoxGeometry(w, 0.05, d),
+        isDirt ? dirtMat : asphaltMat,
+      );
+      road.position.set(cx, isDirt ? 0.035 : 0.068, cz);
+      road.receiveShadow = true;
+      surfaceGroup.add(road);
+
+      if (!isDirt) {
+        const dashMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
+        const count = Math.floor(len / 5.8);
+        for (let i = 0; i < count; i++) {
+          const offset = -len / 2 + 2.9 + i * 5.8;
+          const dash = new THREE.Mesh(
+            new THREE.BoxGeometry(vertical ? 0.22 : 2.4, 0.015, vertical ? 2.4 : 0.22),
+            dashMat,
+          );
+          dash.position.set(vertical ? cx : cx + offset, 0.098, vertical ? cz + offset : cz);
+          surfaceGroup.add(dash);
+        }
+      }
+    } else {
+      const road = new THREE.Mesh(
+        new THREE.BoxGeometry(width, 0.05, len + width * 0.45),
+        isDirt ? dirtMat : asphaltMat,
+      );
+      road.position.set(cx, isDirt ? 0.035 : 0.068, cz);
+      road.rotation.y = angle;
+      road.receiveShadow = true;
+      surfaceGroup.add(road);
     }
   };
 
-  // North Bank Roads (All Z <= 16)
-  addRoadSegment(-132, 12, 132, 12, 8.5); // Riverside Blvd North
-  addRoadSegment(-132, -34, 132, -34, 8.5); // Main Avenue North
-  addRoadSegment(-114, -88, 120, -88, 8.5); // North Ring Road
-  addRoadSegment(-36, -62, 38, -62, 7.2); // Altstadt Cross Lane
-  addRoadSegment(-116, -62, -76, -62, 7.2); // Motel Side Lane
-  addRoadSegment(78, -60, 122, -60, 7.2); // Maple Mid Lane
-  addRoadSegment(78, -10, 122, -10, 7.2); // Maple South Cul-de-sac
+  // Main Town East-West Roads (West of East River x <= 48)
+  addRoadSegment(-88, -96, 46, -96, 8.2); // North Ring Road (Motel Ave)
+  addRoadSegment(-102, -62, 46, -62, 7.6); // North-Mid Residential Ave
+  addRoadSegment(-102, -28, 48, -28, 8.8); // Central North Blvd (Polizei & Rathaus + NE Bridge)
+  addRoadSegment(-102, -2, 46, -2, 6.4); // Mid-Town Cross Ave (Klinik/Tankstelle & Polizei/Café/Boutique)
+  addRoadSegment(-102, 24, 48, 24, 8.8); // Central South Blvd (Roundabout -> Mid-East Bridge)
+  addRoadSegment(-56, 40, 46, 40, 7.2); // Riverfront South Town Lane
 
-  // North N-S Roads (All stop cleanly at z = 16 or z = 18 before river!)
-  addRoadSegment(0, -88, 0, 16, 9.2); // Central Oakbridge Blvd
-  addRoadSegment(-76, -88, -76, 16, 8.2); // West Pinehurst Ave
-  addRoadSegment(78, -88, 78, 16, 8.2); // East Maple Ave
-  addRoadSegment(-36, -62, -36, 12, 7.2); // Altstadt West Alley Rd
-  addRoadSegment(36, -34, 36, 12, 7.2); // Bakery Backstreet
-  addRoadSegment(-38, -88, -38, -34, 7.2); // Old Town North-West
-  addRoadSegment(38, -88, 38, -34, 7.2); // Old Town North-East
-  addRoadSegment(-116, -88, -116, -34, 7.5); // Motel Loop West
-  addRoadSegment(-110, -34, -110, 12, 7.2); // Trailer Park Lane
-  addRoadSegment(122, -88, 122, -10, 7.5); // Maple Outer Loop
+  // Main Town North-South Roads & NW/SW Perimeter Curves
+  addRoadSegment(-102, -82, -102, 24, 7.6); // West Perimeter Road
+  addRoadSegment(-102, -82, -88, -96, 7.6); // North-West Perimeter Corner Bend
+  addRoadSegment(-102, 24, -86, 38, 7.6); // South-West Perimeter Corner Bend
+  addRoadSegment(-86, 38, -56, 40, 7.6); // South-West Connector to West-South Bridge
+  addRoadSegment(-56, -96, -56, 42, 8.6); // West Boulevard (Klinik, Tankstelle 1, Roundabout)
+  addRoadSegment(-26, -96, -26, 40, 8.2); // Center West Ave (Polizei & Cafe 1)
+  addRoadSegment(2.5, -96, 2.5, 42, 6.4); // Central Axis Ave (Motel -> Polizei/Rathaus -> Center-South Bridge)
+  addRoadSegment(32, -96, 32, 40, 8.0); // Center East Ave (Rathaus & Boutique)
+  addRoadSegment(46, -96, 46, 40, 7.6); // East Riverfront Road (connects NE & Mid-East Bridges)
 
-  // South Bank Roads (All Z >= 46)
-  addRoadSegment(-100, 48, 132, 48, 8.5); // Harbor & Rustmill Road
-  addRoadSegment(-96, 96, 122, 96, 8.2); // South Dock & Yard Road
-  addRoadSegment(-76, 74, -42, 74, 7.2); // Rustmill Side Alley
+  // Southern Peninsula Roads (z = 68..152, x = -72..38)
+  addRoadSegment(-56, 68, -56, 96, 8.4); // Peninsula West Entry from West-South Bridge
+  addRoadSegment(-56, 68, -72, 80, 7.4); // Peninsula Outer West Shore Bend
+  addRoadSegment(-72, 80, -70, 94, 7.4); // Peninsula Outer West Shore
+  addRoadSegment(-70, 94, -56, 96, 7.4); // Peninsula Outer SW Connector
+  addRoadSegment(-56, 72, 34, 72, 7.4); // Peninsula North Lane (connects Center-South Bridge)
+  addRoadSegment(-56, 96, 34, 96, 8.4); // Peninsula Main Ave (Tankstelle 2 & Cafe 2)
+  addRoadSegment(34, 72, 34, 96, 7.6); // Peninsula East Loop
+  addRoadSegment(-42, 96, -42, 110, 7.6); // Spur to Bottom-South Bridge
+  addRoadSegment(-42, 136, -42, 152, 7.6); // South Forest Exit Road past Bottom-South Bridge
 
-  // South N-S Roads (All start cleanly at z = 46 after river!)
-  addRoadSegment(0, 46, 0, 118, 9.2); // South Central Blvd
-  addRoadSegment(-76, 46, -76, 96, 8.2); // West Rustmill Ave
-  addRoadSegment(78, 46, 78, 118, 8.2); // East Harbor Ave
-  addRoadSegment(-42, 48, -42, 118, 7.5); // Rustmill Winding Lane
-  addRoadSegment(42, 48, 42, 96, 7.5); // Container Service Rd
-  addRoadSegment(122, 48, 122, 112, 7.5); // Dockside Spur East
-  addRoadSegment(-96, 48, -96, 96, 7.5); // West Yard Connector
+  // East Harbor Roads (x = 78..122, z = -46..86)
+  addRoadSegment(84, -46, 84, 84, 8.6); // East Harbor Main Ave (Werkstatt, Fisch Laden, Container, Roundabout)
+  addRoadSegment(120, -46, 120, 84, 7.6); // East Dock Outer Loop
+  addRoadSegment(84, -46, 120, -46, 7.4); // North Harbor Cross-Street
+  addRoadSegment(78, -28, 120, -28, 8.4); // NE Bridge -> Werkstatt Road
+  addRoadSegment(84, -2, 120, -2, 7.4); // Mid Harbor Cross-Street
+  addRoadSegment(78, 24, 124, 24, 8.4); // Mid-East Bridge -> Fisch Laden & Harbor Pier
+  addRoadSegment(84, 54, 99, 54, 7.4); // Harbor Container Yard Driveway
+  addRoadSegment(84, 82, 120, 82, 8.0); // South Harbor Loop
 
-  // Forest Clearing Dirt Track (West-Waldstück -> West Yard Connector)
-  addRoadSegment(-118, 114, -96, 114, 6.5, true);
-  addRoadSegment(-96, 96, -96, 114, 6.5, true);
+  // West Forest Clearing Dirt Track (Black Van at (-124, 72) -> West Perimeter Road (-102, 24))
+  addRoadSegment(-144, 76, -122, 72, 6.2, true);
+  addRoadSegment(-122, 72, -120, 42, 6.2, true);
+  addRoadSegment(-120, 42, -104, 24, 6.2, true);
+
+  // Two Road Roundabouts (Matching Map)
+  const buildRoundabout = (rx: number, rz: number) => {
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.2, 0.06, 24), asphaltMat);
+    pad.position.set(rx, 0.068, rz);
+    pad.receiveShadow = true;
+    const island = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.3, 0.32, 18), cobbleMat);
+    island.position.set(rx, 0.16, rz);
+    const shrub = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(1.1, 1),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.85 }),
+    );
+    shrub.position.set(rx, 0.72, rz);
+    surfaceGroup.add(pad, island, shrub);
+    addSurfaceCollider(rx, rz, 3.6, 3.6, 1.5, 'Kreisverkehr');
+  };
+  buildRoundabout(-56, 24);
+  buildRoundabout(84, 82);
 
   // Zebra Crosswalks
   const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
@@ -357,76 +510,93 @@ export function buildOakbridgeWorld(
       surfaceGroup.add(s);
     }
   };
-  addCrosswalk(0, -28, true);
-  addCrosswalk(0, -40, true);
-  addCrosswalk(-6.5, -34, false);
-  addCrosswalk(6.5, -34, false);
-  addCrosswalk(0, 6, true);
-  addCrosswalk(-76, 6, true);
-  addCrosswalk(78, 6, true);
-  addCrosswalk(0, 54, true);
+  addCrosswalk(-26, -21, true);
+  addCrosswalk(32, -21, true);
+  addCrosswalk(-18, -28, false);
+  addCrosswalk(24, -28, false);
+  addCrosswalk(2.5, 24, false);
+  addCrosswalk(-56, 15, true);
+  addCrosswalk(84, 16, true);
+  addCrosswalk(84, -20, true);
 
-  // --- THREE BRIDGES ACROSS OAK RIVER (z = 20..42) ---
-  const buildBridge = (bx: number, width: number, isMain: boolean) => {
+  // --- FIVE BRIDGES ACROSS OAK RIVER ---
+  const buildBridge = (
+    bx: number,
+    bz: number,
+    span: number,
+    width: number,
+    orientation: 'ns' | 'ew',
+    peak: number,
+    isMain: boolean,
+  ) => {
     const bridgeGroup = new THREE.Group();
     const segs = 12;
-    const span = 22;
-    const peak = isMain ? 0.78 : 0.62;
     for (let i = 0; i < segs; i++) {
       const t = (i + 0.5) / segs;
-      const zPos = 20 + t * span;
-      const yLift = Math.sin(t * Math.PI) * peak + 0.08;
-      const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(width, 0.28, span / segs + 0.18),
-        asphaltMat,
+      const offset = -span / 2 + t * span;
+      const yLift = Math.sin(t * Math.PI) * peak + 0.16;
+      const deckW = orientation === 'ns' ? width : span / segs + 0.18;
+      const deckD = orientation === 'ns' ? span / segs + 0.18 : width;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.24, deckD), asphaltMat);
+      deck.position.set(
+        orientation === 'ns' ? bx : bx + offset,
+        yLift - 0.1,
+        orientation === 'ns' ? bz + offset : bz,
       );
-      deck.position.set(bx, yLift - 0.1, zPos);
       deck.receiveShadow = true;
       deck.castShadow = true;
       bridgeGroup.add(deck);
 
-      [-width / 2 + 0.25, width / 2 - 0.25].forEach((rx) => {
+      [-width / 2 + 0.25, width / 2 - 0.25].forEach((rOff) => {
         const rail = new THREE.Mesh(
-          new THREE.BoxGeometry(0.42, 0.85, span / segs + 0.06),
+          new THREE.BoxGeometry(
+            orientation === 'ns' ? 0.42 : span / segs + 0.06,
+            0.85,
+            orientation === 'ns' ? span / segs + 0.06 : 0.42,
+          ),
           isMain ? concreteMat : darkTrimMat,
         );
-        rail.position.set(bx + rx, yLift + 0.35, zPos);
+        rail.position.set(
+          orientation === 'ns' ? bx + rOff : bx + offset,
+          yLift + 0.35,
+          orientation === 'ns' ? bz + offset : bz + rOff,
+        );
         rail.castShadow = true;
         bridgeGroup.add(rail);
       });
     }
-    addSurfaceCollider(bx - width / 2 + 0.2, 31, 0.55, 22, 2.5);
-    addSurfaceCollider(bx + width / 2 - 0.2, 31, 0.55, 22, 2.5);
-
-    if (isMain) {
-      [-1, 1].forEach((sx) => {
-        [-1, 1].forEach((sz) => {
-          const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.3, 1.15), concreteMat);
-          pillar.position.set(bx + sx * (width / 2 - 0.3), 1.15, 31 + sz * 10.6);
-          pillar.castShadow = true;
-          const cap = new THREE.Mesh(
-            new THREE.BoxGeometry(1.35, 0.28, 1.35),
-            new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.4 }),
-          );
-          cap.position.set(pillar.position.x, 2.4, pillar.position.z);
-          bridgeGroup.add(pillar, cap);
-        });
-      });
+    if (orientation === 'ns') {
+      addSurfaceCollider(bx - width / 2 + 0.2, bz, 0.55, span, 2.5, 'Brückengeländer');
+      addSurfaceCollider(bx + width / 2 - 0.2, bz, 0.55, span, 2.5, 'Brückengeländer');
+    } else {
+      addSurfaceCollider(bx, bz - width / 2 + 0.2, span, 0.55, 2.5, 'Brückengeländer');
+      addSurfaceCollider(bx, bz + width / 2 - 0.2, span, 0.55, 2.5, 'Brückengeländer');
     }
     surfaceGroup.add(bridgeGroup);
   };
 
-  buildBridge(0, 12.6, true); // Central Oakbridge
-  buildBridge(-76, 10.6, false); // West Bridge
-  buildBridge(78, 10.6, false); // East Bridge
+  buildBridge(63, -28, 30, 10.4, 'ew', 0.78, true); // 1. North-East Bridge -> Werkstatt
+  buildBridge(63, 24, 30, 10.4, 'ew', 0.78, true); // 2. Mid-East Bridge -> Fisch Laden
+  buildBridge(-56, 55, 26, 11.0, 'ns', 0.78, true); // 3. West-South Bridge -> Süd-Halbinsel
+  buildBridge(2.5, 55, 26, 8.8, 'ns', 0.68, false); // 4. Center-South Bridge -> Süd-Halbinsel
+  buildBridge(-42, 123, 26, 9.2, 'ns', 0.68, false); // 5. Bottom-South Bridge
 
-  // River invisible barriers between the 3 bridges (river spans z = 24..38)
-  addSurfaceCollider(-116, 31, 70, 13.4, 2.0, 'Oak River');
-  addSurfaceCollider(-38, 31, 62, 13.4, 2.0, 'Oak River');
-  addSurfaceCollider(39, 31, 64, 13.4, 2.0, 'Oak River');
-  addSurfaceCollider(118, 31, 70, 13.4, 2.0, 'Oak River');
+  // River invisible barriers (aligned cleanly with bridge rails so no gaps & no bridge overlap!)
+  addSurfaceCollider(42, -136, 36, 16, 2.0, 'Oak River');
+  addSurfaceCollider(63, -85.6, 13.6, 104.8, 2.0, 'Oak River');
+  addSurfaceCollider(63, -2.0, 13.6, 41.6, 2.0, 'Oak River');
+  addSurfaceCollider(63, 42.1, 13.6, 25.8, 2.0, 'Oak River');
+  addSurfaceCollider(31.55, 55, 49.3, 13.4, 2.0, 'Oak River');
+  addSurfaceCollider(-26.2, 55, 48.6, 13.4, 2.0, 'Oak River');
+  addSurfaceCollider(-73.75, 57, 24.5, 13.4, 2.0, 'Oak River');
+  addSurfaceCollider(-92, 88, 14.0, 56.0, 2.0, 'Oak River');
+  addSurfaceCollider(-69.4, 121, 45.2, 14.0, 2.0, 'Oak River');
+  addSurfaceCollider(3.4, 123, 81.2, 13.4, 2.0, 'Oak River');
+  addSurfaceCollider(76, 114, 64, 14.0, 2.0, 'Oak River');
+  addSurfaceCollider(118, 98, 36, 14.0, 2.0, 'Oak River');
+  addSurfaceCollider(145, 20, 22, 175, 2.0, 'Hafenbecken');
 
-  // --- HELPER: SCHEDULE-I BUILDING & HOUSE BUILDERS ---
+  // --- HELPER: SCHEDULE-I BUILDING & LANDMARK BUILDERS ---
   const buildShopBuilding = (opts: {
     x: number;
     z: number;
@@ -443,9 +613,12 @@ export function buildOakbridgeWorld(
     signFace?: 'south' | 'north';
     awningColor?: number;
     stories?: number;
+    rotY?: number;
   }) => {
     const g = new THREE.Group();
     g.position.set(opts.x, 0, opts.z);
+    const rotY = opts.rotY ?? 0;
+    g.rotation.y = rotY;
 
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(opts.w + 0.35, 0.38, opts.d + 0.35),
@@ -567,7 +740,9 @@ export function buildOakbridgeWorld(
     }
 
     surfaceGroup.add(g);
-    addSurfaceCollider(opts.x, opts.z, opts.w, opts.d, opts.h + 1, opts.signTitle);
+    const cw = Math.abs(Math.cos(rotY)) * opts.w + Math.abs(Math.sin(rotY)) * opts.d;
+    const cd = Math.abs(Math.sin(rotY)) * opts.w + Math.abs(Math.cos(rotY)) * opts.d;
+    addSurfaceCollider(opts.x, opts.z, cw, cd, opts.h + 1, opts.signTitle);
   };
 
   const buildSuburbanHouse = (
@@ -585,9 +760,9 @@ export function buildOakbridgeWorld(
     const roofMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.76 });
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
 
-    const hw = 11.4 * scale;
-    const hh = 6.2 * scale;
-    const hd = 9.2 * scale;
+    const hw = 10.6 * scale;
+    const hh = 5.8 * scale;
+    const hd = 8.6 * scale;
 
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(hw + 0.35, 0.36, hd + 0.35),
@@ -600,44 +775,43 @@ export function buildOakbridgeWorld(
     base.castShadow = true;
     base.receiveShadow = true;
 
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(8.4 * scale, 3.4 * scale, 4), roofMat);
-    roof.position.y = 0.36 + hh + 1.65 * scale;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(7.9 * scale, 3.2 * scale, 4), roofMat);
+    roof.position.y = 0.36 + hh + 1.55 * scale;
     roof.rotation.y = Math.PI / 4;
     roof.castShadow = true;
 
     const chimney = new THREE.Mesh(
-      new THREE.BoxGeometry(1.1 * scale, 3.0 * scale, 1.1 * scale),
+      new THREE.BoxGeometry(1.0 * scale, 2.8 * scale, 1.0 * scale),
       new THREE.MeshStandardMaterial({ map: brickRedTex, roughness: 0.85 }),
     );
-    chimney.position.set(2.8 * scale, 0.36 + hh + 1.9 * scale, -1.8 * scale);
+    chimney.position.set(2.6 * scale, 0.36 + hh + 1.8 * scale, -1.7 * scale);
 
     const porch = new THREE.Mesh(
-      new THREE.BoxGeometry(4.8 * scale, 0.34, 1.8 * scale),
+      new THREE.BoxGeometry(4.4 * scale, 0.32, 1.6 * scale),
       woodDeckMat,
     );
-    porch.position.set(0, 0.17, hd / 2 + 0.9 * scale);
+    porch.position.set(0, 0.16, hd / 2 + 0.8 * scale);
     const porchRoof = new THREE.Mesh(
-      new THREE.BoxGeometry(5.1 * scale, 0.22, 1.95 * scale),
+      new THREE.BoxGeometry(4.7 * scale, 0.22, 1.8 * scale),
       roofMat,
     );
-    porchRoof.position.set(0, 3.15 * scale, hd / 2 + 0.9 * scale);
+    porchRoof.position.set(0, 3.0 * scale, hd / 2 + 0.8 * scale);
 
     const door = new THREE.Mesh(
-      new THREE.BoxGeometry(1.45 * scale, 2.5 * scale, 0.16),
+      new THREE.BoxGeometry(1.35 * scale, 2.35 * scale, 0.16),
       darkTrimMat,
     );
-    door.position.set(0, 0.36 + 1.25 * scale, hd / 2 + 0.05);
+    door.position.set(0, 0.36 + 1.18 * scale, hd / 2 + 0.05);
 
-    // Ground & 2nd floor front + side windows
-    [-3.3 * scale, 3.3 * scale].forEach((wx) => {
-      [2.1 * scale, 4.7 * scale].forEach((wy, floorIdx) => {
+    [-3.1 * scale, 3.1 * scale].forEach((wx) => {
+      [2.0 * scale, 4.4 * scale].forEach((wy, floorIdx) => {
         const frame = new THREE.Mesh(
-          new THREE.BoxGeometry(2.0 * scale, 1.55 * scale, 0.16),
+          new THREE.BoxGeometry(1.85 * scale, 1.45 * scale, 0.16),
           whiteMat,
         );
         frame.position.set(wx, wy, hd / 2 + 0.05);
         const win = new THREE.Mesh(
-          new THREE.BoxGeometry(1.7 * scale, 1.28 * scale, 0.2),
+          new THREE.BoxGeometry(1.55 * scale, 1.2 * scale, 0.2),
           floorIdx === 0 ? warmWindowMat : windowGlassMat,
         );
         win.position.set(wx, wy, hd / 2 + 0.05);
@@ -645,704 +819,331 @@ export function buildOakbridgeWorld(
       });
     });
 
-    [-hd * 0.22, hd * 0.22].forEach((sz) => {
-      [-hw / 2 - 0.05, hw / 2 + 0.05].forEach((sx) => {
-        const sWin = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, 1.35 * scale, 1.65 * scale),
-          warmWindowMat,
-        );
-        sWin.position.set(sx, 2.2 * scale, sz);
-        hGroup.add(sWin);
-      });
-    });
-
     hGroup.add(plinth, base, roof, chimney, porch, porchRoof, door);
     surfaceGroup.add(hGroup);
-    const cw = Math.abs(Math.cos(rotY)) * (hw + 0.4) + Math.abs(Math.sin(rotY)) * (hd + 2.0);
-    const cd = Math.abs(Math.sin(rotY)) * (hw + 0.4) + Math.abs(Math.cos(rotY)) * (hd + 2.0);
+    const cw = Math.abs(Math.cos(rotY)) * (hw + 0.4) + Math.abs(Math.sin(rotY)) * (hd + 1.8);
+    const cd = Math.abs(Math.sin(rotY)) * (hw + 0.4) + Math.abs(Math.cos(rotY)) * (hd + 1.8);
     addSurfaceCollider(hx, hz, cw, cd, hh + 3.2, 'Wohnhaus');
   };
 
-  const buildTrailer = (tx: number, tz: number, colorHex: number) => {
-    const tGroup = new THREE.Group();
-    tGroup.position.set(tx, 0, tz);
-    const hull = new THREE.Mesh(
-      new THREE.BoxGeometry(8.5, 2.7, 3.4),
-      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.55, metalness: 0.25 }),
+  // --- COMPOSITE HERO LANDMARK BUILDERS ---
+  const buildGasStation = (gx: number, gz: number, rotY: number, label: string) => {
+    const gs = new THREE.Group();
+    gs.position.set(gx, 0, gz);
+    gs.rotation.y = rotY;
+
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.12, 15.5), concreteMat);
+    pad.position.y = 0.06;
+    pad.receiveShadow = true;
+    gs.add(pad);
+
+    // Enlarged Kiosk / Mini-Shop at back (z = -5.0)
+    const kiosk = new THREE.Mesh(
+      new THREE.BoxGeometry(11.0, 3.9, 4.4),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.72 }),
     );
-    hull.position.y = 1.75;
-    hull.castShadow = true;
-    const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(8.56, 0.45, 3.46),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 }),
+    kiosk.position.set(0, 2.0, -5.0);
+    kiosk.castShadow = true;
+    const kioskTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(11.3, 0.55, 4.7),
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.48 }),
     );
-    stripe.position.y = 1.7;
-    const steps = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.45, 1.0), woodDeckMat);
-    steps.position.set(1.5, 0.22, 2.1);
-    const wheelGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.35, 12);
-    wheelGeo.rotateX(Math.PI / 2);
-    [-1.8, 1.8].forEach((wx) => {
-      const w = new THREE.Mesh(wheelGeo, darkTrimMat);
-      w.position.set(wx, 0.45, 1.5);
-      tGroup.add(w);
+    kioskTrim.position.set(0, 4.15, -5.0);
+    const kioskWinL = new THREE.Mesh(new THREE.BoxGeometry(3.5, 2.0, 0.16), warmWindowMat);
+    kioskWinL.position.set(-2.9, 1.9, -2.75);
+    const kioskWinR = new THREE.Mesh(new THREE.BoxGeometry(3.5, 2.0, 0.16), warmWindowMat);
+    kioskWinR.position.set(2.9, 1.9, -2.75);
+    const kioskDoor = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.45, 0.18), darkTrimMat);
+    kioskDoor.position.set(0, 1.3, -2.74);
+    const kioskAc = new THREE.Mesh(
+      new THREE.BoxGeometry(2.0, 0.65, 1.4),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5, metalness: 0.4 }),
+    );
+    kioskAc.position.set(2.8, 4.7, -5.0);
+    gs.add(kiosk, kioskTrim, kioskWinL, kioskWinR, kioskDoor, kioskAc);
+
+    // Tall wide forecourt canopy supported by 6 steel pillars over 4 fuel pump islands
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+    const canopyRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 });
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(15.8, 0.5, 7.8), canopyMat);
+    canopy.position.set(0, 4.7, 2.4);
+    canopy.castShadow = true;
+    const canopyBand = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.42, 8.0), canopyRedMat);
+    canopyBand.position.set(0, 5.05, 2.4);
+    gs.add(canopy, canopyBand);
+
+    const signTex = createSignTexture(label, '#7f1d1d', '#fef2f2', '#f87171', anisotropy);
+    const canopySign = new THREE.Mesh(
+      new THREE.BoxGeometry(8.4, 0.9, 0.2),
+      new THREE.MeshStandardMaterial({ map: signTex, emissive: 0x450a0a, emissiveIntensity: 0.45 }),
+    );
+    canopySign.position.set(0, 4.95, 6.42);
+    gs.add(canopySign);
+
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.45, roughness: 0.4 });
+    [-6.4, 0, 6.4].forEach((px) => {
+      [-0.5, 5.3].forEach((pz) => {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 4.55, 10), pillarMat);
+        col.position.set(px, 2.32, pz);
+        col.castShadow = true;
+        gs.add(col);
+      });
     });
-    tGroup.add(hull, stripe, steps);
-    surfaceGroup.add(tGroup);
-    addSurfaceCollider(tx, tz, 8.6, 3.6, 3.2, 'Trailer');
+
+    const pumpScreenMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x10b981,
+      emissiveIntensity: 0.55,
+    });
+    [-4.8, -1.6, 1.6, 4.8].forEach((ix) => {
+      const island = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.24, 1.2), concreteMat);
+      island.position.set(ix, 0.18, 2.4);
+      const pumpBody = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 1.55, 0.62),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }),
+      );
+      pumpBody.position.set(ix, 1.04, 2.4);
+      pumpBody.castShadow = true;
+      const pumpTop = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.32, 0.68), canopyRedMat);
+      pumpTop.position.set(ix, 1.94, 2.4);
+      const pumpScreen = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.36, 0.66), pumpScreenMat);
+      pumpScreen.position.set(ix, 1.42, 2.4);
+      gs.add(island, pumpBody, pumpTop, pumpScreen);
+    });
+
+    surfaceGroup.add(gs);
+    const toWorld = (lx: number, lz: number): [number, number] => [
+      gx + lx * Math.cos(rotY) + lz * Math.sin(rotY),
+      gz - lx * Math.sin(rotY) + lz * Math.cos(rotY),
+    ];
+    const [kx, kz] = toWorld(0, -5.0);
+    const cw = Math.abs(Math.cos(rotY)) * 11.4 + Math.abs(Math.sin(rotY)) * 4.8;
+    const cd = Math.abs(Math.sin(rotY)) * 11.4 + Math.abs(Math.cos(rotY)) * 4.8;
+    addSurfaceCollider(kx, kz, cw, cd, 5.2, label);
+    [-4.8, -1.6, 1.6, 4.8].forEach((ix) => {
+      const [px, pz] = toWorld(ix, 2.4);
+      addSurfaceCollider(px, pz, 1.65, 1.65, 2.6, 'Zapfsäule');
+    });
   };
 
-  // =========================================================================
-  // 1. MARKTPLATZ / ALTSTADT (Dichte Gassen & Häuserblocks)
-  // =========================================================================
-  const plazaFloor = new THREE.Mesh(new THREE.BoxGeometry(36, 0.08, 28), cobbleMat);
-  plazaFloor.position.set(0, 0.045, -10);
-  plazaFloor.receiveShadow = true;
-  surfaceGroup.add(plazaFloor);
+  const buildTownHall = (tx: number, tz: number) => {
+    const th = new THREE.Group();
+    th.position.set(tx, 0, tz);
 
-  const fountain = new THREE.Group();
-  fountain.position.set(0, 0.08, -10);
-  const fBase = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.5, 0.65, 14), concreteMat);
-  fBase.position.y = 0.32;
-  fBase.castShadow = true;
-  const fWater = new THREE.Mesh(new THREE.CylinderGeometry(2.85, 2.85, 0.12, 14), waterMat);
-  fWater.position.y = 0.58;
-  const fPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.75, 1.9, 10), concreteMat);
-  fPillar.position.y = 1.25;
-  const fBowl = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 0.65, 0.45, 12), concreteMat);
-  fBowl.position.y = 2.0;
-  const fTopOrb = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.45, 0),
-    new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.85, roughness: 0.2 }),
-  );
-  fTopOrb.position.y = 2.65;
-  fountain.add(fBase, fWater, fPillar, fBowl, fTopOrb);
-  surfaceGroup.add(fountain);
-  addSurfaceCollider(0, -10, 6.4, 6.4, 3, 'Marktbrunnen');
+    const plaza = new THREE.Mesh(new THREE.BoxGeometry(18, 0.1, 18), cobbleMat);
+    plaza.position.y = 0.05;
+    plaza.receiveShadow = true;
+    th.add(plaza);
 
-  // Rathaus & Clocktower
-  buildShopBuilding({
-    x: 0,
-    z: -49,
-    w: 16,
-    h: 7.4,
-    d: 10,
-    wallMat: new THREE.MeshStandardMaterial({ map: brickTanTex, roughness: 0.82 }),
-    roofColor: 0x2f4f4f,
-    signTitle: 'RATHAUS OAKBRIDGE',
-    signBg: '#1e293b',
-    signFg: '#f8fafc',
-    signAccent: '#eab308',
-    stories: 2,
-  });
-  const tower = new THREE.Group();
-  tower.position.set(0, 7.8, -49);
-  const towerShaft = new THREE.Mesh(new THREE.BoxGeometry(3.6, 5.2, 3.6), concreteMat);
-  towerShaft.position.y = 2.6;
-  towerShaft.castShadow = true;
-  const clockDial = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.05, 1.05, 0.18, 16),
-    new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 0.3 }),
-  );
-  clockDial.rotation.x = Math.PI / 2;
-  clockDial.position.set(0, 3.4, 1.85);
-  const spire = new THREE.Mesh(
-    new THREE.ConeGeometry(2.8, 3.4, 4),
-    new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.45, metalness: 0.25 }),
-  );
-  spire.rotation.y = Math.PI / 4;
-  spire.position.y = 6.9;
-  tower.add(towerShaft, clockDial, spire);
-  surfaceGroup.add(tower);
+    const steps = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.65, 12.2), concreteMat);
+    steps.position.set(0, 0.32, 0.6);
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf5efe6, roughness: 0.78 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(15.0, 6.8, 10.2), wallMat);
+    body.position.set(0, 3.7, -0.4);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    const roofBase = new THREE.Mesh(
+      new THREE.BoxGeometry(15.6, 0.5, 10.8),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 }),
+    );
+    roofBase.position.set(0, 7.35, -0.4);
+    th.add(steps, body, roofBase);
 
-  // Altstadt Shops & Townhouses (creating winding alleys!)
+    // 4 Neoclassical front columns + triangular pediment
+    const colMat = new THREE.MeshStandardMaterial({ color: 0xfafaf9, roughness: 0.55 });
+    [-4.2, -1.4, 1.4, 4.2].forEach((cx) => {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 5.8, 12), colMat);
+      col.position.set(cx, 3.55, 5.5);
+      col.castShadow = true;
+      th.add(col);
+    });
+    const pediment = new THREE.Mesh(
+      new THREE.ConeGeometry(6.8, 2.2, 3),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 }),
+    );
+    pediment.rotation.y = Math.PI / 6;
+    pediment.scale.set(1.25, 1.0, 0.42);
+    pediment.position.set(0, 7.6, 5.4);
+    th.add(pediment);
+
+    // Clocktower cupola on roof
+    const cupolaBase = new THREE.Mesh(new THREE.BoxGeometry(3.4, 4.0, 3.4), wallMat);
+    cupolaBase.position.set(0, 9.4, -0.4);
+    cupolaBase.castShadow = true;
+    const clockFace = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 0.95, 0.16, 14),
+      new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 0.35 }),
+    );
+    clockFace.rotation.x = Math.PI / 2;
+    clockFace.position.set(0, 9.8, 1.35);
+    const dome = new THREE.Mesh(
+      new THREE.ConeGeometry(2.5, 2.9, 6),
+      new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.42, metalness: 0.25 }),
+    );
+    dome.position.set(0, 12.8, -0.4);
+    th.add(cupolaBase, clockFace, dome);
+
+    // Front double doors, windows & sign
+    const door = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.8, 0.2), darkTrimMat);
+    door.position.set(0, 2.0, 4.75);
+    [-5.2, -2.8, 2.8, 5.2].forEach((wx) => {
+      [2.2, 5.0].forEach((wy) => {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.18), windowGlassMat);
+        win.position.set(wx, wy, 4.75);
+        th.add(win);
+      });
+    });
+    const signTex = createSignTexture('RATHAUS OAKBRIDGE', '#1e293b', '#f8fafc', '#eab308', anisotropy);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(6.2, 1.05, 0.22),
+      new THREE.MeshStandardMaterial({ map: signTex, emissive: 0x1e293b, emissiveIntensity: 0.35 }),
+    );
+    sign.position.set(0, 6.2, 5.65);
+    th.add(door, sign);
+
+    surfaceGroup.add(th);
+    addSurfaceCollider(tx, tz, 15.6, 12.0, 14, 'Rathaus');
+  };
+
+  const buildPoliceStation = (px: number, pz: number) => {
+    buildShopBuilding({
+      x: px,
+      z: pz,
+      w: 16,
+      h: 6.6,
+      d: 10.5,
+      wallMat: new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.72 }),
+      roofColor: 0x1e3a8a,
+      trimColor: 0x1d4ed8,
+      signTitle: 'OAKBRIDGE POLIZEI',
+      signBg: '#0f172a',
+      signFg: '#f8fafc',
+      signAccent: '#38bdf8',
+      awningColor: 0x1e40af,
+      stories: 2,
+    });
+    const badge = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 0.95, 0.24, 5),
+      new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x3b82f6, emissiveIntensity: 0.65 }),
+    );
+    badge.rotation.x = Math.PI / 2;
+    badge.position.set(px, 4.7, pz + 5.45);
+    const pdBeaconRed = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 0.38, 0.5),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.9 }),
+    );
+    pdBeaconRed.position.set(px - 0.5, 7.4, pz + 4.4);
+    const pdBeaconBlue = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 0.38, 0.5),
+      new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 0.9 }),
+    );
+    pdBeaconBlue.position.set(px + 0.5, 7.4, pz + 4.4);
+    surfaceGroup.add(badge, pdBeaconRed, pdBeaconBlue);
+  };
+
+  const buildCafe = (cx: number, cz: number, rotY: number, title: string) => {
+    buildShopBuilding({
+      x: cx,
+      z: cz,
+      w: 11,
+      h: 4.8,
+      d: 8.5,
+      wallMat: brickRedMat,
+      roofColor: 0x451a03,
+      signTitle: title,
+      signBg: '#451a03',
+      signFg: '#fde68a',
+      signAccent: '#f59e0b',
+      awningColor: 0xd97706,
+      stories: 1,
+      rotY,
+    });
+    // Outdoor patio table & umbrella
+    const patio = new THREE.Group();
+    patio.position.set(cx + Math.sin(rotY) * 5.6, 0, cz + Math.cos(rotY) * 5.6);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.2, 8), darkTrimMat);
+    pole.position.y = 1.1;
+    const tbl = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.75, 0.75, 0.1, 10),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 }),
+    );
+    tbl.position.y = 0.78;
+    const umb = new THREE.Mesh(
+      new THREE.ConeGeometry(1.4, 0.65, 8),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 }),
+    );
+    umb.position.y = 2.2;
+    patio.add(pole, tbl, umb);
+    surfaceGroup.add(patio);
+  };
+
   const brickRedMat = new THREE.MeshStandardMaterial({ map: brickRedTex, roughness: 0.84 });
   const brickTanMat = new THREE.MeshStandardMaterial({ map: brickTanTex, roughness: 0.82 });
   const brickGrayMat = new THREE.MeshStandardMaterial({ map: brickGrayTex, roughness: 0.85 });
 
+  // =========================================================================
+  // 1. STADTMITTE (POLIZEI, RATHAUS, CAFÉ 1, BOUTIQUE)
+  // =========================================================================
+  buildPoliceStation(-10, -14);
+  buildTownHall(15, -14);
+  buildCafe(-10, 11, 0, 'CAFÉ OAKBRIDGE');
   buildShopBuilding({
-    x: -18,
-    z: -48,
-    w: 11,
-    h: 5.5,
-    d: 9,
-    wallMat: brickRedMat,
-    roofColor: 0x3f2e21,
-    signTitle: 'CAFÉ EICHENBLATT',
-    signBg: '#451a03',
-    signFg: '#fde68a',
-    signAccent: '#d97706',
-    awningColor: 0xd97706,
-    stories: 2,
-  });
-  buildShopBuilding({
-    x: 18,
-    z: -48,
-    w: 11,
-    h: 5.5,
-    d: 9,
-    wallMat: new THREE.MeshStandardMaterial({ color: 0xe5e0d8, roughness: 0.78 }),
-    roofColor: 0x334155,
-    signTitle: 'STADT-APOTHEKE',
-    signBg: '#064e3b',
-    signFg: '#ecfdf5',
-    signAccent: '#10b981',
-    awningColor: 0x10b981,
-    stories: 2,
-  });
-  buildShopBuilding({
-    x: 22,
-    z: -10,
-    w: 9,
-    h: 4.8,
-    d: 10,
-    wallMat: brickRedMat,
-    roofColor: 0x451a03,
-    signTitle: 'BÄCKEREI KRUG',
-    signBg: '#78350f',
-    signFg: '#fef3c7',
-    signAccent: '#f59e0b',
-    awningColor: 0xea580c,
-  });
-  buildShopBuilding({
-    x: -22,
-    z: -10,
-    w: 9,
+    x: 15,
+    z: 11,
+    w: 13,
     h: 5.0,
-    d: 10,
-    wallMat: brickTanMat,
-    roofColor: 0x1e293b,
-    signTitle: 'BUCHHANDLUNG',
+    d: 8.5,
+    wallMat: new THREE.MeshStandardMaterial({ color: 0xfecdd3, roughness: 0.76 }),
+    roofColor: 0x312e81,
+    signTitle: 'MODE & BOUTIQUE',
     signBg: '#1e1b4b',
-    signFg: '#e0e7ff',
-    signAccent: '#6366f1',
-    awningColor: 0x4f46e5,
-    stories: 2,
-  });
-  // Winding Altstadt North Row (between z=-62 and z=-88)
-  buildShopBuilding({
-    x: -20,
-    z: -75,
-    w: 12,
-    h: 6.0,
-    d: 10,
-    wallMat: brickGrayMat,
-    roofColor: 0x18181b,
-    signTitle: 'OAKBRIDGE BANK',
-    signBg: '#0f172a',
-    signFg: '#fef08a',
-    signAccent: '#ca8a04',
-    stories: 2,
-  });
-  buildShopBuilding({
-    x: 0,
-    z: -75,
-    w: 12,
-    h: 5.2,
-    d: 10,
-    wallMat: brickRedMat,
-    roofColor: 0x451a03,
-    signTitle: 'POST & PAKET',
-    signBg: '#713f12',
-    signFg: '#fef9c3',
-    signAccent: '#eab308',
-    awningColor: 0xeab308,
-    stories: 2,
-  });
-  buildShopBuilding({
-    x: 20,
-    z: -75,
-    w: 12,
-    h: 5.5,
-    d: 10,
-    wallMat: brickTanMat,
-    roofColor: 0x334155,
-    signTitle: 'BARBERSHOP 47',
-    signBg: '#7f1d1d',
-    signFg: '#fef2f2',
-    signAccent: '#ef4444',
-    awningColor: 0xdc2626,
-    stories: 2,
-  });
-  // =========================================================================
-  // OAKBRIDGE POLIZEI-STATION (North Central Blvd at x = 0, z = -108)
-  // =========================================================================
-  const pdPlaza = new THREE.Mesh(new THREE.BoxGeometry(28, 0.08, 22), concreteMat);
-  pdPlaza.position.set(0, 0.04, -104);
-  pdPlaza.receiveShadow = true;
-  surfaceGroup.add(pdPlaza);
-
-  buildShopBuilding({
-    x: 0,
-    z: -110,
-    w: 22,
-    h: 7.8,
-    d: 12,
-    wallMat: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 }),
-    roofColor: 0x1e3a8a,
-    trimColor: 0x1e40af,
-    signTitle: 'OAKBRIDGE POLIZEI',
-    signBg: '#0f172a',
-    signFg: '#f8fafc',
-    signAccent: '#38bdf8',
-    awningColor: 0x1d4ed8,
+    signFg: '#fdf2f8',
+    signAccent: '#f472b6',
+    awningColor: 0xdb2777,
     stories: 2,
   });
 
-  // Police Station roof beacon & radio antenna
-  const pdAntenna = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.12, 0.2, 4.6, 8),
-    new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.3 }),
-  );
-  pdAntenna.position.set(-5.5, 10.6, -111);
-  const pdBeaconRed = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 0.45, 0.6),
-    new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.9 }),
-  );
-  pdBeaconRed.position.set(-0.6, 8.65, -104.2);
-  const pdBeaconBlue = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 0.45, 0.6),
-    new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 0.9 }),
-  );
-  pdBeaconBlue.position.set(0.6, 8.65, -104.2);
-  surfaceGroup.add(pdAntenna, pdBeaconRed, pdBeaconBlue);
-
-  // Larger Suburban Houses across Marktplatz outer ring
-  buildSuburbanHouse(-56, -16, 0xfef3c7, 0x7c2d12, Math.PI / 2, 1.05);
-  buildSuburbanHouse(-56, -50, 0xe0f2fe, 0x334155, Math.PI / 2, 1.05);
-  buildSuburbanHouse(56, -18, 0xd1fae5, 0x1e293b, -Math.PI / 2, 1.05);
-  buildSuburbanHouse(56, -50, 0xfde68a, 0x78350f, -Math.PI / 2, 1.05);
-  buildSuburbanHouse(-24, -109, 0xe2e8f0, 0x334155, 0, 1.08);
-  buildSuburbanHouse(24, -109, 0xfecdd3, 0x4c1d95, 0, 1.08);
-  buildSuburbanHouse(-56, -109, 0xfef9c3, 0x78350f, 0, 1.05);
-  buildSuburbanHouse(-130, -109, 0xbae6fd, 0x1e3a8a, 0, 1.06);
-
   // =========================================================================
-  // 2. PINEHURST MOTEL (WEST)
+  // 2. NORDEN (MOTEL IM NORDEN, WASSERTURM IM NW & WOHNBLÖCKE)
   // =========================================================================
-  const motelLot = new THREE.Mesh(new THREE.BoxGeometry(34, 0.05, 24), asphaltMat);
-  motelLot.position.set(-96, 0.03, -48);
+  const motelLot = new THREE.Mesh(new THREE.BoxGeometry(30, 0.05, 16), asphaltMat);
+  motelLot.position.set(12, 0.03, -104);
   motelLot.receiveShadow = true;
   surfaceGroup.add(motelLot);
 
   buildShopBuilding({
-    x: -96,
-    z: -76,
+    x: 12,
+    z: -112,
     w: 24,
-    h: 6.6,
+    h: 6.4,
     d: 9,
     wallMat: new THREE.MeshStandardMaterial({ color: 0xf0dcc0, roughness: 0.8 }),
     roofColor: 0x44403c,
-    trimColor: 0xbe185d,
-    signTitle: 'PINEHURST MOTEL',
+    trimColor: 0xdb2777,
+    signTitle: 'MOTEL OAKBRIDGE',
     signBg: '#831843',
     signFg: '#fdf2f8',
     signAccent: '#f472b6',
     awningColor: 0x0d9488,
     stories: 2,
   });
-  buildShopBuilding({
-    x: -94,
-    z: -16,
-    w: 12,
-    h: 4.8,
-    d: 8,
-    wallMat: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 }),
-    roofColor: 0xbe123c,
-    signTitle: 'OAK DINER 24H',
-    signBg: '#881337',
-    signFg: '#fff1f2',
-    signAccent: '#fb7185',
-    awningColor: 0xe11d48,
-  });
-  buildShopBuilding({
-    x: -94,
-    z: -48,
-    w: 11,
-    h: 4.8,
-    d: 8,
-    wallMat: brickGrayMat,
-    roofColor: 0x1e293b,
-    signTitle: 'PAWN & TOOLS',
-    signBg: '#312e81',
-    signFg: '#e0e7ff',
-    signAccent: '#818cf8',
-  });
-  buildShopBuilding({
-    x: -96,
-    z: -106,
-    w: 15,
-    h: 4.8,
-    d: 9,
-    wallMat: new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.75 }),
-    roofColor: 0xb45309,
-    signTitle: 'WEST TANKSTELLE',
-    signBg: '#431407',
-    signFg: '#ffedd5',
-    signAccent: '#f97316',
-    awningColor: 0xf97316,
-  });
 
-  // Dense Trailer Park + West Large Houses
-  buildTrailer(-126, -18, 0xcbd5e1);
-  buildTrailer(-126, -8, 0x5eead4);
-  buildTrailer(-126, 2, 0xfde047);
-  buildTrailer(-126, -48, 0xfca5a5);
-  buildSuburbanHouse(-134, -74, 0xd9f99d, 0x365314, Math.PI / 2, 1.04);
-  buildSuburbanHouse(-58, -72, 0xe0f2fe, 0x1e3a8a, 0, 1.04);
-  buildSuburbanHouse(-58, -1, 0xfef3c7, 0x854d0e, Math.PI, 0.96);
-
-  // =========================================================================
-  // 3. MAPLE HEIGHTS (VORSTADT OST — viele große Wohnhäuser & Gassen)
-  // =========================================================================
-  buildShopBuilding({
-    x: 96,
-    z: -46,
-    w: 12,
-    h: 5.0,
-    d: 8,
-    wallMat: new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.78 }),
-    roofColor: 0x065f46,
-    signTitle: 'OAK MINI-MART',
-    signBg: '#064e3b',
-    signFg: '#ecfdf5',
-    signAccent: '#34d399',
-    awningColor: 0x10b981,
-  });
-  buildShopBuilding({
-    x: 98,
-    z: -74,
-    w: 12,
-    h: 5.2,
-    d: 8,
-    wallMat: brickTanMat,
-    roofColor: 0x78350f,
-    signTitle: 'TIERARZT MAPLE',
-    signBg: '#14532d',
-    signFg: '#dcfce7',
-    signAccent: '#22c55e',
-    awningColor: 0x16a34a,
-  });
-
-  // Large 2-story Suburban Houses across Maple Heights
-  buildSuburbanHouse(56, -73, 0xfef3c7, 0x9a3412, 0, 1.05);
-  buildSuburbanHouse(56, -109, 0xa7f3d0, 0x1e293b, 0, 1.06);
-  buildSuburbanHouse(88, -109, 0xbae6fd, 0x475569, 0, 1.06);
-  buildSuburbanHouse(110, -109, 0xfecdd3, 0x881337, 0, 1.06);
-  buildSuburbanHouse(132, -109, 0xfef08a, 0x78350f, 0, 1.04);
-  buildSuburbanHouse(138, -74, 0xe0e7ff, 0x312e81, -Math.PI / 2, 1.05);
-  buildSuburbanHouse(138, -48, 0xfde68a, 0x78350f, -Math.PI / 2, 1.05);
-  buildSuburbanHouse(138, -22, 0xd1fae5, 0x065f46, -Math.PI / 2, 1.05);
-  buildSuburbanHouse(138, 2, 0xf5d0fe, 0x701a75, -Math.PI / 2, 1.02);
-  buildSuburbanHouse(98, -22, 0xf5d0fe, 0x701a75, Math.PI, 0.92);
-  buildSuburbanHouse(98, 1, 0xfef9c3, 0x854d0e, 0, 0.92);
-  buildSuburbanHouse(56, -1, 0xcffafe, 0x155e75, Math.PI, 0.95);
-
-  // =========================================================================
-  // 4. HAFENVIERTEL (HARBOR DOCKS & CONTAINER-LABYRINTH)
-  // =========================================================================
-  const harborPad = new THREE.Mesh(new THREE.BoxGeometry(108, 0.08, 60), concreteMat);
-  harborPad.position.set(78, 0.04, 78);
-  harborPad.receiveShadow = true;
-  surfaceGroup.add(harborPad);
-
-  const pier = new THREE.Mesh(new THREE.BoxGeometry(82, 0.25, 6.2), woodDeckMat);
-  pier.position.set(72, 0.22, 41.2);
-  pier.receiveShadow = true;
-  surfaceGroup.add(pier);
-
-  buildShopBuilding({
-    x: 62,
-    z: 112,
-    w: 24,
-    h: 7.2,
-    d: 14,
-    wallMat: brickGrayMat,
-    roofColor: 0x334155,
-    signTitle: 'LAGERHAUS SÜD',
-    signBg: '#0f172a',
-    signFg: '#bae6fd',
-    signAccent: '#06b6d4',
-    signFace: 'north',
-  });
-  buildShopBuilding({
-    x: 102,
-    z: 112,
-    w: 18,
-    h: 6.2,
-    d: 12,
-    wallMat: brickRedMat,
-    roofColor: 0x1e293b,
-    signTitle: 'FISCHMARKT PIER',
-    signBg: '#0c4a6e',
-    signFg: '#e0f2fe',
-    signAccent: '#38bdf8',
-    signFace: 'north',
-  });
-  buildShopBuilding({
-    x: 22,
-    z: 110,
-    w: 14,
-    h: 5.2,
-    d: 10,
-    wallMat: brickTanMat,
-    roofColor: 0x334155,
-    signTitle: 'ZOLLAMT HAFEN',
-    signBg: '#1e293b',
-    signFg: '#fef3c7',
-    signAccent: '#f59e0b',
-    signFace: 'north',
-  });
-  buildSuburbanHouse(138, 66, 0xe2e8f0, 0x334155, -Math.PI / 2, 1.04);
-  buildSuburbanHouse(138, 86, 0xbae6fd, 0x0f172a, -Math.PI / 2, 1.04);
-  buildSuburbanHouse(138, 108, 0xfef3c7, 0x78350f, -Math.PI / 2, 1.04);
-  buildSuburbanHouse(20, 130, 0xd1fae5, 0x065f46, Math.PI, 1.05);
-  buildSuburbanHouse(58, 130, 0xe0e7ff, 0x312e81, Math.PI, 1.05);
-  buildSuburbanHouse(96, 130, 0xfde68a, 0x9a3412, Math.PI, 1.05);
-
-  // Winding Shipping Container Maze
-  const addContainer = (cx: number, cz: number, colorHex: number, rotY = 0, stackY = 0) => {
-    const cGroup = new THREE.Group();
-    cGroup.position.set(cx, stackY, cz);
-    cGroup.rotation.y = rotY;
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(7.2, 2.7, 2.7),
-      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6, metalness: 0.25 }),
-    );
-    body.position.y = 1.35;
-    body.castShadow = true;
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(7.3, 2.74, 0.25), darkTrimMat);
-    frame.position.set(0, 1.35, 0);
-    cGroup.add(body, frame);
-    surfaceGroup.add(cGroup);
-    if (stackY === 0) {
-      const w = Math.abs(Math.cos(rotY)) * 7.2 + Math.abs(Math.sin(rotY)) * 2.7;
-      const d = Math.abs(Math.sin(rotY)) * 7.2 + Math.abs(Math.cos(rotY)) * 2.7;
-      addSurfaceCollider(cx, cz, w, d, 5.5, 'Container');
-    }
-  };
-  addContainer(22, 68, 0x0891b2, 0, 0);
-  addContainer(22, 72.5, 0xea580c, 0, 0);
-  addContainer(22, 68, 0xf59e0b, 0, 2.7);
-  addContainer(33, 78, 0x0284c7, Math.PI / 2, 0);
-  addContainer(22, 84, 0x16a34a, 0, 0);
-  addContainer(60, 68, 0xd97706, 0, 0);
-  addContainer(60, 74, 0x0e7490, 0, 0);
-  addContainer(68, 71, 0xb91c1c, Math.PI / 2, 0);
-  addContainer(54, 83, 0x0284c7, 0, 0);
-  addContainer(64, 86, 0xf97316, Math.PI / 2, 0);
-
-  // =========================================================================
-  // HAFEN SCHWARZMARKT-LAGERHALLE (Organ Storage & Van Garage Portal at x=104, z=72)
-  // =========================================================================
-  const bmWarehouse = new THREE.Group();
-  bmWarehouse.position.set(104, 0, 72);
-
-  // Paved driveway connecting East Harbor Ave (x=78) directly into the open garage bay (x=96)
-  const driveApron = new THREE.Mesh(
-    new THREE.BoxGeometry(20, 0.09, 9.2),
-    asphaltMat,
-  );
-  driveApron.position.set(-15, 0.045, 0);
-  driveApron.receiveShadow = true;
-  bmWarehouse.add(driveApron);
-
-  const whFloor = new THREE.Mesh(new THREE.BoxGeometry(16.2, 0.14, 14.2), concreteMat);
-  whFloor.position.set(0, 0.07, 0);
-  whFloor.receiveShadow = true;
-  bmWarehouse.add(whFloor);
-
-  const whWallMat = new THREE.MeshStandardMaterial({
-    color: 0x1e242b,
-    roughness: 0.72,
-    metalness: 0.35,
-  });
-  // Back wall (East), North & South walls, Roof
-  const whBack = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 14), whWallMat);
-  whBack.position.set(7.7, 3.4, 0);
-  whBack.castShadow = true;
-  const whNorth = new THREE.Mesh(new THREE.BoxGeometry(16, 6.8, 0.6), whWallMat);
-  whNorth.position.set(0, 3.4, -6.7);
-  whNorth.castShadow = true;
-  const whSouth = new THREE.Mesh(new THREE.BoxGeometry(16, 6.8, 0.6), whWallMat);
-  whSouth.position.set(0, 3.4, 6.7);
-  whSouth.castShadow = true;
-  const whRoof = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.45, 14.5), darkTrimMat);
-  whRoof.position.set(0, 6.9, 0);
-  whRoof.castShadow = true;
-
-  // West facade framing a wide open 6.6m Van Garage Bay (z = -3.3 .. +3.3)
-  const whFrontN = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 3.8), whWallMat);
-  whFrontN.position.set(-7.7, 3.4, -5.1);
-  const whFrontS = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.8, 3.8), whWallMat);
-  whFrontS.position.set(-7.7, 3.4, 5.1);
-  const whHeader = new THREE.Mesh(new THREE.BoxGeometry(0.65, 2.5, 6.8), whWallMat);
-  whHeader.position.set(-7.7, 5.55, 0);
-
-  // Dark inner portal & glowing green Schwarzmarkt threshold inside bay
-  const whInnerDark = new THREE.Mesh(
-    new THREE.BoxGeometry(0.4, 4.3, 6.4),
-    new THREE.MeshBasicMaterial({ color: 0x050806 }),
-  );
-  whInnerDark.position.set(-4.2, 2.15, 0);
-  const whPortalGlow = new THREE.Mesh(
-    new THREE.BoxGeometry(1.4, 0.06, 6.0),
-    new THREE.MeshBasicMaterial({ color: 0x22c55e }),
-  );
-  whPortalGlow.position.set(-7.2, 0.14, 0);
-
-  // Roof cryo-cooling units (organ cold-storage)
-  [-3.2, 3.2].forEach((cz) => {
-    const unit = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 1.1, 2.2),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.6 }),
-    );
-    unit.position.set(1.5, 7.65, cz);
-    bmWarehouse.add(unit);
-  });
-
-  // Glowing Schwarzmarkt Harbor Sign facing West toward East Harbor Ave
-  const bmHarborSignTex = createSignTexture(
-    'SCHWARZMARKT LAGER',
-    '#052e16',
-    '#bef264',
-    '#22c55e',
-    anisotropy,
-  );
-  const bmHarborSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 1.35, 6.4),
+  // Neon rooftop MOTEL sign matching the pink motel beacon at the North edge
+  const motelNeonTex = createSignTexture('MOTEL', '#500724', '#fbcfe8', '#ec4899', anisotropy);
+  const motelNeon = new THREE.Mesh(
+    new THREE.BoxGeometry(6.8, 1.8, 0.35),
     new THREE.MeshStandardMaterial({
-      map: bmHarborSignTex,
-      emissive: 0x14532d,
-      emissiveIntensity: 0.6,
+      map: motelNeonTex,
+      emissive: 0xdb2777,
+      emissiveIntensity: 0.9,
     }),
   );
-  bmHarborSign.position.set(-8.12, 5.65, 0);
+  motelNeon.position.set(12, 8.2, -108.5);
+  surfaceGroup.add(motelNeon);
 
-  const whBayLight = new THREE.PointLight(0x4ade80, 10, 14, 1.6);
-  whBayLight.position.set(-7.2, 4.0, 0);
-
-  bmWarehouse.add(
-    whBack,
-    whNorth,
-    whSouth,
-    whRoof,
-    whFrontN,
-    whFrontS,
-    whHeader,
-    whInnerDark,
-    whPortalGlow,
-    bmHarborSign,
-    whBayLight,
-  );
-  surfaceGroup.add(bmWarehouse);
-
-  // Building colliders leave x = 94..98.5, z = 68.8..75.2 open so the Van drives straight in!
-  addSurfaceCollider(106.5, 72, 11, 14, 7.5, 'Schwarzmarkt-Lager');
-  addSurfaceCollider(98.5, 66.8, 5, 3.6, 7.5, 'Schwarzmarkt-Lager');
-  addSurfaceCollider(98.5, 77.2, 5, 3.6, 7.5, 'Schwarzmarkt-Lager');
-
-  // Walk-in interactable at the Harbor Schwarzmarkt garage entrance
-  staticInteractables.push({
-    id: 'harbor-bm-door',
-    type: 'sewer_enter',
-    title: 'Schwarzmarkt-Lager betreten',
-    subtitle: 'Zu Fuß in die Organlager-Halle (oder mit Van hineinfahren)',
-    district: 'hafenviertel',
-    x: 94.0,
-    y: 0,
-    z: 72,
-    radius: 3.6,
-    targetSpawn: { x: 15.0, y: -14, z: -62, yaw: -Math.PI / 2, underground: true },
-  });
-
-  // Yellow Harbor Crane
-  const crane = new THREE.Group();
-  crane.position.set(52, 0.08, 42.5);
-  const craneMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.35 });
-  const craneMast = new THREE.Mesh(new THREE.BoxGeometry(1.5, 13.5, 1.5), craneMat);
-  craneMast.position.y = 6.75;
-  craneMast.castShadow = true;
-  const craneBoom = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 13), craneMat);
-  craneBoom.position.set(0, 13.2, -3.5);
-  const craneCab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.0, 2.4), darkTrimMat);
-  craneCab.position.set(0, 12.1, 0.4);
-  crane.add(craneMast, craneBoom, craneCab);
-  surfaceGroup.add(crane);
-  addSurfaceCollider(52, 42.5, 2.2, 2.2, 14, 'Hafenkran');
-
-  const boatMesh = new THREE.Group();
-  boatMesh.position.set(36, 0.05, 31);
-  const hull = new THREE.Mesh(
-    new THREE.BoxGeometry(11.5, 1.3, 4.0),
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7, metalness: 0.2 }),
-  );
-  hull.position.y = 0.55;
-  hull.castShadow = true;
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.25, 3.4), woodDeckMat);
-  deck.position.y = 1.2;
-  const cabin = new THREE.Mesh(
-    new THREE.BoxGeometry(3.0, 1.8, 2.8),
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 }),
-  );
-  cabin.position.set(3.0, 2.1, 0);
-  cabin.castShadow = true;
-  boatMesh.add(hull, deck, cabin);
-  surfaceGroup.add(boatMesh);
-
-  // =========================================================================
-  // 5. RUSTMILL YARD (INDUSTRIE & HÄUSER) + WEST-WALDSTÜCK (SPAWN + BLACK VAN)
-  // =========================================================================
-  buildShopBuilding({
-    x: -58,
-    z: 62,
-    w: 16,
-    h: 5.4,
-    d: 11,
-    wallMat: brickRedMat,
-    roofColor: 0x27272a,
-    trimColor: 0xea580c,
-    signTitle: 'RUSTMILL GARAGE',
-    signBg: '#431407',
-    signFg: '#ffedd5',
-    signAccent: '#f97316',
-    signFace: 'north',
-  });
-  buildShopBuilding({
-    x: -22,
-    z: 62,
-    w: 12,
-    h: 4.5,
-    d: 9,
-    wallMat: brickGrayMat,
-    roofColor: 0x1e293b,
-    signTitle: 'UMSPANNWERK',
-    signBg: '#18181b',
-    signFg: '#fde047',
-    signAccent: '#eab308',
-    signFace: 'north',
-  });
-  buildShopBuilding({
-    x: -60,
-    z: 112,
-    w: 16,
-    h: 5.8,
-    d: 11,
-    wallMat: brickTanMat,
-    roofColor: 0x44403c,
-    signTitle: 'ALTE MÜHLE',
-    signBg: '#451a03',
-    signFg: '#fef3c7',
-    signAccent: '#f59e0b',
-    signFace: 'north',
-  });
-  buildSuburbanHouse(-20, 114, 0xfef3c7, 0x7c2d12, Math.PI, 1.06);
-  buildSuburbanHouse(-58, 86, 0xd6d3d1, 0x334155, Math.PI / 2, 1.0);
-  buildSuburbanHouse(-20, 132, 0xbae6fd, 0x1e293b, Math.PI, 1.04);
-  buildSuburbanHouse(-60, 132, 0xfecdd3, 0x881337, Math.PI, 1.04);
-
-  // Water Tower at Rustmill
+  // North-West Water Tower (Wasserturm im Nordwesten wie auf der Karte)
   const wTower = new THREE.Group();
-  wTower.position.set(-86, 0, 62);
+  wTower.position.set(-70, 0, -110);
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.72, roughness: 0.38 });
   [
     [-1.4, -1.4],
@@ -1363,35 +1164,351 @@ export function buildOakbridgeWorld(
   tank.castShadow = true;
   const tankRoof = new THREE.Mesh(
     new THREE.ConeGeometry(3.1, 1.8, 14),
-    new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.62 }),
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.62 }),
   );
   tankRoof.position.y = 13.1;
   wTower.add(tank, tankRoof);
   surfaceGroup.add(wTower);
-  addSurfaceCollider(-86, 62, 3.6, 3.6, 14, 'Wasserturm');
+  addSurfaceCollider(-70, -110, 3.6, 3.6, 14, 'Wasserturm');
 
-  // --- WEST-WALDSTÜCK (Corner Forest Clearing at x: -138..-102, z: 96..134) ---
-  const clearingPad = new THREE.Mesh(new THREE.CircleGeometry(14, 18), dirtMat);
+  // North & Mid-Town Residential Houses & Oakbridge Klinik (Red Cross West)
+  buildShopBuilding({
+    x: -82,
+    z: -16,
+    w: 14,
+    h: 6.4,
+    d: 10,
+    wallMat: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 }),
+    roofColor: 0x475569,
+    signTitle: 'OAKBRIDGE KLINIK',
+    signBg: '#f8fafc',
+    signFg: '#dc2626',
+    signAccent: '#ef4444',
+    stories: 2,
+    rotY: Math.PI / 2,
+  });
+
+  // West Tankstelle (Enlarged Gas Station #1 along West-South Boulevard)
+  buildGasStation(-76, 10.5, Math.PI / 2, 'WEST TANKSTELLE');
+
+  // North town suburban grid
+  buildSuburbanHouse(-40, -112, 0xfef3c7, 0x7c2d12, 0, 1.0);
+  buildSuburbanHouse(-14, -112, 0xe0f2fe, 0x334155, 0, 1.0);
+  buildSuburbanHouse(38, -112, 0xd1fae5, 0x065f46, 0, 1.0);
+  buildSuburbanHouse(-40, -78, 0xfde68a, 0x78350f, 0, 0.96);
+  buildSuburbanHouse(-10, -78, 0xe2e8f0, 0x334155, 0, 0.96);
+  buildSuburbanHouse(14, -78, 0xfecdd3, 0x881337, 0, 0.96);
+  buildSuburbanHouse(36, -78, 0xbae6fd, 0x1e3a8a, 0, 0.92);
+  buildSuburbanHouse(-74, -78, 0xd9f99d, 0x365314, Math.PI / 2, 0.96);
+  buildSuburbanHouse(-74, -46, 0xfef9c3, 0x854d0e, Math.PI / 2, 0.96);
+  buildSuburbanHouse(-40, -46, 0xe0e7ff, 0x312e81, 0, 0.96);
+  buildSuburbanHouse(-10, -46, 0xfef3c7, 0x7c2d12, 0, 0.96);
+  buildSuburbanHouse(14, -46, 0xa7f3d0, 0x1e293b, 0, 0.96);
+  buildSuburbanHouse(36, -46, 0xfde68a, 0x78350f, -Math.PI / 2, 0.9);
+  buildSuburbanHouse(-40, -14, 0xe0f2fe, 0x1e3a8a, -Math.PI / 2, 0.9);
+  buildSuburbanHouse(-40, 10, 0xfef3c7, 0x7c2d12, -Math.PI / 2, 0.9);
+  buildSuburbanHouse(-86, -46, 0xf5d0fe, 0x701a75, Math.PI / 2, 0.94);
+  buildSuburbanHouse(-38, 34, 0xd1fae5, 0x065f46, Math.PI, 0.84);
+  buildSuburbanHouse(14, 34, 0xfef9c3, 0x854d0e, Math.PI, 0.84);
+
+  // =========================================================================
+  // 3. SÜD-HALBINSEL (SÜD-TANKSTELLE & CAFÉ #2 INSIDE THE RIVER LOOP)
+  // =========================================================================
+  buildGasStation(-24, 84, Math.PI, 'SÜD TANKSTELLE');
+  buildCafe(14, 84, Math.PI, 'CAFÉ AM FLUSS');
+
+  buildSuburbanHouse(-44, 84, 0xfef3c7, 0x7c2d12, Math.PI, 0.84);
+  buildSuburbanHouse(-64, 84, 0xe0f2fe, 0x334155, Math.PI / 2, 0.84);
+  buildSuburbanHouse(-64, 106, 0xfde68a, 0x78350f, Math.PI, 0.9);
+  buildSuburbanHouse(-18, 108, 0xd1fae5, 0x065f46, Math.PI, 0.9);
+  buildSuburbanHouse(14, 108, 0xfecdd3, 0x881337, Math.PI, 0.9);
+
+  // =========================================================================
+  // 4. OSTHAFEN (WERKSTATT, FISCH LADEN, PIER, KRAN, BOOT & SCHWARZMARKT-LAGER)
+  // =========================================================================
+  const harborPad = new THREE.Mesh(new THREE.BoxGeometry(58, 0.08, 134), concreteMat);
+  harborPad.position.set(104, 0.04, 18);
+  harborPad.receiveShadow = true;
+  surfaceGroup.add(harborPad);
+
+  // Wooden harbor dock extending into East Harbor Basin
+  const pier = new THREE.Mesh(new THREE.BoxGeometry(18, 0.28, 30), woodDeckMat);
+  pier.position.set(129, 0.22, 22);
+  pier.receiveShadow = true;
+  surfaceGroup.add(pier);
+
+  // Werkstatt (North-East across NE Bridge)
+  buildShopBuilding({
+    x: 100,
+    z: -36,
+    w: 15,
+    h: 5.8,
+    d: 10,
+    wallMat: brickGrayMat,
+    roofColor: 0x27272a,
+    trimColor: 0xea580c,
+    signTitle: 'WERKSTATT OST',
+    signBg: '#18181b',
+    signFg: '#f8fafc',
+    signAccent: '#f97316',
+    rotY: -Math.PI / 2,
+  });
+
+  // Fisch Laden (East across Mid-East Bridge near Harbor Pier)
+  buildShopBuilding({
+    x: 102,
+    z: 14,
+    w: 14,
+    h: 5.8,
+    d: 10,
+    wallMat: brickTanMat,
+    roofColor: 0x0f172a,
+    trimColor: 0x0284c7,
+    signTitle: 'FISCH LADEN',
+    signBg: '#0c4a6e',
+    signFg: '#e0f2fe',
+    signAccent: '#38bdf8',
+    awningColor: 0x0284c7,
+    stories: 2,
+    rotY: -Math.PI / 2,
+  });
+
+  // Fish crates outside Fisch Laden
+  const fishCrateMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.7 });
+  [
+    [94, 10],
+    [94, 18],
+  ].forEach(([fx, fz]) => {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.85, 1.4), fishCrateMat);
+    crate.position.set(fx, 0.43, fz);
+    crate.castShadow = true;
+    surfaceGroup.add(crate);
+    addSurfaceCollider(fx, fz, 1.2, 1.5, 1.2, 'Fischkiste');
+  });
+
+  // Harbor Containers & Houses along East Harbor Ave
+  const addContainer = (cx: number, cz: number, colorHex: number, rotY = 0, stackY = 0) => {
+    const cGroup = new THREE.Group();
+    cGroup.position.set(cx, stackY, cz);
+    cGroup.rotation.y = rotY;
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(7.2, 2.7, 2.7),
+      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6, metalness: 0.25 }),
+    );
+    body.position.y = 1.35;
+    body.castShadow = true;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(7.3, 2.74, 0.25), darkTrimMat);
+    frame.position.set(0, 1.35, 0);
+    cGroup.add(body, frame);
+    surfaceGroup.add(cGroup);
+    if (stackY === 0) {
+      const w = Math.abs(Math.cos(rotY)) * 7.2 + Math.abs(Math.sin(rotY)) * 2.7;
+      const d = Math.abs(Math.sin(rotY)) * 7.2 + Math.abs(Math.cos(rotY)) * 2.7;
+      addSurfaceCollider(cx, cz, w, d, 5.5, 'Container');
+    }
+  };
+  addContainer(118, 4, 0x0891b2, Math.PI / 2, 0);
+  addContainer(118, -6, 0xea580c, Math.PI / 2, 0);
+  addContainer(118, 4, 0xf59e0b, Math.PI / 2, 2.7);
+  addContainer(112, 34, 0x0284c7, 0, 0);
+
+  buildSuburbanHouse(104, -14, 0xe2e8f0, 0x334155, -Math.PI / 2, 0.95);
+  buildSuburbanHouse(104, 72, 0xfef3c7, 0x78350f, -Math.PI / 2, 0.95);
+  buildSuburbanHouse(126, 72, 0xbae6fd, 0x0f172a, -Math.PI / 2, 0.92);
+
+  // =========================================================================
+  // OFFENER HAFEN-CONTAINER · GEHEIMER AUTO-FAHRSTUHL (x=104, z=54)
+  // =========================================================================
+  const containerYard = new THREE.Group();
+  containerYard.position.set(104, 0, 54);
+
+  const cYardApron = new THREE.Mesh(new THREE.BoxGeometry(18, 0.08, 14), concreteMat);
+  cYardApron.position.set(0, 0.04, 0);
+  cYardApron.receiveShadow = true;
+  containerYard.add(cYardApron);
+
+  // Center Open Shipping Container (Van drives straight inside along X: 98.4 .. 109.6, width 4.4m)
+  const openContMat = new THREE.MeshStandardMaterial({
+    color: 0x334139,
+    roughness: 0.56,
+    metalness: 0.42,
+  });
+  const openContDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x11181c,
+    roughness: 0.72,
+    metalness: 0.35,
+  });
+  const liftDeckMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.48,
+    metalness: 0.65,
+  });
+
+  // Container floor / hydraulic car elevator deck inside
+  const cLiftDeck = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.12, 4.2), liftDeckMat);
+  cLiftDeck.position.set(0, 0.08, 0);
+  cLiftDeck.receiveShadow = true;
+  // Subtle yellow edge warning stripes along the lift deck
+  [-1.92, 1.92].forEach((sz) => {
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(10.6, 0.03, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 }),
+    );
+    stripe.position.set(0, 0.145, sz);
+    containerYard.add(stripe);
+  });
+
+  // Container side walls, back wall & roof (inner clearance 3.9m wide x 3.35m tall)
+  const cWallN = new THREE.Mesh(new THREE.BoxGeometry(11.2, 3.6, 0.25), openContMat);
+  cWallN.position.set(0, 1.8, -2.08);
+  cWallN.castShadow = true;
+  const cWallS = new THREE.Mesh(new THREE.BoxGeometry(11.2, 3.6, 0.25), openContMat);
+  cWallS.position.set(0, 1.8, 2.08);
+  cWallS.castShadow = true;
+  const cWallE = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.6, 4.4), openContMat);
+  cWallE.position.set(5.46, 1.8, 0);
+  cWallE.castShadow = true;
+  const cRoof = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.24, 4.4), openContMat);
+  cRoof.position.set(0, 3.55, 0);
+  cRoof.castShadow = true;
+  const cInnerRear = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3.25, 3.85), openContDarkMat);
+  cInnerRear.position.set(5.2, 1.72, 0);
+
+  // Corrugation ribs along outer container sides for authentic shipping-container silhouette
+  for (let rx = -5.0; rx <= 5.0; rx += 1.0) {
+    const ribN = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.3, 0.08), openContDarkMat);
+    ribN.position.set(rx, 1.8, -2.24);
+    const ribS = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.3, 0.08), openContDarkMat);
+    ribS.position.set(rx, 1.8, 2.24);
+    containerYard.add(ribN, ribS);
+  }
+
+  // Wide-open double container doors hinged on the West portal (x = -5.6), swung outward
+  const doorN = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.35, 2.0), openContMat);
+  doorN.position.set(-6.15, 1.75, -2.95);
+  doorN.rotation.y = Math.PI * 0.34;
+  doorN.castShadow = true;
+  const doorS = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.35, 2.0), openContMat);
+  doorS.position.set(-6.15, 1.75, 2.95);
+  doorS.rotation.y = -Math.PI * 0.34;
+  doorS.castShadow = true;
+
+  // Dim industrial work bulb inside the open container
+  const innerBulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.18, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+  );
+  innerBulb.position.set(0.8, 3.28, 0);
+  const innerLight = new THREE.PointLight(0xfbbf24, 5.5, 10, 1.6);
+  innerLight.position.set(0.8, 3.1, 0);
+
+  containerYard.add(
+    cLiftDeck,
+    cWallN,
+    cWallS,
+    cWallE,
+    cRoof,
+    cInnerRear,
+    doorN,
+    doorS,
+    innerBulb,
+    innerLight,
+  );
+  surfaceGroup.add(containerYard);
+
+  // Flanking closed shipping containers so the open container blends naturally into the harbor yard
+  const addYardContainer = (cx: number, cz: number, colorHex: number, stackY = 0) => {
+    const g = new THREE.Group();
+    g.position.set(cx, stackY, cz);
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(11.2, 2.8, 3.2),
+      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.62, metalness: 0.28 }),
+    );
+    box.position.y = 1.4;
+    box.castShadow = true;
+    const band = new THREE.Mesh(new THREE.BoxGeometry(11.3, 2.84, 0.3), darkTrimMat);
+    band.position.y = 1.4;
+    g.add(box, band);
+    surfaceGroup.add(g);
+  };
+  addYardContainer(104, 49.8, 0xb45309, 0); // Rust-orange container North of open container
+  addYardContainer(104, 58.2, 0x1e3a8a, 0); // Navy container South of open container
+  addYardContainer(104, 58.2, 0x0f766e, 2.8); // Stacked teal container on top
+
+  // Colliders leave x = 95..109.2, z = 51.9..56.1 (4.2m wide) open for the Van to drive right inside!
+  addSurfaceCollider(104, 49.9, 11.8, 4.0, 5.5, 'Container');
+  addSurfaceCollider(104, 58.1, 11.8, 4.0, 5.5, 'Container');
+  addSurfaceCollider(109.6, 54, 0.9, 4.4, 4.0, 'Container-Rückwand');
+
+  staticInteractables.push({
+    id: 'harbor-bm-door',
+    type: 'sewer_enter',
+    title: 'Offener Container · Auto-Fahrstuhl',
+    subtitle: 'Geheimer Aufzug nach unten (oder mit Van hineinfahren)',
+    district: 'hafenviertel',
+    x: 99.0,
+    y: 0,
+    z: 54,
+    radius: 3.4,
+    targetSpawn: { x: 15.0, y: -14, z: -62, yaw: -Math.PI / 2, underground: true },
+  });
+
+  // Yellow Harbor Crane & Sailboat on East Harbor Pier
+  const crane = new THREE.Group();
+  crane.position.set(128, 0.08, 12);
+  const craneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.42, metalness: 0.35 });
+  const craneMast = new THREE.Mesh(new THREE.BoxGeometry(1.5, 13.5, 1.5), craneMat);
+  craneMast.position.y = 6.75;
+  craneMast.castShadow = true;
+  const craneBoom = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 13), craneMat);
+  craneBoom.position.set(0, 13.2, 3.5);
+  const craneCab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.0, 2.4), darkTrimMat);
+  craneCab.position.set(0, 12.1, -0.4);
+  crane.add(craneMast, craneBoom, craneCab);
+  surfaceGroup.add(crane);
+  addSurfaceCollider(128, 12, 2.2, 2.2, 14, 'Hafenkran');
+
+  const boatMesh = new THREE.Group();
+  boatMesh.position.set(140, 0.05, 24);
+  const hull = new THREE.Mesh(
+    new THREE.BoxGeometry(3.8, 1.3, 10.5),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55, metalness: 0.15 }),
+  );
+  hull.position.y = 0.55;
+  hull.castShadow = true;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.25, 9.6), woodDeckMat);
+  deck.position.y = 1.2;
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 9.5, 8), darkTrimMat);
+  mast.position.set(0, 5.8, -0.5);
+  const sail = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 6.2, 4.2),
+    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.8 }),
+  );
+  sail.position.set(0, 5.5, 1.5);
+  boatMesh.add(hull, deck, mast, sail);
+  surfaceGroup.add(boatMesh);
+
+  // --- WEST-WALDSTÜCK (Black Van Forest Track Clearing at x: -136..-112, z: 62..86) ---
+  const clearingPad = new THREE.Mesh(new THREE.CircleGeometry(11, 16), dirtMat);
   clearingPad.rotation.x = -Math.PI / 2;
-  clearingPad.position.set(-118, 0.03, 114);
+  clearingPad.position.set(-124, 0.03, 72);
   clearingPad.receiveShadow = true;
   surfaceGroup.add(clearingPad);
 
-  // Wooden cabin/shed & campfire logs at the forest clearing
   const shedGroup = new THREE.Group();
-  shedGroup.position.set(-129, 0, 107);
-  const shedBody = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.0, 4.2), woodDeckMat);
-  shedBody.position.y = 1.5;
+  shedGroup.position.set(-134, 0, 85);
+  const shedBody = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.8, 3.8), woodDeckMat);
+  shedBody.position.y = 1.4;
   shedBody.castShadow = true;
   const shedRoof = new THREE.Mesh(
-    new THREE.ConeGeometry(4.0, 1.8, 4),
+    new THREE.ConeGeometry(3.6, 1.6, 4),
     new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.85 }),
   );
-  shedRoof.position.y = 3.9;
+  shedRoof.position.y = 3.6;
   shedRoof.rotation.y = Math.PI / 4;
   shedGroup.add(shedBody, shedRoof);
   surfaceGroup.add(shedGroup);
-  addSurfaceCollider(-129, 107, 5.4, 4.4, 4.5, 'Waldhütte');
+  addSurfaceCollider(-134, 85, 5.0, 4.0, 4.5, 'Waldhütte');
 
   // =========================================================================
   // PLAYER'S OWN DRIVEABLE BLACK VAN ("Schwarzer Van")
@@ -1510,7 +1627,7 @@ export function buildOakbridgeWorld(
     };
   };
 
-  const playerVan = buildPlayerBlackVan(-113, 114, Math.PI * 0.5);
+  const playerVan = buildPlayerBlackVan(-124, 72, Math.PI * 0.45);
 
   // =========================================================================
   // TRAFFIC VEHICLES (8 Cars driving cleanly on expanded streets & bridges!)
@@ -1601,14 +1718,16 @@ export function buildOakbridgeWorld(
     const d = Math.abs(Math.sin(rotY)) * 2.2 + Math.abs(Math.cos(rotY)) * 4.4;
     addSurfaceCollider(cx, cz, w, d, 2.2, isPolice ? 'Polizeiwagen' : 'Geparktes Auto');
   };
-  // Two Police Cruisers parked in front of Oakbridge Polizei-Station
-  addParkedCar(-7.5, -97.5, 0.12, 0x1e3a8a, true);
-  addParkedCar(7.5, -97.5, -0.12, 0x1e3a8a, true);
-  addParkedCar(-86, -42, 0.2, 0xdc2626);
-  addParkedCar(-104, -54, -0.1, 0x2563eb);
-  addParkedCar(70, -40, Math.PI / 2, 0x16a34a);
-  addParkedCar(-66, 74, 0.35, 0xeab308);
-  addParkedCar(68, 56, Math.PI / 2, 0xf8fafc);
+  // Two Police Cruisers parked beside Oakbridge Polizei-Station
+  addParkedCar(-20.2, -17.0, 0.04, 0x1e3a8a, true);
+  addParkedCar(-20.2, -10.5, -0.04, 0x1e3a8a, true);
+  // Parked cars near Motel, West-Tankstelle, Süd-Tankstelle, Fisch Laden & Werkstatt
+  addParkedCar(2.0, -103.0, 0.08, 0xdc2626);
+  addParkedCar(22.0, -103.0, -0.1, 0x2563eb);
+  addParkedCar(-65.5, 11.5, 0.12, 0x16a34a);
+  addParkedCar(-35.2, 86.0, Math.PI / 2, 0xeab308);
+  addParkedCar(92.0, -38.5, 0.05, 0xf8fafc);
+  addParkedCar(114.0, 14.0, Math.PI / 2, 0x0ea5e9);
 
   const addTrafficCar = (
     id: string,
@@ -1644,64 +1763,75 @@ export function buildOakbridgeWorld(
     });
   };
 
-  // Strict Right-Hand Lane Separation (all clockwise on same lane offsets -> ZERO head-on traffic!)
-  // Loop 1: North Central + Pinehurst + Maple Avenue (z=-34 east -32, x=78 south 76, z=12 west 10, x=-76 north -74)
+  // Strict Clockwise Road & Bridge Loops (clearing roundabouts (-56,24) and (84,82))
+  // Loop 1: North Ring -> East Riverfront -> Central North Blvd -> West Blvd
   const northLoop = [
-    new THREE.Vector2(-74, -32),
-    new THREE.Vector2(76, -32),
-    new THREE.Vector2(76, 10),
-    new THREE.Vector2(-74, 10),
+    new THREE.Vector2(-54, -94),
+    new THREE.Vector2(44, -94),
+    new THREE.Vector2(44, -30),
+    new THREE.Vector2(-54, -30),
   ];
   addTrafficCar('car-1', 0xf97316, '#f97316', northLoop, 0, 5.4);
   addTrafficCar('car-2', 0x0ea5e9, '#0ea5e9', northLoop, 2, 5.2);
 
-  // Loop 2: North Ring & Police Station Loop (z=-88 east -86, x=78 south 76, z=-34 west -36, x=-76 north -74)
-  const upperLoop = [
-    new THREE.Vector2(-74, -86),
-    new THREE.Vector2(76, -86),
-    new THREE.Vector2(76, -36),
-    new THREE.Vector2(-74, -36),
+  // Loop 2: Stadtmitte Plaza Circuit around Polizei, Rathaus, Café 1 & Boutique
+  const centerLoop = [
+    new THREE.Vector2(-24, -26),
+    new THREE.Vector2(30, -26),
+    new THREE.Vector2(30, 22),
+    new THREE.Vector2(-24, 22),
   ];
-  addTrafficCar('car-3', 0xeab308, '#eab308', upperLoop, 0, 5.3);
-  addTrafficCar('car-4', 0xa855f7, '#a855f7', upperLoop, 2, 5.1);
+  addTrafficCar('car-3', 0x1e3a8a, '#3b82f6', centerLoop, 0, 5.1, true);
+  addTrafficCar('car-4', 0xa855f7, '#a855f7', centerLoop, 2, 5.0);
 
-  // Loop 3: East Bridge & Main Bridge Clockwise Circuit (x=0 north +2.2, z=-34 east -32, x=78 south 76, z=48 west 46)
+  // Loop 3: East Bridges -> Werkstatt & Fisch Laden Circuit
   const eastBridgeLoop = [
-    new THREE.Vector2(2.2, -32),
-    new THREE.Vector2(76, -32),
-    new THREE.Vector2(76, 46),
-    new THREE.Vector2(2.2, 46),
+    new THREE.Vector2(48, -26),
+    new THREE.Vector2(82, -26),
+    new THREE.Vector2(82, 22),
+    new THREE.Vector2(48, 22),
   ];
-  addTrafficCar('car-5', 0x10b981, '#10b981', eastBridgeLoop, 0, 5.6);
-  addTrafficCar('car-6', 0xef4444, '#ef4444', eastBridgeLoop, 2, 5.4);
+  addTrafficCar('car-5', 0x10b981, '#10b981', eastBridgeLoop, 0, 5.5);
+  addTrafficCar('car-6', 0xef4444, '#ef4444', eastBridgeLoop, 2, 5.3);
 
-  // Loop 4: West Bridge & Main Bridge Clockwise Circuit (x=-76 north -74, z=-34 east -32, x=0 south -2.2, z=96 west 94)
-  const westBridgeLoop = [
-    new THREE.Vector2(-74, -32),
-    new THREE.Vector2(-2.2, -32),
-    new THREE.Vector2(-2.2, 94),
-    new THREE.Vector2(-74, 94),
+  // Loop 4: Southern Peninsula Loop across West-South & Center-South Bridges
+  const southPeninsulaLoop = [
+    new THREE.Vector2(-54, 40),
+    new THREE.Vector2(4.2, 40),
+    new THREE.Vector2(4.2, 74),
+    new THREE.Vector2(32, 74),
+    new THREE.Vector2(32, 94),
+    new THREE.Vector2(-54, 94),
   ];
-  addTrafficCar('car-7', 0x1e3a8a, '#3b82f6', westBridgeLoop, 0, 5.5, true);
-  addTrafficCar('car-8', 0xf43f5e, '#f43f5e', westBridgeLoop, 2, 5.2);
+  addTrafficCar('car-7', 0xeab308, '#eab308', southPeninsulaLoop, 0, 5.4);
+  addTrafficCar('car-8', 0xf43f5e, '#f43f5e', southPeninsulaLoop, 3, 5.2);
 
   // =========================================================================
-  // INSTANCED TREES (Dense Corner Forest + Town Trees + Outer Forest Ring)
+  // INSTANCED TREES (Dense West Van Woods, NW Water Tower Woods & Perimeter)
   // =========================================================================
   const treePositions: [number, number][] = [
-    // West-Waldstück Corner Forest framing the spawn clearing (-118, 114)
-    [-138, 128], [-126, 132], [-114, 132], [-102, 128],
-    [-140, 114], [-138, 100], [-128, 94], [-114, 94],
-    [-106, 102], [-136, 122], [-120, 128], [-104, 122],
-    // Town Park & Residential Trees
-    [-44, -104], [44, -104], [-14, -74], [14, -74],
-    [72, -16], [112, -26], [112, -4], [136, -104],
-    [-64, -16], [-138, -28], [-138, -60], [140, 48],
-    [136, 118], [-86, 118], [-32, 122], [18, 122],
-    // Dense outer perimeter ring around the 300x280 map
-    ...Array.from({ length: 64 }, (_, i) => {
-      const ang = (i / 64) * Math.PI * 2;
-      const rad = 152 + (i % 3) * 11;
+    // West-Waldstück framing the Black Van dirt track (-124, 72) & clearing
+    [-142, 62], [-133, 64], [-132, 54], [-114, 58], [-108, 72],
+    [-136, 80], [-116, 82], [-138, 96], [-122, 92], [-110, 88], [-144, 108],
+    [-126, 110], [-108, 108], [-136, 40], [-134, 24],
+    [-140, 8], [-132, -10], [-136, -32], [-132, -58],
+    // North-West Woods around Water Tower (-70, -110) & Motel North (-12..-112)
+    [-88, -116], [-96, -100], [-108, -88], [-54, -114],
+    [-26, -128], [4, -130], [34, -128], [10, -138],
+    // Town Accent Trees (safely clear of roads, x=2.5 axis, z=-2, river & landmarks)
+    [-64, -74], [-20, -74], [24, -74],
+    [-64, -42], [-20, -42], [24, -42], [-66, -16],
+    [39, -14], [39, 12], [-22, 33], [28, 33],
+    // Southern Peninsula & South Bank Trees
+    [-80, 68], [-50, 70], [0, 84], [28, 84],
+    [-76, 108], [-32, 106], [28, 106],
+    [-72, 136], [-12, 138], [32, 138], [84, 134],
+    // East Harbor Edge Trees
+    [98, -62], [116, -62], [104, -18], [98, 94], [116, 94],
+    // Dense outer perimeter ring around Oakbridge
+    ...Array.from({ length: 68 }, (_, i) => {
+      const ang = (i / 68) * Math.PI * 2;
+      const rad = 154 + (i % 3) * 11;
       return [Math.cos(ang) * rad, Math.sin(ang) * rad] as [number, number];
     }),
   ];
@@ -1720,9 +1850,8 @@ export function buildOakbridgeWorld(
   const dummy = new THREE.Object3D();
   const cColor = new THREE.Color();
   treePositions.forEach(([tx, tz], idx) => {
-    const safeZ = tz > 21 && tz < 41 ? (tz < 31 ? 20 : 42) : tz;
     const scale = 0.88 + ((idx * 17) % 32) / 100;
-    dummy.position.set(tx, 0, safeZ);
+    dummy.position.set(tx, 0, tz);
     dummy.rotation.y = idx * 0.7;
     dummy.scale.set(scale, scale, scale);
     dummy.updateMatrix();
@@ -1730,8 +1859,8 @@ export function buildOakbridgeWorld(
     crownInstances.setMatrixAt(idx, dummy.matrix);
     cColor.setHSL(0.27 + (idx % 5) * 0.018, 0.48, 0.33 + (idx % 4) * 0.04);
     crownInstances.setColorAt(idx, cColor);
-    if (Math.abs(tx) < 146 && Math.abs(safeZ) < 138) {
-      addSurfaceCollider(tx, safeZ, 0.85, 0.85, 4.5, 'Baum');
+    if (Math.abs(tx) < 148 && Math.abs(tz) < 142) {
+      addSurfaceCollider(tx, tz, 0.85, 0.85, 4.5, 'Baum');
     }
   });
   trunkInstances.instanceMatrix.needsUpdate = true;
@@ -1743,10 +1872,10 @@ export function buildOakbridgeWorld(
 
   // Streetlamps
   const lampCoords: [number, number][] = [
-    [-5.8, -42], [5.8, -42], [-5.8, -18], [5.8, -18],
-    [-5.8, 6], [5.8, 6], [-5.8, 52], [5.8, 52],
-    [-42, -28], [42, -28], [-70, -28], [72, -28],
-    [-70, 54], [72, 54],
+    [-21, -33], [27, -33], [-21, 19], [27, 19],
+    [-61, -33], [-61, 18], [-61, 76], [28, 91],
+    [-28, 91], [79, -33], [79, 19], [79, 58],
+    [-12, -91], [36, -91],
   ];
   const poleGeo = new THREE.CylinderGeometry(0.1, 0.14, 4.5, 8);
   poleGeo.translate(0, 2.25, 0);
@@ -1831,22 +1960,22 @@ export function buildOakbridgeWorld(
   // =========================================================================
   const patrolRoutes: THREE.Vector2[][] = [
     [
-      new THREE.Vector2(-31, -29),
-      new THREE.Vector2(31, -29),
-      new THREE.Vector2(31, 7),
-      new THREE.Vector2(-31, 7),
+      new THREE.Vector2(-21, -22),
+      new THREE.Vector2(26, -22),
+      new THREE.Vector2(26, -2),
+      new THREE.Vector2(-21, -2),
     ],
     [
-      new THREE.Vector2(-105, -29),
-      new THREE.Vector2(-81, -29),
-      new THREE.Vector2(-81, 7),
-      new THREE.Vector2(-105, 7),
+      new THREE.Vector2(-61, -33),
+      new THREE.Vector2(-61, 19),
+      new THREE.Vector2(-97, 19),
+      new THREE.Vector2(-97, -33),
     ],
     [
-      new THREE.Vector2(47, 52.8),
-      new THREE.Vector2(73, 52.8),
-      new THREE.Vector2(73, 91),
-      new THREE.Vector2(47, 91),
+      new THREE.Vector2(79, -22),
+      new THREE.Vector2(89, -22),
+      new THREE.Vector2(89, 19),
+      new THREE.Vector2(79, 19),
     ],
   ];
 
@@ -1895,7 +2024,7 @@ export function buildOakbridgeWorld(
       pants: '#1e293b',
       skin: '#f1c7a4',
       hair: '#451a03',
-      waypoints: [[-16, -28.5], [16, -28.5], [16, 6.5], [-16, 6.5]],
+      waypoints: [[-21, 2], [26, 2], [26, 19], [-21, 19]],
     },
     {
       name: 'Passantin Mia',
@@ -1903,7 +2032,7 @@ export function buildOakbridgeWorld(
       pants: '#334155',
       skin: '#f5d0b5',
       hair: '#78350f',
-      waypoints: [[-10.5, -40], [-31, -40], [-31, -57], [-10.5, -57]],
+      waypoints: [[-51, -67], [-31, -67], [-31, -90], [-51, -90]],
     },
     {
       name: 'Arbeiter Bernd',
@@ -1911,7 +2040,7 @@ export function buildOakbridgeWorld(
       pants: '#292524',
       skin: '#e5b899',
       hat: '#facc15',
-      waypoints: [[-71, 53], [-47, 53], [-47, 69.5], [-71, 69.5]],
+      waypoints: [[-32, 91], [26, 91], [26, 100], [-32, 100]],
     },
     {
       name: 'Hafenarbeiter Tom',
@@ -1919,7 +2048,7 @@ export function buildOakbridgeWorld(
       pants: '#0f172a',
       skin: '#d4a373',
       hat: '#1e293b',
-      waypoints: [[73, 91], [47, 91], [47, 52.8], [73, 52.8]],
+      waypoints: [[89, 19], [115, 19], [115, 30], [89, 30]],
     },
     {
       name: 'Nachbarin Clara',
@@ -1927,7 +2056,7 @@ export function buildOakbridgeWorld(
       pants: '#1e293b',
       skin: '#f1c7a4',
       hair: '#ca8a04',
-      waypoints: [[83, -83], [116, -83], [116, -65], [83, -65]],
+      waypoints: [[-4, -100], [28, -100], [28, -91], [-4, -91]],
     },
     {
       name: 'Jogger Jan',
@@ -1935,7 +2064,7 @@ export function buildOakbridgeWorld(
       pants: '#18181b',
       skin: '#e5b899',
       hair: '#27272a',
-      waypoints: [[41, -29], [72, -29], [72, 6.5], [41, 6.5]],
+      waypoints: [[-21, -57], [26, -57], [26, -34], [-21, -34]],
     },
     {
       name: 'Motel-Gast Rico',
@@ -1943,7 +2072,7 @@ export function buildOakbridgeWorld(
       pants: '#1e293b',
       skin: '#c68b59',
       hat: '#991b1b',
-      waypoints: [[-81, 6.5], [-105, 6.5], [-105, -29], [-81, -29]],
+      waypoints: [[-62, -101], [-20, -101], [-20, -91], [-62, -91]],
     },
     {
       name: 'Kunde Paul',
@@ -1951,7 +2080,7 @@ export function buildOakbridgeWorld(
       pants: '#27272a',
       skin: '#f0c8a8',
       hair: '#52525b',
-      waypoints: [[-33, -83], [-9.5, -83], [-9.5, -67], [-33, -67]],
+      waypoints: [[-62, -2], [-62, 19], [-51, 19], [-51, -2]],
     },
     {
       name: 'Passant Jonas',
@@ -1959,7 +2088,7 @@ export function buildOakbridgeWorld(
       pants: '#1f2937',
       skin: '#f1c7a4',
       hair: '#18181b',
-      waypoints: [[-71, 6.5], [-41, 6.5], [-41, -29], [-71, -29]],
+      waypoints: [[38, -22], [51, -22], [51, 18], [38, 18]],
     },
     {
       name: 'Passantin Nina',
@@ -1967,7 +2096,7 @@ export function buildOakbridgeWorld(
       pants: '#3f3f46',
       skin: '#e5b899',
       hair: '#92400e',
-      waypoints: [[83, -5.5], [116, -5.5], [116, -29], [83, -29]],
+      waypoints: [[89, -46], [89, -22], [79, -22], [79, -46]],
     },
     {
       name: 'Mechaniker Kai',
@@ -1975,7 +2104,7 @@ export function buildOakbridgeWorld(
       pants: '#18181b',
       skin: '#d4a373',
       hat: '#ea580c',
-      waypoints: [[-91, 53], [-91, 91], [-79, 91], [-79, 53]],
+      waypoints: [[-61, 76], [-48, 76], [-48, 91], [-61, 91]],
     },
     {
       name: 'Passant Felix',
@@ -1983,7 +2112,7 @@ export function buildOakbridgeWorld(
       pants: '#292524',
       skin: '#f5d0b5',
       hair: '#713f12',
-      waypoints: [[-111, -83], [-81, -83], [-81, -67], [-111, -67]],
+      waypoints: [[89, 44], [89, 76], [79, 76], [79, 44]],
     },
   ];
 
@@ -2453,24 +2582,24 @@ export function buildOakbridgeWorld(
     });
   };
 
-  buildExitLadder('exit-markt', -2.8, -14.8, 'MARKTPLATZ', {
-    x: -20,
+  buildExitLadder('exit-markt', -2.8, -14.8, 'STADTMITTE', {
+    x: -14,
     y: 0,
-    z: -31.5,
+    z: -25.5,
     yaw: 0,
     underground: false,
   });
-  buildExitLadder('exit-hafen', 2.8, -14.8, 'HAFENVIERTEL', {
-    x: 24,
+  buildExitLadder('exit-hafen', 2.8, -14.8, 'OSTHAFEN', {
+    x: 84,
     y: 0,
-    z: 50.5,
+    z: 26.5,
     yaw: Math.PI,
     underground: false,
   });
-  buildExitLadder('exit-rustmill', -3.9, -22.5, 'RUSTMILL', {
-    x: -58,
+  buildExitLadder('exit-rustmill', -3.9, -22.5, 'SÜD-HALBINSEL', {
+    x: -36,
     y: 0,
-    z: 71.5,
+    z: 93.5,
     yaw: Math.PI,
     underground: false,
   });
@@ -2478,14 +2607,14 @@ export function buildOakbridgeWorld(
   staticInteractables.push({
     id: 'exit-harbor-warehouse',
     type: 'sewer_exit',
-    title: 'Ausgang: Schwarzmarkt-Lager (Hafen)',
-    subtitle: 'Zurück zum Hafen-Gebäude gehen',
+    title: 'Ausgang: Offener Container (Hafen)',
+    subtitle: 'Mit dem Auto-Fahrstuhl hoch zum Hafen-Container',
     district: 'kanalisation',
     x: 24.8,
     y: UY,
     z: -62,
     radius: 3.0,
-    targetSpawn: { x: 91.5, y: 0, z: 72, yaw: -Math.PI / 2, underground: false },
+    targetSpawn: { x: 94.5, y: 0, z: 54, yaw: -Math.PI / 2, underground: false },
   });
 
   addUndergroundCollider(-10, 10, -14.5, -13);
@@ -2888,6 +3017,7 @@ export function buildOakbridgeWorld(
     workbenchSuppressorLoose: wbSuppLoose,
     boatMesh,
     sewerBeacons,
+    waterTextures: [riverWaterTex, bayWaterTex],
     groundHeightAt,
     staticInteractables,
     surfaceGroup,

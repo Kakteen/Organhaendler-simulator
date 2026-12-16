@@ -9,12 +9,15 @@ import {
   createRagdollState,
   findAutoAimHeadTarget,
   stepRagdollPhysics,
+  supportsAutoAim,
   type PedCombatTarget,
 } from './combatPhysics';
 import {
   generateNpcOrgans,
+  getDistrictAt,
   getPreviousRequiredWeapon,
   ORGAN_TYPES,
+  SEWER_ENTRANCES,
   WEAPON_PROGRESSION,
   WEAPON_SHOP_ITEMS,
 } from './worldData';
@@ -154,6 +157,40 @@ test('aim mode is enabled only for firearms on foot when not carrying or inside 
   assert.equal(canAimWeapon('weapon-pistol', false, false, true), false);
   assert.equal(canAimWeapon('weapon-pistol', false, false, false), true);
   assert.equal(canAimWeapon('weapon-revolver', false, false, false), true);
+  assert.equal(supportsAutoAim('weapon-pistol'), true);
+  assert.equal(supportsAutoAim('weapon-revolver'), false);
+  assert.equal(supportsAutoAim('weapon-bat'), false);
+  assert.equal(supportsAutoAim(null), false);
+});
+
+test('revolver and pistol require two shots on body hits and one shot on headshots', () => {
+  const revolver = WEAPON_SHOP_ITEMS.find((w) => w.id === 'weapon-revolver');
+  const pistol = WEAPON_SHOP_ITEMS.find((w) => w.id === 'weapon-pistol');
+  assert.ok(revolver && pistol);
+  assert.equal(revolver.hitsToKnockout, 2);
+  assert.equal(pistol.hitsToKnockout, 2);
+
+  for (const gun of [revolver, pistol]) {
+    // Body hits: 2 shots to KO
+    const bodyPed = makePed(0, 0);
+    const shot1 = applyPlayerAttackHit(bodyPed, gun, 0, 1, 0.5, false);
+    assert.equal(shot1.knockedOut, false);
+    assert.equal(shot1.headshot, false);
+    assert.equal(shot1.hits, 1);
+    assert.equal(bodyPed.state, 'walking');
+
+    const shot2 = applyPlayerAttackHit(bodyPed, gun, 0, 1, 0.5, false);
+    assert.equal(shot2.knockedOut, true);
+    assert.equal(shot2.hits, 2);
+    assert.equal(bodyPed.state, 'ragdoll_ko');
+
+    // Headshot: 1 shot to KO
+    const headPed = makePed(0, 0);
+    const headHit = applyPlayerAttackHit(headPed, gun, 0, 1, 0.5, true);
+    assert.equal(headHit.knockedOut, true);
+    assert.equal(headHit.headshot, true);
+    assert.equal(headPed.state, 'ragdoll_ko');
+  }
 });
 
 test('findAutoAimHeadTarget locks onto visible standing NPC head and ignores KO or off-cone targets', () => {
@@ -177,4 +214,31 @@ test('findAutoAimHeadTarget locks onto visible standing NPC head and ignores KO 
   assert.ok(Math.abs(lock.targetYaw - Math.atan2(0.4, 8)) < 1e-6);
   assert.ok(lock.targetPitch < 0, 'Head above 1.52m pivot requires upward pitch (< 0)');
 });
+
+test('redesigned Oakbridge landmarks and sewer entrances resolve to matching districts', () => {
+  for (const se of SEWER_ENTRANCES) {
+    assert.equal(getDistrictAt(se.x, se.z, false).id, se.district);
+  }
+  // West forest spawn & Black Van
+  assert.equal(getDistrictAt(-129, 74, false).id, 'waldstueck');
+  assert.equal(getDistrictAt(-124, 72, false).id, 'waldstueck');
+  // Center: Polizei, Rathaus, Café 1
+  assert.equal(getDistrictAt(-10, -14, false).id, 'marktplatz');
+  assert.equal(getDistrictAt(15, -14, false).id, 'marktplatz');
+  assert.equal(getDistrictAt(-10, 11, false).id, 'marktplatz');
+  // North: Motel & Water Tower
+  assert.equal(getDistrictAt(12, -112, false).id, 'pinehurst');
+  assert.equal(getDistrictAt(-70, -110, false).id, 'pinehurst');
+  // West: Klinik & West-Tankstelle
+  assert.equal(getDistrictAt(-82, -16, false).id, 'maple_heights');
+  assert.equal(getDistrictAt(-74, 10, false).id, 'maple_heights');
+  // East: Fisch Laden, Werkstatt & Schwarzmarkt-Lager
+  assert.equal(getDistrictAt(102, 14, false).id, 'hafenviertel');
+  assert.equal(getDistrictAt(100, -36, false).id, 'hafenviertel');
+  assert.equal(getDistrictAt(104, 54, false).id, 'hafenviertel');
+  // South Peninsula: Süd-Tankstelle & Café 2
+  assert.equal(getDistrictAt(-24, 84, false).id, 'rustmill');
+  assert.equal(getDistrictAt(14, 84, false).id, 'rustmill');
+});
+
 

@@ -331,3 +331,48 @@ export function createSignTexture(
 
   return configureTexture(c, anisotropy);
 }
+
+export function createWaterTexture(
+  anisotropy: number,
+  rx = 2,
+  ry = 24,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 256, 0);
+  grad.addColorStop(0, '#0369a1');
+  grad.addColorStop(0.25, '#0891b2');
+  grad.addColorStop(0.5, '#0284c7');
+  grad.addColorStop(0.75, '#0891b2');
+  grad.addColorStop(1, '#0369a1');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Flowing water ripples & specular highlights
+  for (let i = 0; i < 42; i++) {
+    const x = (i * 47) % 256;
+    const y = (i * 83) % 256;
+    const w = 18 + (i % 4) * 10;
+    const h = 5 + (i % 3) * 3;
+    ctx.fillStyle = i % 5 === 0 ? 'rgba(224, 242, 254, 0.34)' : 'rgba(56, 189, 248, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle darker depth streaks
+  for (let i = 0; i < 24; i++) {
+    const x = (i * 61 + 19) % 256;
+    const y = (i * 97 + 11) % 256;
+    ctx.fillStyle = 'rgba(12, 74, 110, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, 22, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return configureTexture(c, anisotropy, rx, ry);
+}
+

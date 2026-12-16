@@ -17,6 +17,7 @@ import {
   createRagdollState,
   findAutoAimHeadTarget,
   stepRagdollPhysics,
+  supportsAutoAim,
 } from '../game/combatPhysics';
 import { buildOakbridgeWorld, WorldPedestrian } from '../game/world';
 import {
@@ -266,12 +267,12 @@ export function GameCanvas({
       renderer.compile(scene, camera);
     }
 
-    // Spawn in West-Waldstück corner forest clearing right next to the Black Van
-    let playerX = -120;
+    // Spawn in West-Waldstück forest clearing right beside the Black Van
+    let playerX = -125.5;
     let playerY = 0;
-    let playerZ = 116;
+    let playerZ = 74.8;
     let playerVelY = 0;
-    let playerYaw = Math.PI * 0.42;
+    let playerYaw = Math.PI * 0.45;
     let isGrounded = true;
     let isUnderground = false;
     let vanUnderground = false;
@@ -284,7 +285,7 @@ export function GameCanvas({
     let fireEffectTimer = 0;
     let fireEffectSuppressed = false;
 
-    let camYaw = Math.PI * 0.42;
+    let camYaw = Math.PI * 0.45;
     let camPitch = 0.32;
     let camDist = settingsRef.current.cameraDistance;
     let cameraSnapped = false;
@@ -745,11 +746,14 @@ export function GameCanvas({
 
       let aimTargetInSight = false;
       let aimHeadLocked = false;
-      const findAimedPed = (range: number): WorldPedestrian | null => {
+      const findAimedPed = (
+        range: number,
+      ): { ped: WorldPedestrian; isHeadshot: boolean } | null => {
         camera.updateMatrixWorld();
         _ndc.set(0, 0);
         _raycaster.setFromCamera(_ndc, camera);
         let closestPed: WorldPedestrian | null = null;
+        let closestIsHeadshot = false;
         let closestCamDist = Infinity;
         for (const ped of world.pedestrians) {
           if (
@@ -761,8 +765,10 @@ export function GameCanvas({
           }
           const playerDist = Math.hypot(ped.x - playerX, ped.z - playerZ);
           if (playerDist > range) continue;
-          _tmpVec.set(ped.x, ped.y + 0.95, ped.z);
-          _tmpHeadVec.set(ped.x, ped.y + 1.62, ped.z);
+          const torsoY = ped.state === 'walking' ? ped.y + 0.92 : ped.y + 0.55;
+          const headY = ped.state === 'walking' ? ped.y + 1.62 : ped.y + 1.02;
+          _tmpVec.set(ped.x, torsoY, ped.z);
+          _tmpHeadVec.set(ped.x, headY, ped.z);
           const toPedX = _tmpVec.x - _raycaster.ray.origin.x;
           const toPedY = _tmpVec.y - _raycaster.ray.origin.y;
           const toPedZ = _tmpVec.z - _raycaster.ray.origin.z;
@@ -771,16 +777,16 @@ export function GameCanvas({
             toPedY * _raycaster.ray.direction.y +
             toPedZ * _raycaster.ray.direction.z;
           if (fwdDist <= 0.6) continue;
-          const raySq = Math.min(
-            _raycaster.ray.distanceSqToPoint(_tmpVec),
-            _raycaster.ray.distanceSqToPoint(_tmpHeadVec),
-          );
+          const bodySq = _raycaster.ray.distanceSqToPoint(_tmpVec);
+          const headSq = _raycaster.ray.distanceSqToPoint(_tmpHeadVec);
+          const raySq = Math.min(bodySq, headSq);
           if (raySq <= 0.65 * 0.65 && fwdDist < closestCamDist) {
             closestPed = ped;
+            closestIsHeadshot = headSq <= 0.45 * 0.45 && headSq <= bodySq;
             closestCamDist = fwdDist;
           }
         }
-        return closestPed;
+        return closestPed ? { ped: closestPed, isHeadshot: closestIsHeadshot } : null;
       };
 
       if (!pausedRef.current) {
@@ -854,8 +860,8 @@ export function GameCanvas({
             van.yaw = nextYaw;
           }
 
-          // Check drive-in / drive-out portals at the Harbor Schwarzmarkt Warehouse
-          if (!vanUnderground && van.x >= 93.2 && van.x <= 97.6 && Math.abs(van.z - 72) <= 3.3) {
+          // Check drive-in / drive-out portals at the Open Harbor Container Secret Car Elevator (z = 54)
+          if (!vanUnderground && van.x >= 99.6 && van.x <= 107.8 && Math.abs(van.z - 54) <= 2.3) {
             vanUnderground = true;
             setEnvironmentLayer('underground');
             world.undergroundGroup.add(van.mesh);
@@ -866,19 +872,19 @@ export function GameCanvas({
             van.steerAngle = 0;
             camYaw = van.yaw;
             soundEngine.playSewerTransition();
-            showToast('In das unterirdische Schwarzmarkt-Lager eingefahren');
+            showToast('Geheimer Auto-Fahrstuhl aktiviert — im Schwarzmarkt-Lager unten');
           } else if (vanUnderground && van.x >= 23.6 && Math.abs(van.z - -62) <= 3.3) {
             vanUnderground = false;
             setEnvironmentLayer('surface');
             world.surfaceGroup.add(van.mesh);
-            van.x = 89.0;
-            van.z = 72;
+            van.x = 93.5;
+            van.z = 54;
             van.yaw = -Math.PI / 2;
             van.speed = 0;
             van.steerAngle = 0;
             camYaw = van.yaw;
             soundEngine.playSewerTransition();
-            showToast('Zurück am Hafen (Schwarzmarkt-Ausfahrt)');
+            showToast('Auto-Fahrstuhl zurück zum offenen Hafen-Container gefahren');
           }
 
           const vanGroundY = world.groundHeightAt(van.x, van.z, isUnderground);
@@ -1040,7 +1046,12 @@ export function GameCanvas({
               : undefined;
             const aimRange = aimedDef?.range ?? 17.5;
 
-            if (curSettings.autoAim && !isDragging && manualLookGrace <= 0.15) {
+            if (
+              curSettings.autoAim &&
+              supportsAutoAim(equippedWeapon) &&
+              !isDragging &&
+              manualLookGrace <= 0.15
+            ) {
               camera.updateMatrixWorld();
               _ndc.set(0, 0);
               _raycaster.setFromCamera(_ndc, camera);
@@ -1098,10 +1109,15 @@ export function GameCanvas({
               const fX = Math.sin(playerYaw);
               const fZ = Math.cos(playerYaw);
               let bestPed: WorldPedestrian | null = null;
+              let bestIsHeadshot = false;
               let bestDist = Infinity;
 
               if (isAiming && isRanged) {
-                bestPed = findAimedPed(range);
+                const aimed = findAimedPed(range);
+                if (aimed) {
+                  bestPed = aimed.ped;
+                  bestIsHeadshot = aimed.isHeadshot || aimHeadLocked;
+                }
               } else {
                 for (const ped of world.pedestrians) {
                   if (
@@ -1136,7 +1152,7 @@ export function GameCanvas({
                 tracerPositions[2] = muzzleZ;
                 if (bestPed) {
                   tracerPositions[3] = bestPed.x;
-                  tracerPositions[4] = bestPed.y + (aimHeadLocked ? 1.62 : 1.15);
+                  tracerPositions[4] = bestPed.y + (bestIsHeadshot ? 1.62 : 1.05);
                   tracerPositions[5] = bestPed.z;
                 } else if (isAiming) {
                   tracerPositions[3] = _raycaster.ray.origin.x + _raycaster.ray.direction.x * range;
@@ -1228,11 +1244,14 @@ export function GameCanvas({
                   fX,
                   fZ,
                   Math.random(),
+                  bestIsHeadshot,
                 );
                 if (outcome.knockedOut) {
                   soundEngine.playKnockout();
                   showToast(
-                    `${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`,
+                    outcome.headshot
+                      ? `Kopftreffer! ${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`
+                      : `${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`,
                   );
                 } else if (outcome.knockdownOnly) {
                   soundEngine.playPunch(true);
@@ -1561,24 +1580,24 @@ export function GameCanvas({
             };
           }
         } else if (inVehicle) {
-          if (!vanUnderground && Math.hypot(van.x - 93, van.z - 72) < 9.5) {
+          if (!vanUnderground && Math.hypot(van.x - 99, van.z - 54) < 9.5) {
             closest = {
               id: 'harbor-drive-in',
               type: 'sewer_enter',
-              title: 'Schwarzmarkt-Lager (Hafen)',
-              subtitle: 'Mit dem Van direkt ins offene Tor fahren',
+              title: 'Offener Container · Auto-Fahrstuhl',
+              subtitle: 'Mit dem Van direkt in den offenen Container fahren',
               district: currentDistrict.id,
-              x: 94,
+              x: 100,
               y: 0,
-              z: 72,
+              z: 54,
               radius: 9.5,
             };
           } else if (vanUnderground && Math.hypot(van.x - 24.5, van.z - -62) < 6.5) {
             closest = {
               id: 'harbor-drive-out',
               type: 'sewer_exit',
-              title: 'Ausfahrt zum Hafen',
-              subtitle: 'In das grüne Ausfahrtstor fahren',
+              title: 'Ausfahrt zum Hafen-Container',
+              subtitle: 'Mit dem Auto-Fahrstuhl nach oben fahren',
               district: currentDistrict.id,
               x: 24.5,
               y: -14,
@@ -1772,7 +1791,7 @@ export function GameCanvas({
               soundEngine.playSewerTransition();
               showToast(
                 closest.id === 'harbor-bm-door'
-                  ? 'Über das Hafen-Lager in die Schwarzmarkt-Halle gelangt'
+                  ? 'Über den geheimen Hafen-Container in den Schwarzmarkt gefahren'
                   : 'Abgestiegen in die Kanalisation — folge dem Tunnel zum Schwarzmarkt',
               );
             } else if (closest.type === 'sewer_exit' && closest.targetSpawn) {
@@ -1821,6 +1840,12 @@ export function GameCanvas({
           sunLight.position.set(playerX + 44, 72, playerZ + 38);
           sunLight.target.position.set(playerX, 0, playerZ);
           sunLight.target.updateMatrixWorld();
+          if (world.waterTextures[0]) {
+            world.waterTextures[0].offset.y = (world.waterTextures[0].offset.y - dt * 0.45) % 1;
+          }
+          if (world.waterTextures[1]) {
+            world.waterTextures[1].offset.x = (world.waterTextures[1].offset.x + dt * 0.08) % 1;
+          }
         }
 
         if (elapsed - lastHudEmit > 0.07) {

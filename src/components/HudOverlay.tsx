@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BriefcaseMedical,
   Car,
@@ -116,6 +116,23 @@ export function HudOverlay({
 }: HudOverlayProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [capturingAction, setCapturingAction] = useState<KeyAction | null>(null);
+  const [menuFocusIdx, setMenuFocusIdx] = useState(0);
+
+  const activeMenuKey: 'crafting' | 'table' | 'organBuyer' | 'weaponDealer' | null = settingsOpen
+    ? null
+    : craftingTableOpen
+      ? 'crafting'
+      : tableModalOpen && tableNpc
+        ? 'table'
+        : organBuyerOpen
+          ? 'organBuyer'
+          : weaponDealerOpen
+            ? 'weaponDealer'
+            : null;
+
+  useEffect(() => {
+    setMenuFocusIdx(0);
+  }, [activeMenuKey]);
 
   useEffect(() => {
     if (!settingsOpen) {
@@ -167,6 +184,138 @@ export function HudOverlay({
 
   const kb = settings.keyBindings;
   const totalOrganInventoryValue = playerOrgans.reduce((sum, o) => sum + o.value, 0);
+  const vanParkedInBlackMarket = hud.vanUnderground && !hud.inVehicle;
+
+  // Build ordered keyboard-selectable actions for whichever of the 4 gameplay menus is open
+  interface MenuActionItem {
+    disabled?: boolean;
+    onTrigger: () => void;
+  }
+  const menuActions: MenuActionItem[] = [];
+  if (activeMenuKey === 'crafting') {
+    const hasPistol = ownedWeapons.includes('weapon-pistol');
+    const hasSuppressor = ownedWeapons.includes('item-suppressor');
+    const bothOwned = hasPistol && hasSuppressor;
+    const assembled = bothOwned && pistolSuppressed;
+    menuActions.push({
+      disabled: !bothOwned,
+      onTrigger: () => {
+        if (bothOwned) onCraftPistolSuppressor(assembled ? 'detach' : 'assemble');
+      },
+    });
+    menuActions.push({ onTrigger: onCloseCraftingTable });
+  } else if (activeMenuKey === 'table' && tableNpc) {
+    for (const organ of tableNpc.organs) {
+      menuActions.push({ onTrigger: () => onTakeOrgan(organ.uid) });
+    }
+    if (tableNpc.organs.length > 0) {
+      menuActions.push({ onTrigger: onTakeAllOrgans });
+    }
+    menuActions.push({ onTrigger: onCloseTableModal });
+  } else if (activeMenuKey === 'organBuyer') {
+    for (const organ of playerOrgans) {
+      menuActions.push({
+        disabled: !vanParkedInBlackMarket,
+        onTrigger: () => onSellOrgan(organ.uid),
+      });
+    }
+    if (playerOrgans.length > 0) {
+      menuActions.push({
+        disabled: !vanParkedInBlackMarket,
+        onTrigger: onSellAllOrgans,
+      });
+    }
+    menuActions.push({ onTrigger: onCloseOrganBuyer });
+  } else if (activeMenuKey === 'weaponDealer') {
+    for (const item of WEAPON_SHOP_ITEMS) {
+      const owned = ownedWeapons.includes(item.id);
+      const prevRequired = item.isGear ? null : getPreviousRequiredWeapon(item.id);
+      const unlocked = !prevRequired || ownedWeapons.includes(prevRequired.id);
+      const canAfford = hud.cash >= item.price;
+      if (owned) {
+        menuActions.push({
+          disabled: Boolean(item.isGear || item.isAttachment),
+          onTrigger: () => {
+            if (!item.isGear && !item.isAttachment) onToggleEquipWeapon(item.id);
+          },
+        });
+      } else {
+        menuActions.push({
+          disabled: !unlocked || !canAfford,
+          onTrigger: () => {
+            if (unlocked && canAfford) onBuyWeapon(item);
+          },
+        });
+      }
+    }
+    menuActions.push({ onTrigger: onCloseWeaponDealer });
+  }
+
+  const clampedMenuFocusIdx =
+    menuActions.length > 0 ? Math.min(menuFocusIdx, menuActions.length - 1) : 0;
+
+  const menuNavRef = useRef({
+    activeMenuKey,
+    menuActions,
+    clampedMenuFocusIdx,
+  });
+  menuNavRef.current = { activeMenuKey, menuActions, clampedMenuFocusIdx };
+
+  useEffect(() => {
+    if (!activeMenuKey) return;
+    if (menuFocusIdx >= menuActions.length && menuActions.length > 0) {
+      setMenuFocusIdx(menuActions.length - 1);
+    }
+  }, [activeMenuKey, menuFocusIdx, menuActions.length]);
+
+  useEffect(() => {
+    if (!activeMenuKey) return;
+    const focusedEl = document.querySelector('[data-menu-focused="true"]');
+    if (focusedEl instanceof HTMLElement) {
+      focusedEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeMenuKey, clampedMenuFocusIdx]);
+
+  useEffect(() => {
+    if (!activeMenuKey || capturingAction) return;
+    const onMenuKeyDown = (e: KeyboardEvent) => {
+      const cur = menuNavRef.current;
+      const total = cur.menuActions.length;
+      if (!cur.activeMenuKey || total === 0) return;
+
+      if (e.code === 'ArrowDown' || e.code === 'KeyS' || (cur.activeMenuKey === 'crafting' && e.code === 'ArrowRight')) {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuFocusIdx((prev) => (prev + 1) % total);
+      } else if (e.code === 'ArrowUp' || e.code === 'KeyW' || (cur.activeMenuKey === 'crafting' && e.code === 'ArrowLeft')) {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuFocusIdx((prev) => (prev - 1 + total) % total);
+      } else if (e.code === 'Enter' || e.code === 'Space') {
+        if (e.repeat) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const item = cur.menuActions[cur.clampedMenuFocusIdx];
+        if (item && !item.disabled) {
+          item.onTrigger();
+        }
+      } else if (e.code.startsWith('Digit')) {
+        if (e.repeat) return;
+        const n = parseInt(e.code.slice(5), 10);
+        if (n >= 1 && n <= total) {
+          e.preventDefault();
+          e.stopPropagation();
+          setMenuFocusIdx(n - 1);
+          const item = cur.menuActions[n - 1];
+          if (item && !item.disabled) {
+            item.onTrigger();
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onMenuKeyDown, true);
+    return () => window.removeEventListener('keydown', onMenuKeyDown, true);
+  }, [activeMenuKey, capturingAction]);
 
   return (
     <>
@@ -655,7 +804,7 @@ export function HudOverlay({
                 <div>
                   <div className="font-semibold text-white">Auto-Aim</div>
                   <div className="text-xs text-neutral-400">
-                    Visiert beim Zielen automatisch den Kopf einer angeschauten Person an
+                    Visiert beim Zielen mit der Pistole automatisch den Kopf an (Revolver ohne Auto-Aim)
                   </div>
                 </div>
                 <button
@@ -998,26 +1147,43 @@ export function HudOverlay({
                     <button
                       type="button"
                       data-testid="craft-detach-btn"
+                      data-menu-focused={activeMenuKey === 'crafting' && clampedMenuFocusIdx === 0 ? 'true' : undefined}
+                      onMouseEnter={() => setMenuFocusIdx(0)}
                       onClick={() => onCraftPistolSuppressor('detach')}
-                      className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-4 py-2.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30 transition-colors"
+                      className={`rounded-lg border border-amber-400/60 bg-amber-500/20 px-4 py-2.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30 transition-colors ${
+                        activeMenuKey === 'crafting' && clampedMenuFocusIdx === 0
+                          ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900'
+                          : ''
+                      }`}
                     >
-                      Schalldämpfer abnehmen
+                      [1] Schalldämpfer abnehmen
                     </button>
                   ) : (
                     <button
                       type="button"
                       data-testid="craft-assemble-btn"
+                      data-menu-focused={activeMenuKey === 'crafting' && clampedMenuFocusIdx === 0 ? 'true' : undefined}
+                      onMouseEnter={() => setMenuFocusIdx(0)}
                       onClick={() => onCraftPistolSuppressor('assemble')}
-                      className="rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-bold text-neutral-950 hover:bg-emerald-400 transition-colors"
+                      className={`rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-bold text-neutral-950 hover:bg-emerald-400 transition-colors ${
+                        activeMenuKey === 'crafting' && clampedMenuFocusIdx === 0
+                          ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900'
+                          : ''
+                      }`}
                     >
-                      Zusammenbauen
+                      [1] Zusammenbauen
                     </button>
                   )
                 ) : (
                   <button
                     type="button"
                     disabled
-                    className="rounded-lg bg-neutral-800 px-4 py-2.5 text-xs font-bold text-neutral-500 cursor-not-allowed"
+                    data-menu-focused={activeMenuKey === 'crafting' && clampedMenuFocusIdx === 0 ? 'true' : undefined}
+                    className={`rounded-lg bg-neutral-800 px-4 py-2.5 text-xs font-bold text-neutral-500 cursor-not-allowed ${
+                      activeMenuKey === 'crafting' && clampedMenuFocusIdx === 0
+                        ? 'ring-2 ring-neutral-500 ring-offset-2 ring-offset-neutral-900'
+                        : ''
+                    }`}
                   >
                     Beide Teile benötigt
                   </button>
@@ -1025,11 +1191,20 @@ export function HudOverlay({
 
                 <button
                   type="button"
+                  data-menu-focused={activeMenuKey === 'crafting' && clampedMenuFocusIdx === 1 ? 'true' : undefined}
+                  onMouseEnter={() => setMenuFocusIdx(1)}
                   onClick={onCloseCraftingTable}
-                  className="rounded-lg bg-neutral-100 px-4 py-2.5 text-xs font-semibold text-neutral-950 hover:bg-white"
+                  className={`rounded-lg bg-neutral-100 px-4 py-2.5 text-xs font-semibold text-neutral-950 hover:bg-white ${
+                    activeMenuKey === 'crafting' && clampedMenuFocusIdx === 1
+                      ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900'
+                      : ''
+                  }`}
                 >
-                  Schließen
+                  [2] Schließen
                 </button>
+              </div>
+              <div className="mt-2.5 text-center text-[11px] text-neutral-500">
+                ↑↓ / ←→ / W S Wählen · Enter / Leertaste Bestätigen · 1–2 Schnellwahl · Esc Schließen
               </div>
             </div>
           </div>
@@ -1038,7 +1213,10 @@ export function HudOverlay({
 
       {/* OPERATIONSLIEGE ORGAN INVENTORY MODAL */}
       {tableModalOpen && tableNpc && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
+        <div
+          data-testid="table-organ-modal"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
+        >
           <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
             <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
               <div className="flex items-center gap-2.5">
@@ -1068,26 +1246,40 @@ export function HudOverlay({
                   Alle Organe wurden entnommen. Schließe das Fenster, um weiterzumachen.
                 </div>
               ) : (
-                tableNpc.organs.map((organ) => (
-                  <div
-                    key={organ.uid}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/75 px-4 py-3"
-                  >
-                    <div>
-                      <div className="text-sm font-semibold text-white">{organ.name}</div>
-                      <div className="text-xs font-mono-num text-emerald-400">
-                        Schwarzmarkt-Wert: ${organ.value}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onTakeOrgan(organ.uid)}
-                      className="rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-400 transition-colors"
+                tableNpc.organs.map((organ, idx) => {
+                  const focused = activeMenuKey === 'table' && clampedMenuFocusIdx === idx;
+                  return (
+                    <div
+                      key={organ.uid}
+                      data-menu-focused={focused ? 'true' : undefined}
+                      onMouseEnter={() => setMenuFocusIdx(idx)}
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${
+                        focused
+                          ? 'border-amber-400 bg-neutral-900 ring-2 ring-amber-400/70'
+                          : 'border-neutral-800 bg-neutral-950/75'
+                      }`}
                     >
-                      Entnehmen
-                    </button>
-                  </div>
-                ))
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          <span className="mr-1.5 font-mono-num text-xs text-amber-400">
+                            [{idx + 1}]
+                          </span>
+                          {organ.name}
+                        </div>
+                        <div className="text-xs font-mono-num text-emerald-400">
+                          Schwarzmarkt-Wert: ${organ.value}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onTakeOrgan(organ.uid)}
+                        className="rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-400 transition-colors"
+                      >
+                        Entnehmen
+                      </button>
+                    </div>
+                  );
+                })
               )}
             </div>
 
@@ -1095,21 +1287,46 @@ export function HudOverlay({
               {tableNpc.organs.length > 0 ? (
                 <button
                   type="button"
+                  data-menu-focused={
+                    activeMenuKey === 'table' && clampedMenuFocusIdx === tableNpc.organs.length
+                      ? 'true'
+                      : undefined
+                  }
+                  onMouseEnter={() => setMenuFocusIdx(tableNpc.organs.length)}
                   onClick={onTakeAllOrgans}
-                  className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-neutral-950 hover:bg-emerald-400"
+                  className={`rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-neutral-950 hover:bg-emerald-400 ${
+                    activeMenuKey === 'table' && clampedMenuFocusIdx === tableNpc.organs.length
+                      ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900'
+                      : ''
+                  }`}
                 >
-                  Alle entnehmen ({tableNpc.organs.length})
+                  [{tableNpc.organs.length + 1}] Alle entnehmen ({tableNpc.organs.length})
                 </button>
               ) : (
                 <span />
               )}
-              <button
-                type="button"
-                onClick={onCloseTableModal}
-                className="rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white"
-              >
-                Schließen
-              </button>
+              {(() => {
+                const closeIdx =
+                  tableNpc.organs.length > 0 ? tableNpc.organs.length + 1 : 0;
+                const closeFocused =
+                  activeMenuKey === 'table' && clampedMenuFocusIdx === closeIdx;
+                return (
+                  <button
+                    type="button"
+                    data-menu-focused={closeFocused ? 'true' : undefined}
+                    onMouseEnter={() => setMenuFocusIdx(closeIdx)}
+                    onClick={onCloseTableModal}
+                    className={`rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white ${
+                      closeFocused ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900' : ''
+                    }`}
+                  >
+                    [{closeIdx + 1}] Schließen
+                  </button>
+                );
+              })()}
+            </div>
+            <div className="mt-2 text-center text-[11px] text-neutral-500">
+              ↑↓ / W S Wählen · Enter / Leertaste Ausführen · 1–9 Schnellwahl · Esc Schließen
             </div>
           </div>
         </div>
@@ -1117,9 +1334,17 @@ export function HudOverlay({
 
       {/* DR. KROLL - ORGAN BUYER MODAL */}
       {organBuyerOpen && (() => {
-        const vanParkedInBlackMarket = hud.vanUnderground && !hud.inVehicle;
+        const closeIdx = playerOrgans.length > 0 ? playerOrgans.length + 1 : 0;
+        const sellAllFocused =
+          activeMenuKey === 'organBuyer' && clampedMenuFocusIdx === playerOrgans.length;
+        const closeFocused =
+          activeMenuKey === 'organBuyer' && clampedMenuFocusIdx === closeIdx;
+
         return (
-          <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
+          <div
+            data-testid="organ-buyer-modal"
+            className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
+          >
             <div className="w-full max-w-lg rounded-2xl border border-emerald-500/40 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
               <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
                 <div className="flex items-center gap-2.5">
@@ -1148,10 +1373,15 @@ export function HudOverlay({
               </div>
 
               {!vanParkedInBlackMarket && (
-                <div className="mt-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-3 text-xs text-amber-200">
-                  Dein Schwarzer Van muss zuerst im unterirdischen{' '}
-                  <span className="font-semibold text-amber-300">Schwarzmarkt-Lager</span>{' '}
-                  (Garagen-Einfahrt am Hafen) geparkt sein, bevor Dr. Kroll Organe ankauft.
+                <div
+                  data-testid="kroll-van-warning"
+                  className="mt-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-3 text-xs leading-relaxed text-amber-100"
+                >
+                  <span className="font-bold text-amber-300">Dr. Kroll:</span> „Dein Schwarzer Van
+                  muss hier unten geparkt sein, weil da die Organe drin sind! Fahr zum{' '}
+                  <span className="font-semibold text-amber-300">Osthafen</span> — dort findest du
+                  einen <span className="font-semibold text-emerald-300">offenen Container</span>,
+                  das ist ein geheimer Auto-Fahrstuhl direkt nach unten.“
                 </div>
               )}
 
@@ -1163,31 +1393,45 @@ export function HudOverlay({
                     Operationsliege.
                   </div>
                 ) : (
-                  playerOrgans.map((organ) => (
-                    <div
-                      key={organ.uid}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/75 px-4 py-3"
-                    >
-                      <div>
-                        <div className="text-sm font-semibold text-white">{organ.name}</div>
-                        <div className="text-xs font-mono-num text-emerald-400">
-                          Ankaufspreis: +${organ.value}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!vanParkedInBlackMarket}
-                        onClick={() => onSellOrgan(organ.uid)}
-                        className={`rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
-                          vanParkedInBlackMarket
-                            ? 'bg-emerald-500 text-neutral-950 hover:bg-emerald-400'
-                            : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                  playerOrgans.map((organ, idx) => {
+                    const focused = activeMenuKey === 'organBuyer' && clampedMenuFocusIdx === idx;
+                    return (
+                      <div
+                        key={organ.uid}
+                        data-menu-focused={focused ? 'true' : undefined}
+                        onMouseEnter={() => setMenuFocusIdx(idx)}
+                        className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${
+                          focused
+                            ? 'border-amber-400 bg-neutral-900 ring-2 ring-amber-400/70'
+                            : 'border-neutral-800 bg-neutral-950/75'
                         }`}
                       >
-                        Verkaufen (+${organ.value})
-                      </button>
-                    </div>
-                  ))
+                        <div>
+                          <div className="text-sm font-semibold text-white">
+                            <span className="mr-1.5 font-mono-num text-xs text-amber-400">
+                              [{idx + 1}]
+                            </span>
+                            {organ.name}
+                          </div>
+                          <div className="text-xs font-mono-num text-emerald-400">
+                            Ankaufspreis: +${organ.value}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!vanParkedInBlackMarket}
+                          onClick={() => onSellOrgan(organ.uid)}
+                          className={`rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
+                            vanParkedInBlackMarket
+                              ? 'bg-emerald-500 text-neutral-950 hover:bg-emerald-400'
+                              : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                          }`}
+                        >
+                          Verkaufen (+${organ.value})
+                        </button>
+                      </div>
+                    );
+                  })
                 )}
               </div>
 
@@ -1196,25 +1440,34 @@ export function HudOverlay({
                   <button
                     type="button"
                     disabled={!vanParkedInBlackMarket}
+                    data-menu-focused={sellAllFocused ? 'true' : undefined}
+                    onMouseEnter={() => setMenuFocusIdx(playerOrgans.length)}
                     onClick={onSellAllOrgans}
                     className={`rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
                       vanParkedInBlackMarket
                         ? 'bg-emerald-400 text-neutral-950 hover:bg-emerald-300'
                         : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
-                    }`}
+                    } ${sellAllFocused ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900' : ''}`}
                   >
-                    Alle verkaufen (+${totalOrganInventoryValue.toLocaleString('de-DE')})
+                    [{playerOrgans.length + 1}] Alle verkaufen (+${totalOrganInventoryValue.toLocaleString('de-DE')})
                   </button>
                 ) : (
                   <span />
                 )}
                 <button
                   type="button"
+                  data-menu-focused={closeFocused ? 'true' : undefined}
+                  onMouseEnter={() => setMenuFocusIdx(closeIdx)}
                   onClick={onCloseOrganBuyer}
-                  className="rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white"
+                  className={`rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white ${
+                    closeFocused ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900' : ''
+                  }`}
                 >
-                  Zurück in die Halle
+                  [{closeIdx + 1}] Zurück in die Halle
                 </button>
+              </div>
+              <div className="mt-2 text-center text-[11px] text-neutral-500">
+                ↑↓ / W S Wählen · Enter / Leertaste Ausführen · 1–9 Schnellwahl · Esc Schließen
               </div>
             </div>
           </div>
@@ -1222,121 +1475,142 @@ export function HudOverlay({
       })()}
 
       {/* VIKTOR - WEAPON DEALER MODAL */}
-      {weaponDealerOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-amber-500/40 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
-              <div className="flex items-center gap-2.5">
-                <Swords className="h-5 w-5 text-amber-400" />
-                <div>
-                  <h2 className="font-display text-xl font-bold text-white">
-                    Viktor · Waffenhändler
-                  </h2>
-                  <p className="text-xs text-neutral-400">
-                    Bargeld verfügbar:{' '}
-                    <span className="font-mono-num text-emerald-400 font-semibold">
-                      ${hud.cash.toLocaleString('de-DE')}
-                    </span>{' '}
-                    · Waffen werden nacheinander freigeschaltet
-                  </p>
+      {weaponDealerOpen && (() => {
+        const closeIdx = WEAPON_SHOP_ITEMS.length;
+        const closeFocused = activeMenuKey === 'weaponDealer' && clampedMenuFocusIdx === closeIdx;
+
+        return (
+          <div
+            data-testid="weapon-dealer-modal"
+            className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
+          >
+            <div className="w-full max-w-lg rounded-2xl border border-amber-500/40 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <Swords className="h-5 w-5 text-amber-400" />
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-white">
+                      Viktor · Waffenhändler
+                    </h2>
+                    <p className="text-xs text-neutral-400">
+                      Bargeld verfügbar:{' '}
+                      <span className="font-mono-num text-emerald-400 font-semibold">
+                        ${hud.cash.toLocaleString('de-DE')}
+                      </span>{' '}
+                      · Waffen werden nacheinander freigeschaltet
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={onCloseWeaponDealer}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 hover:text-white"
+                  aria-label="Schließen"
+                >
+                  <X className="h-5 w-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onCloseWeaponDealer}
-                className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 hover:text-white"
-                aria-label="Schließen"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
 
-            <div className="mt-4 space-y-3 overflow-y-auto pr-1">
-              {WEAPON_SHOP_ITEMS.map((item) => {
-                const owned = ownedWeapons.includes(item.id);
-                const isEquipped = equippedWeapon === item.id;
-                const prevRequired = item.isGear ? null : getPreviousRequiredWeapon(item.id);
-                const unlocked = !prevRequired || ownedWeapons.includes(prevRequired.id);
-                const canAfford = hud.cash >= item.price;
+              <div className="mt-4 space-y-3 overflow-y-auto pr-1">
+                {WEAPON_SHOP_ITEMS.map((item, idx) => {
+                  const owned = ownedWeapons.includes(item.id);
+                  const isEquipped = equippedWeapon === item.id;
+                  const prevRequired = item.isGear ? null : getPreviousRequiredWeapon(item.id);
+                  const unlocked = !prevRequired || ownedWeapons.includes(prevRequired.id);
+                  const canAfford = hud.cash >= item.price;
+                  const focused = activeMenuKey === 'weaponDealer' && clampedMenuFocusIdx === idx;
 
-                return (
-                  <div
-                    key={item.id}
-                    className={`rounded-xl border border-neutral-800 bg-neutral-950/75 p-4 flex items-center justify-between gap-3 ${
-                      !owned && !unlocked ? 'opacity-65' : ''
-                    }`}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        {item.isRanged && <Crosshair className="h-3.5 w-3.5 text-amber-400" />}
-                        <span className="text-sm font-semibold text-white">{item.name}</span>
+                  return (
+                    <div
+                      key={item.id}
+                      data-menu-focused={focused ? 'true' : undefined}
+                      onMouseEnter={() => setMenuFocusIdx(idx)}
+                      className={`rounded-xl border p-4 flex items-center justify-between gap-3 transition-colors ${
+                        focused
+                          ? 'border-amber-400 bg-neutral-900 ring-2 ring-amber-400/75'
+                          : 'border-neutral-800 bg-neutral-950/75'
+                      } ${!owned && !unlocked ? 'opacity-65' : ''}`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-num text-xs text-amber-400">[{idx + 1}]</span>
+                          {item.isRanged && <Crosshair className="h-3.5 w-3.5 text-amber-400" />}
+                          <span className="text-sm font-semibold text-white">{item.name}</span>
+                        </div>
+                        <p className="text-xs text-neutral-400">{item.description}</p>
+                        <div className="text-xs font-mono-num text-amber-400">
+                          {!owned && !unlocked && prevRequired
+                            ? `Benötigt zuerst: ${prevRequired.name}`
+                            : item.effectLabel}
+                        </div>
                       </div>
-                      <p className="text-xs text-neutral-400">{item.description}</p>
-                      <div className="text-xs font-mono-num text-amber-400">
-                        {!owned && !unlocked && prevRequired
-                          ? `Benötigt zuerst: ${prevRequired.name}`
-                          : item.effectLabel}
-                      </div>
-                    </div>
 
-                    {owned ? (
-                      item.isGear ? (
-                        <span className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 whitespace-nowrap">
-                          Aktiv
-                        </span>
-                      ) : item.isAttachment ? (
-                        <span className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 whitespace-nowrap">
-                          {pistolSuppressed ? 'Montiert (Van)' : 'Im Van-Crafting-Table'}
+                      {owned ? (
+                        item.isGear ? (
+                          <span className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 whitespace-nowrap">
+                            Aktiv
+                          </span>
+                        ) : item.isAttachment ? (
+                          <span className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 whitespace-nowrap">
+                            {pistolSuppressed ? 'Montiert (Van)' : 'Im Van-Crafting-Table'}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onToggleEquipWeapon(item.id)}
+                            className={`shrink-0 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                              isEquipped
+                                ? 'border border-amber-400 bg-amber-500 text-neutral-950 hover:bg-amber-400'
+                                : 'border border-neutral-600 bg-neutral-800 text-neutral-200 hover:bg-neutral-700'
+                            }`}
+                          >
+                            {isEquipped ? 'Ausgerüstet' : 'Ausrüsten'}
+                          </button>
+                        )
+                      ) : !unlocked ? (
+                        <span className="shrink-0 flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-400 whitespace-nowrap">
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>${item.price}</span>
                         </span>
                       ) : (
                         <button
                           type="button"
-                          onClick={() => onToggleEquipWeapon(item.id)}
-                          className={`shrink-0 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                            isEquipped
-                              ? 'border border-amber-400 bg-amber-500 text-neutral-950 hover:bg-amber-400'
-                              : 'border border-neutral-600 bg-neutral-800 text-neutral-200 hover:bg-neutral-700'
+                          disabled={!canAfford}
+                          onClick={() => onBuyWeapon(item)}
+                          className={`shrink-0 rounded-lg px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                            canAfford
+                              ? 'bg-amber-400 text-neutral-950 hover:bg-amber-300'
+                              : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
                           }`}
                         >
-                          {isEquipped ? 'Ausgerüstet' : 'Ausrüsten'}
+                          ${item.price}
                         </button>
-                      )
-                    ) : !unlocked ? (
-                      <span className="shrink-0 flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-400 whitespace-nowrap">
-                        <Lock className="h-3.5 w-3.5" />
-                        <span>${item.price}</span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!canAfford}
-                        onClick={() => onBuyWeapon(item)}
-                        className={`shrink-0 rounded-lg px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                          canAfford
-                            ? 'bg-amber-400 text-neutral-950 hover:bg-amber-300'
-                            : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
-                        }`}
-                      >
-                        ${item.price}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
 
-            <div className="mt-4 flex justify-end border-t border-neutral-800 pt-3">
-              <button
-                type="button"
-                onClick={onCloseWeaponDealer}
-                className="rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white"
-              >
-                Zurück in die Halle
-              </button>
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
+                <span className="text-[11px] text-neutral-500">
+                  ↑↓ / W S Wählen · Enter / Leertaste Kaufen/Ausrüsten · 1–{closeIdx + 1} · Esc
+                </span>
+                <button
+                  type="button"
+                  data-menu-focused={closeFocused ? 'true' : undefined}
+                  onMouseEnter={() => setMenuFocusIdx(closeIdx)}
+                  onClick={onCloseWeaponDealer}
+                  className={`rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white ${
+                    closeFocused ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900' : ''
+                  }`}
+                >
+                  [{closeIdx + 1}] Zurück in die Halle
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </>
   );
 }
