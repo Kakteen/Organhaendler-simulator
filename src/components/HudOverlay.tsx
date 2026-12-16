@@ -13,6 +13,7 @@ import {
   MapPin,
   RotateCcw,
   Settings,
+  ShoppingBag,
   Swords,
   Target,
   Volume2,
@@ -20,8 +21,16 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { ControlSettings, HudSnapshot, KeyAction, OrganItem, WeaponItem } from '../types/game';
+import {
+  ConsumableItem,
+  ControlSettings,
+  HudSnapshot,
+  KeyAction,
+  OrganItem,
+  WeaponItem,
+} from '../types/game';
 import { canAimWeapon } from '../game/combatPhysics';
+import { GAS_SHOP_ITEMS, getOwnedHotbarConsumables } from '../game/consumables';
 import {
   DEFAULT_KEY_BINDINGS,
   formatKeyCode,
@@ -45,6 +54,9 @@ interface HudOverlayProps {
   ownedWeapons: string[];
   equippedWeapon: string | null;
   pistolSuppressed: boolean;
+  gasShopOpen: boolean;
+  gasShopTitle: string;
+  consumables: Record<string, number>;
   onOpenLargeMap: () => void;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
@@ -62,6 +74,9 @@ interface HudOverlayProps {
   onBuyWeapon: (item: WeaponItem) => void;
   onToggleEquipWeapon: (weaponId: string) => void;
   onSelectWeapon: (weaponId: string | null) => void;
+  onCloseGasShop: () => void;
+  onBuyConsumable: (item: ConsumableItem) => void;
+  onConsumeItem: (item: ConsumableItem) => void;
   onToggleAim: () => void;
   onResetSave: () => void;
 }
@@ -80,6 +95,58 @@ const KEY_ACTIONS_ORDER: KeyAction[] = [
   'map',
 ];
 
+function renderConsumableIcon(itemId: string) {
+  switch (itemId) {
+    case 'item-beer':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 mb-0.5" aria-hidden="true">
+          <rect x="9" y="2" width="6" height="4" rx="1" fill="#fbbf24" />
+          <path d="M9 6h6l1.5 3.5V20a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2V9.5L9 6z" fill="#16a34a" stroke="#14532d" strokeWidth="1.4" />
+          <rect x="9.5" y="12" width="5" height="4.5" rx="0.6" fill="#fef3c7" />
+        </svg>
+      );
+    case 'item-cigarettes':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 mb-0.5" aria-hidden="true">
+          <rect x="2" y="13" width="14" height="4.5" rx="1" fill="#f8fafc" stroke="#334155" strokeWidth="1.2" />
+          <rect x="2" y="13" width="5" height="4.5" rx="1" fill="#d97706" />
+          <rect x="16" y="13" width="2.5" height="4.5" fill="#ef4444" />
+          <path d="M18 10c0-2 2-2.5 2-4.5M21 11c0-1.5 1.2-2.2 1.2-3.8" fill="none" stroke="#cbd5e1" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'item-bananas':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 mb-0.5" aria-hidden="true">
+          <path d="M5 17c4.5 2.8 11.5.5 14-6.5.6-1.8.4-3.8-.5-5-.5.8-.7 1.7-1.4 2.8-2.2 3.4-6.5 6.4-11 6.4-.8 0-1.5.8-1.1 2.3z" fill="#facc15" stroke="#854d0e" strokeWidth="1.3" />
+          <path d="M18.2 4.5l1.3-1.2" stroke="#78350f" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'item-donuts':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 mb-0.5" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" fill="#d97706" stroke="#78350f" strokeWidth="1.3" />
+          <path d="M4.5 11.5c1.5-4.5 5-7 7.5-7s6.2 2.5 7.5 7c-1.8 1.5-3.2.2-4.7 1.3-1.6 1.2-3.4.3-5.2 1.1-1.9.9-3.7-.3-5.1-2.4z" fill="#f472b6" />
+          <circle cx="12" cy="12" r="2.8" fill="#171717" />
+        </svg>
+      );
+    case 'item-cola':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 mb-0.5" aria-hidden="true">
+          <rect x="7" y="4" width="10" height="16" rx="2" fill="#dc2626" stroke="#7f1d1d" strokeWidth="1.3" />
+          <rect x="7.5" y="4" width="9" height="2" rx="1" fill="#e2e8f0" />
+          <path d="M8.5 12h7" stroke="#fef2f2" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 mb-0.5" aria-hidden="true">
+          <rect x="5" y="4" width="14" height="16" rx="2" fill="#f97316" stroke="#9a3412" strokeWidth="1.3" />
+          <circle cx="12" cy="12" r="3.4" fill="#fde047" />
+        </svg>
+      );
+  }
+}
+
 export function HudOverlay({
   hud,
   touchEnabled,
@@ -94,6 +161,9 @@ export function HudOverlay({
   ownedWeapons,
   equippedWeapon,
   pistolSuppressed,
+  gasShopOpen,
+  gasShopTitle,
+  consumables,
   onOpenLargeMap,
   onOpenSettings,
   onCloseSettings,
@@ -111,6 +181,9 @@ export function HudOverlay({
   onBuyWeapon,
   onToggleEquipWeapon,
   onSelectWeapon,
+  onCloseGasShop,
+  onBuyConsumable,
+  onConsumeItem,
   onToggleAim,
   onResetSave,
 }: HudOverlayProps) {
@@ -118,7 +191,13 @@ export function HudOverlay({
   const [capturingAction, setCapturingAction] = useState<KeyAction | null>(null);
   const [menuFocusIdx, setMenuFocusIdx] = useState(0);
 
-  const activeMenuKey: 'crafting' | 'table' | 'organBuyer' | 'weaponDealer' | null = settingsOpen
+  const activeMenuKey:
+    | 'crafting'
+    | 'table'
+    | 'organBuyer'
+    | 'weaponDealer'
+    | 'gasShop'
+    | null = settingsOpen
     ? null
     : craftingTableOpen
       ? 'crafting'
@@ -128,7 +207,9 @@ export function HudOverlay({
           ? 'organBuyer'
           : weaponDealerOpen
             ? 'weaponDealer'
-            : null;
+            : gasShopOpen
+              ? 'gasShop'
+              : null;
 
   useEffect(() => {
     setMenuFocusIdx(0);
@@ -180,13 +261,19 @@ export function HudOverlay({
     hud.carryingNpc,
   );
   const anyOverlayModal =
-    settingsOpen || tableModalOpen || craftingTableOpen || organBuyerOpen || weaponDealerOpen;
+    settingsOpen ||
+    tableModalOpen ||
+    craftingTableOpen ||
+    organBuyerOpen ||
+    weaponDealerOpen ||
+    gasShopOpen;
 
   const kb = settings.keyBindings;
   const totalOrganInventoryValue = playerOrgans.reduce((sum, o) => sum + o.value, 0);
   const vanParkedInBlackMarket = hud.vanUnderground && !hud.inVehicle;
+  const ownedHotbarItems = getOwnedHotbarConsumables(consumables);
 
-  // Build ordered keyboard-selectable actions for whichever of the 4 gameplay menus is open
+  // Build ordered keyboard-selectable actions for whichever gameplay menu is open
   interface MenuActionItem {
     disabled?: boolean;
     onTrigger: () => void;
@@ -249,6 +336,17 @@ export function HudOverlay({
       }
     }
     menuActions.push({ onTrigger: onCloseWeaponDealer });
+  } else if (activeMenuKey === 'gasShop') {
+    for (const item of GAS_SHOP_ITEMS) {
+      const canAfford = hud.cash >= item.price;
+      menuActions.push({
+        disabled: !canAfford,
+        onTrigger: () => {
+          if (canAfford) onBuyConsumable(item);
+        },
+      });
+    }
+    menuActions.push({ onTrigger: onCloseGasShop });
   }
 
   const clampedMenuFocusIdx =
@@ -376,11 +474,17 @@ export function HudOverlay({
                   </span>
                 </>
               )}
+              {hud.activeBuffLabel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-emerald-300 font-semibold">{hud.activeBuffLabel}</span>
+                </>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Top-Right: Organs, Cash, Map, Controls Settings, Mute */}
+        {/* Top-Right: Organs, Cash, Proviant, Map, Controls Settings, Mute */}
         <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           {hud.organCount > 0 && (
             <div className="rounded-xl border border-rose-500/40 bg-neutral-950/90 px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-lg">
@@ -552,7 +656,7 @@ export function HudOverlay({
           <div className="pointer-events-auto flex max-w-[96vw] items-center justify-center gap-1.5">
             <div
               data-testid="weapon-hotbar"
-              className="flex items-center justify-center gap-1 sm:gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/92 p-1 sm:p-1.5 shadow-xl"
+              className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 rounded-xl border border-neutral-700/80 bg-neutral-950/92 p-1 sm:p-1.5 shadow-xl"
             >
               {(
                 [
@@ -631,6 +735,37 @@ export function HudOverlay({
                   </button>
                 );
               })}
+
+              {ownedHotbarItems.length > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="hidden sm:block h-8 w-px bg-neutral-700/80 mx-0.5"
+                />
+              )}
+
+              {ownedHotbarItems.map(({ item, qty, keyLabel }) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`consumable-slot-${item.id}`}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onConsumeItem(item);
+                  }}
+                  title={`${item.name} ${item.consumeVerb.toLowerCase()} · ${item.effectLabel} [${keyLabel}]`}
+                  aria-label={`${item.name} ${item.consumeVerb} (${qty}x)`}
+                  className="relative flex h-10 sm:h-12 min-w-[48px] sm:min-w-[68px] flex-col items-center justify-center rounded-lg border border-emerald-500/45 bg-emerald-950/55 px-1 sm:px-2 text-[10px] font-semibold text-emerald-100 hover:border-emerald-400 hover:bg-emerald-900/60 transition-colors"
+                >
+                  <span className="absolute top-0.5 left-1 font-mono-num text-[9px] text-emerald-400/90">
+                    {keyLabel}
+                  </span>
+                  <span className="absolute top-0.5 right-1 font-mono-num text-[9px] font-bold text-amber-300">
+                    {qty}x
+                  </span>
+                  {renderConsumableIcon(item.id)}
+                  <span className="truncate max-w-[54px] sm:max-w-[60px]">{item.name}</span>
+                </button>
+              ))}
             </div>
 
             {!touchEnabled && canAimNow && (
@@ -715,6 +850,12 @@ export function HudOverlay({
                 )}
                 <span aria-hidden="true">·</span>
                 <span>{formatKeyCode(kb.interact)} Aktion / Van</span>
+                {ownedHotbarItems.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>5–0 Item nutzen</span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>{formatKeyCode(kb.map)} Karte</span>
               </>
@@ -1605,6 +1746,114 @@ export function HudOverlay({
                   }`}
                 >
                   [{closeIdx + 1}] Zurück in die Halle
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* GAS STATION SHOP MODAL (TANKSTELLE) */}
+      {gasShopOpen && (() => {
+        const closeIdx = GAS_SHOP_ITEMS.length;
+        const closeFocused = activeMenuKey === 'gasShop' && clampedMenuFocusIdx === closeIdx;
+
+        return (
+          <div
+            data-testid="gas-shop-modal"
+            className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
+          >
+            <div className="w-full max-w-lg rounded-2xl border border-rose-500/40 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <ShoppingBag className="h-5 w-5 text-rose-400" />
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-white">
+                      {gasShopTitle || 'Tankstelle'} · Kasse
+                    </h2>
+                    <p className="text-xs text-neutral-400">
+                      Bargeld:{' '}
+                      <span className="font-mono-num text-emerald-400 font-semibold">
+                        ${hud.cash.toLocaleString('de-DE')}
+                      </span>{' '}
+                      · Einkauf wandert direkt in deine Inventar-Leiste unten
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseGasShop}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 hover:text-white"
+                  aria-label="Schließen"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-2.5 overflow-y-auto pr-1">
+                {GAS_SHOP_ITEMS.map((item, idx) => {
+                  const ownedQty = consumables[item.id] ?? 0;
+                  const canAfford = hud.cash >= item.price;
+                  const focused = activeMenuKey === 'gasShop' && clampedMenuFocusIdx === idx;
+
+                  return (
+                    <div
+                      key={item.id}
+                      data-menu-focused={focused ? 'true' : undefined}
+                      onMouseEnter={() => setMenuFocusIdx(idx)}
+                      className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 transition-colors ${
+                        focused
+                          ? 'border-amber-400 bg-neutral-900 ring-2 ring-amber-400/75'
+                          : 'border-neutral-800 bg-neutral-950/75'
+                      }`}
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono-num text-xs text-amber-400">[{idx + 1}]</span>
+                          <span className="text-sm font-semibold text-white">{item.name}</span>
+                          {ownedQty > 0 && (
+                            <span className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-emerald-300">
+                              Im Inventar: {ownedQty}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-neutral-400">{item.description}</p>
+                        <div className="text-[11px] font-mono-num text-amber-300">
+                          {item.effectLabel}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!canAfford}
+                        onClick={() => onBuyConsumable(item)}
+                        className={`shrink-0 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                          canAfford
+                            ? 'bg-amber-400 text-neutral-950 hover:bg-amber-300'
+                            : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                        }`}
+                      >
+                        Kaufen ${item.price}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
+                <span className="text-[11px] text-neutral-500">
+                  ↑↓ / W S Wählen · Enter Kaufen · 1–{closeIdx + 1} · Esc
+                </span>
+                <button
+                  type="button"
+                  data-menu-focused={closeFocused ? 'true' : undefined}
+                  onMouseEnter={() => setMenuFocusIdx(closeIdx)}
+                  onClick={onCloseGasShop}
+                  className={`rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white ${
+                    closeFocused ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900' : ''
+                  }`}
+                >
+                  [{closeIdx + 1}] Verlassen
                 </button>
               </div>
             </div>

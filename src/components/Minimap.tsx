@@ -1,6 +1,12 @@
 import { Maximize2, X } from 'lucide-react';
 import { PatrolState, TrafficCarState } from '../types/game';
 import { SEWER_ENTRANCES } from '../game/worldData';
+import {
+  OAKBRIDGE_BRIDGES,
+  OAKBRIDGE_ROADS,
+  OAKBRIDGE_ROUNDABOUTS,
+  RIVER_PATH_POINTS,
+} from '../game/worldLayout';
 
 interface MapViewProps {
   playerX: number;
@@ -23,38 +29,8 @@ function toMapY(wz: number, h: number): number {
   return ((wz + 138) / 276) * h;
 }
 
-const RIVER_POINTS: [number, number][] = [
-  [22, -154],
-  [48, -132],
-  [61, -104],
-  [63, -64],
-  [63, -28],
-  [63, 4],
-  [63, 24],
-  [62, 46],
-  [48, 55],
-  [16, 55],
-  [-6, 55],
-  [-34, 55],
-  [-56, 55],
-  [-78, 60],
-  [-92, 76],
-  [-93, 98],
-  [-80, 116],
-  [-60, 122],
-  [-42, 123],
-  [-8, 124],
-  [32, 122],
-  [76, 115],
-  [114, 102],
-  [136, 78],
-  [144, 34],
-  [146, -18],
-  [142, -74],
-];
-
 function buildSmoothRiverPath(w: number, h: number): string {
-  const pts = RIVER_POINTS.map(([x, z]) => [toMapX(x, w), toMapY(z, h)] as const);
+  const pts = RIVER_PATH_POINTS.map(([x, z]) => [toMapX(x, w), toMapY(z, h)] as const);
   let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
   for (let i = 1; i < pts.length - 1; i++) {
     const xc = (pts[i][0] + pts[i + 1][0]) / 2;
@@ -273,59 +249,32 @@ function MapSvg({
 
       {/* West Forest Dirt Track */}
       <g stroke="#926b47" strokeWidth={large ? 5.5 : 1.4} strokeLinecap="round">
-        <line x1={toMapX(-144, W)} y1={toMapY(76, H)} x2={toMapX(-122, W)} y2={toMapY(72, H)} />
-        <line x1={toMapX(-122, W)} y1={toMapY(72, H)} x2={toMapX(-120, W)} y2={toMapY(42, H)} />
-        <line x1={toMapX(-120, W)} y1={toMapY(42, H)} x2={toMapX(-104, W)} y2={toMapY(24, H)} />
+        {OAKBRIDGE_ROADS.filter((r) => r.isDirt).map((r) => (
+          <line
+            key={r.id}
+            x1={toMapX(r.x1, W)}
+            y1={toMapY(r.z1, H)}
+            x2={toMapX(r.x2, W)}
+            y2={toMapY(r.z2, H)}
+          />
+        ))}
       </g>
 
-      {/* Road Network */}
+      {/* Road Network (including Süd-Halbinsel <-> Osthafen connection) */}
       <g stroke="#52525b" strokeWidth={roadStroke} strokeLinecap="round">
-        {/* Main Town E-W */}
-        <line x1={toMapX(-88, W)} y1={toMapY(-96, H)} x2={toMapX(46, W)} y2={toMapY(-96, H)} />
-        <line x1={toMapX(-102, W)} y1={toMapY(-62, H)} x2={toMapX(46, W)} y2={toMapY(-62, H)} />
-        <line x1={toMapX(-102, W)} y1={toMapY(-28, H)} x2={toMapX(48, W)} y2={toMapY(-28, H)} />
-        <line x1={toMapX(-102, W)} y1={toMapY(-2, H)} x2={toMapX(46, W)} y2={toMapY(-2, H)} />
-        <line x1={toMapX(-102, W)} y1={toMapY(24, H)} x2={toMapX(48, W)} y2={toMapY(24, H)} />
-        <line x1={toMapX(-56, W)} y1={toMapY(40, H)} x2={toMapX(46, W)} y2={toMapY(40, H)} />
-
-        {/* Main Town N-S + NW/SW Perimeter Curves */}
-        <line x1={toMapX(-102, W)} y1={toMapY(-82, H)} x2={toMapX(-102, W)} y2={toMapY(24, H)} />
-        <line x1={toMapX(-102, W)} y1={toMapY(-82, H)} x2={toMapX(-88, W)} y2={toMapY(-96, H)} />
-        <line x1={toMapX(-102, W)} y1={toMapY(24, H)} x2={toMapX(-86, W)} y2={toMapY(38, H)} />
-        <line x1={toMapX(-86, W)} y1={toMapY(38, H)} x2={toMapX(-56, W)} y2={toMapY(40, H)} />
-        <line x1={toMapX(-56, W)} y1={toMapY(-96, H)} x2={toMapX(-56, W)} y2={toMapY(42, H)} />
-        <line x1={toMapX(-26, W)} y1={toMapY(-96, H)} x2={toMapX(-26, W)} y2={toMapY(40, H)} />
-        <line x1={toMapX(2.5, W)} y1={toMapY(-96, H)} x2={toMapX(2.5, W)} y2={toMapY(42, H)} />
-        <line x1={toMapX(32, W)} y1={toMapY(-96, H)} x2={toMapX(32, W)} y2={toMapY(40, H)} />
-        <line x1={toMapX(46, W)} y1={toMapY(-96, H)} x2={toMapX(46, W)} y2={toMapY(40, H)} />
-
-        {/* Southern Peninsula */}
-        <line x1={toMapX(-56, W)} y1={toMapY(68, H)} x2={toMapX(-56, W)} y2={toMapY(96, H)} />
-        <line x1={toMapX(-56, W)} y1={toMapY(68, H)} x2={toMapX(-72, W)} y2={toMapY(80, H)} />
-        <line x1={toMapX(-72, W)} y1={toMapY(80, H)} x2={toMapX(-70, W)} y2={toMapY(94, H)} />
-        <line x1={toMapX(-70, W)} y1={toMapY(94, H)} x2={toMapX(-56, W)} y2={toMapY(96, H)} />
-        <line x1={toMapX(-56, W)} y1={toMapY(72, H)} x2={toMapX(34, W)} y2={toMapY(72, H)} />
-        <line x1={toMapX(-56, W)} y1={toMapY(96, H)} x2={toMapX(34, W)} y2={toMapY(96, H)} />
-        <line x1={toMapX(34, W)} y1={toMapY(72, H)} x2={toMapX(34, W)} y2={toMapY(96, H)} />
-        <line x1={toMapX(-42, W)} y1={toMapY(96, H)} x2={toMapX(-42, W)} y2={toMapY(110, H)} />
-        <line x1={toMapX(-42, W)} y1={toMapY(136, H)} x2={toMapX(-42, W)} y2={toMapY(152, H)} />
-
-        {/* East Harbor Roads */}
-        <line x1={toMapX(84, W)} y1={toMapY(-46, H)} x2={toMapX(84, W)} y2={toMapY(84, H)} />
-        <line x1={toMapX(120, W)} y1={toMapY(-46, H)} x2={toMapX(120, W)} y2={toMapY(84, H)} />
-        <line x1={toMapX(84, W)} y1={toMapY(-46, H)} x2={toMapX(120, W)} y2={toMapY(-46, H)} />
-        <line x1={toMapX(78, W)} y1={toMapY(-28, H)} x2={toMapX(120, W)} y2={toMapY(-28, H)} />
-        <line x1={toMapX(84, W)} y1={toMapY(-2, H)} x2={toMapX(120, W)} y2={toMapY(-2, H)} />
-        <line x1={toMapX(78, W)} y1={toMapY(24, H)} x2={toMapX(124, W)} y2={toMapY(24, H)} />
-        <line x1={toMapX(84, W)} y1={toMapY(82, H)} x2={toMapX(120, W)} y2={toMapY(82, H)} />
-        <line x1={toMapX(84, W)} y1={toMapY(54, H)} x2={toMapX(99, W)} y2={toMapY(54, H)} />
+        {OAKBRIDGE_ROADS.filter((r) => !r.isDirt).map((r) => (
+          <line
+            key={r.id}
+            x1={toMapX(r.x1, W)}
+            y1={toMapY(r.z1, H)}
+            x2={toMapX(r.x2, W)}
+            y2={toMapY(r.z2, H)}
+          />
+        ))}
       </g>
 
       {/* Roundabouts */}
-      {[
-        [-56, 24],
-        [84, 82],
-      ].map(([rx, rz], i) => (
+      {OAKBRIDGE_ROUNDABOUTS.map(([rx, rz], i) => (
         <circle
           key={i}
           cx={toMapX(rx, W)}
@@ -338,23 +287,21 @@ function MapSvg({
       ))}
 
       {/* 5 Bridges */}
-      {[
-        { x: 48, z: -33, w: 30, d: 10, color: '#d4d4d8' },
-        { x: 48, z: 19, w: 30, d: 10, color: '#d4d4d8' },
-        { x: -61.5, z: 42, w: 11, d: 26, color: '#d4d4d8' },
-        { x: -1.9, z: 42, w: 8.8, d: 26, color: '#a16207' },
-        { x: -46.6, z: 110, w: 9.2, d: 26, color: '#a16207' },
-      ].map((b, idx) => (
-        <rect
-          key={idx}
-          x={toMapX(b.x, W)}
-          y={toMapY(b.z, H)}
-          width={toMapX(b.x + b.w, W) - toMapX(b.x, W)}
-          height={toMapY(b.z + b.d, H) - toMapY(b.z, H)}
-          fill={b.color}
-          rx={1}
-        />
-      ))}
+      {OAKBRIDGE_BRIDGES.map((b) => {
+        const bw = b.orientation === 'ew' ? b.span : b.width;
+        const bd = b.orientation === 'ew' ? b.width : b.span;
+        return (
+          <rect
+            key={b.id}
+            x={toMapX(b.x - bw / 2, W)}
+            y={toMapY(b.z - bd / 2, H)}
+            width={toMapX(b.x + bw / 2, W) - toMapX(b.x - bw / 2, W)}
+            height={toMapY(b.z + bd / 2, H) - toMapY(b.z - bd / 2, H)}
+            fill={b.mapColor}
+            rx={1}
+          />
+        );
+      })}
 
       {/* East Pier */}
       <rect
@@ -395,7 +342,7 @@ function MapSvg({
       </g>
 
       {/* Polizei (Center) */}
-      <g transform={`translate(${toMapX(-10, W)}, ${toMapY(-14, H)})`}>
+      <g transform={`translate(${toMapX(-10, W)}, ${toMapY(-14.2, H)})`}>
         <rect
           x={large ? -18 : -4.4}
           y={large ? -7 : -2.4}
@@ -412,7 +359,7 @@ function MapSvg({
       </g>
 
       {/* Rathaus (Center) */}
-      <g transform={`translate(${toMapX(15, W)}, ${toMapY(-14, H)})`}>
+      <g transform={`translate(${toMapX(16.5, W)}, ${toMapY(-14.2, H)})`}>
         <rect
           x={large ? -19 : -4.6}
           y={large ? -7 : -2.4}
@@ -429,7 +376,7 @@ function MapSvg({
       </g>
 
       {/* Klinik (West) */}
-      <g transform={`translate(${toMapX(-82, W)}, ${toMapY(-16, H)})`}>
+      <g transform={`translate(${toMapX(-82, W)}, ${toMapY(-14.4, H)})`}>
         <rect
           x={large ? -9 : -3}
           y={large ? -9 : -3}
@@ -447,8 +394,8 @@ function MapSvg({
 
       {/* Two Enlarged Tankstellen (West & South Peninsula) */}
       {[
-        { x: -76, z: 10.5, label: 'West-Tanke' },
-        { x: -24, z: 84, label: 'Süd-Tanke' },
+        { x: -76, z: 10.4, label: 'West-Tanke' },
+        { x: -24, z: 83.75, label: 'Süd-Tanke' },
       ].map((t, i) => (
         <g key={i} transform={`translate(${toMapX(t.x, W)}, ${toMapY(t.z, H)})`}>
           <rect
@@ -474,8 +421,8 @@ function MapSvg({
 
       {/* Two Cafés (Center & South Peninsula) */}
       {[
-        { x: -10, z: 11, label: 'Café' },
-        { x: 14, z: 84, label: 'Café' },
+        { x: -11, z: 10.2, label: 'Café' },
+        { x: 14, z: 84.2, label: 'Café' },
       ].map((c, i) => (
         <g key={i} transform={`translate(${toMapX(c.x, W)}, ${toMapY(c.z, H)})`}>
           <rect
@@ -495,7 +442,7 @@ function MapSvg({
       ))}
 
       {/* Boutique (Center) */}
-      <g transform={`translate(${toMapX(15, W)}, ${toMapY(11, H)})`}>
+      <g transform={`translate(${toMapX(16, W)}, ${toMapY(10.2, H)})`}>
         <rect
           x={large ? -10 : -3}
           y={large ? -7 : -2.4}
@@ -512,7 +459,7 @@ function MapSvg({
       </g>
 
       {/* Werkstatt Ost & Fisch Laden */}
-      <g transform={`translate(${toMapX(100, W)}, ${toMapY(-36, H)})`}>
+      <g transform={`translate(${toMapX(102, W)}, ${toMapY(-39.25, H)})`}>
         <rect
           x={large ? -21 : -4.4}
           y={large ? -7 : -2.4}
@@ -528,7 +475,7 @@ function MapSvg({
         </text>
       </g>
 
-      <g transform={`translate(${toMapX(102, W)}, ${toMapY(14, H)})`}>
+      <g transform={`translate(${toMapX(102, W)}, ${toMapY(10.75, H)})`}>
         <rect
           x={large ? -16 : -4.4}
           y={large ? -7 : -2.4}
@@ -677,7 +624,7 @@ export function LargeMapModal({ onClose, ...props }: LargeMapModalProps) {
             <p className="text-xs text-neutral-400 mt-0.5">
               {props.isUnderground
                 ? 'Organ-Ankauf, Waffenhändler, Organ-Kühllager & Hafen-Ausfahrt'
-                : 'Fluss mit 5 Brücken, Motel im Norden, Polizei & Rathaus in der Mitte, Fisch Laden im Osten'}
+                : 'Fluss mit 5 Brücken, Verbindung Süd-Halbinsel–Osthafen, Motel im Norden, Polizei & Rathaus'}
             </p>
           </div>
           <button

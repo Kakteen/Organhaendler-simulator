@@ -5,6 +5,12 @@ import { LargeMapModal } from './components/Minimap';
 import { TouchControls } from './components/TouchControls';
 import { canAimWeapon, craftPistolWithSuppressor } from './game/combatPhysics';
 import {
+  buyConsumable,
+  consumeConsumable,
+  getConsumableForHotbarCode,
+  getTotalConsumableCount,
+} from './game/consumables';
+import {
   DEFAULT_KEY_BINDINGS,
   DISTRICTS,
   formatKeyCode,
@@ -12,6 +18,7 @@ import {
 } from './game/worldData';
 import { soundEngine } from './game/audio';
 import {
+  ConsumableItem,
   ControlSettings,
   HudSnapshot,
   InputState,
@@ -27,6 +34,7 @@ const DEFAULT_SAVE: SavedProgress = {
   cash: 350,
   discoveredDistricts: ['waldstueck'],
   organs: [],
+  consumables: {},
   ownedWeapons: [],
   equippedWeapon: null,
   pistolSuppressed: false,
@@ -62,12 +70,21 @@ function loadProgress(): SavedProgress {
       Boolean(parsed.pistolSuppressed) &&
       ownedWeapons.includes('weapon-pistol') &&
       ownedWeapons.includes('item-suppressor');
+    const rawConsumables =
+      parsed.consumables && typeof parsed.consumables === 'object'
+        ? parsed.consumables
+        : {};
+    const consumables: Record<string, number> = {};
+    for (const [k, v] of Object.entries(rawConsumables)) {
+      if (typeof v === 'number' && v > 0) consumables[k] = Math.floor(v);
+    }
     return {
       cash: typeof parsed.cash === 'number' ? parsed.cash : DEFAULT_SAVE.cash,
       discoveredDistricts: Array.isArray(parsed.discoveredDistricts)
         ? parsed.discoveredDistricts
         : DEFAULT_SAVE.discoveredDistricts,
       organs: Array.isArray(parsed.organs) ? parsed.organs : [],
+      consumables,
       ownedWeapons,
       equippedWeapon,
       pistolSuppressed,
@@ -117,6 +134,14 @@ export default function App() {
   const [weaponDealerOpen, setWeaponDealerOpen] = useState(false);
   const [tableModalOpen, setTableModalOpen] = useState(false);
   const [craftingTableOpen, setCraftingTableOpen] = useState(false);
+  const [gasShopState, setGasShopState] = useState<{ open: boolean; title: string }>({
+    open: false,
+    title: 'Tankstelle',
+  });
+  const [consumableTrigger, setConsumableTrigger] = useState<{
+    seq: number;
+    item: ConsumableItem;
+  } | null>(null);
   const [tableNpc, setTableNpc] = useState<{ name: string; organs: OrganItem[] } | null>(null);
 
   const [isTouchDevice] = useState<boolean>(() => {
@@ -156,6 +181,7 @@ export default function App() {
     vanUnderground: false,
     inVehicle: false,
     inVanInterior: false,
+    inGasStationShop: false,
     carryingNpc: false,
     tableHasNpc: false,
     vehicleSpeedKmh: 0,
@@ -163,6 +189,8 @@ export default function App() {
     vanZ: 72,
     cash: savedProgress.cash,
     organCount: savedProgress.organs.length,
+    consumableCount: getTotalConsumableCount(savedProgress.consumables),
+    activeBuffLabel: null,
     equippedWeapon: savedProgress.equippedWeapon,
     pistolSuppressed: savedProgress.pistolSuppressed,
     ownedUpgrades: savedProgress.ownedUpgrades,
@@ -232,12 +260,14 @@ export default function App() {
         setWeaponDealerOpen(false);
         setTableModalOpen(false);
         setCraftingTableOpen(false);
+        setGasShopState((prev) => ({ ...prev, open: false }));
         setLargeMapOpen((v) => !v);
       } else if (e.code === 'Escape') {
         if (largeMapOpen) setLargeMapOpen(false);
         else if (organBuyerOpen) setOrganBuyerOpen(false);
         else if (weaponDealerOpen) setWeaponDealerOpen(false);
         else if (craftingTableOpen) setCraftingTableOpen(false);
+        else if (gasShopState.open) setGasShopState((prev) => ({ ...prev, open: false }));
         else if (tableModalOpen) {
           setTableModalOpen(false);
           if (tableNpc && tableNpc.organs.length === 0) setTableNpc(null);
@@ -251,6 +281,7 @@ export default function App() {
         !weaponDealerOpen &&
         !tableModalOpen &&
         !craftingTableOpen &&
+        !gasShopState.open &&
         !hud.inVehicle &&
         !hud.inVanInterior
       ) {
@@ -270,6 +301,23 @@ export default function App() {
             soundEngine.playDoorLatch();
             return { ...prev, equippedWeapon: targetId };
           });
+        } else {
+          const hotbarItem = getConsumableForHotbarCode(savedProgress.consumables, e.code);
+          if (hotbarItem) {
+            setSavedProgress((prev) => {
+              const res = consumeConsumable(prev.consumables, hotbarItem);
+              if (!res.ok) return prev;
+              if (hotbarItem.category === 'drink') soundEngine.playDrink();
+              else if (hotbarItem.category === 'smoke') soundEngine.playSmoke();
+              else if (hotbarItem.id === 'item-chips') soundEngine.playCrunch();
+              else soundEngine.playEat();
+              setConsumableTrigger((cur) => ({ seq: (cur?.seq ?? 0) + 1, item: hotbarItem }));
+              return {
+                ...prev,
+                consumables: res.consumables,
+              };
+            });
+          }
         }
       }
     };
@@ -284,8 +332,10 @@ export default function App() {
     weaponDealerOpen,
     tableModalOpen,
     craftingTableOpen,
+    gasShopState.open,
     tableNpc,
     settings.keyBindings.map,
+    savedProgress.consumables,
     hud.inVehicle,
     hud.inVanInterior,
     hud.carryingNpc,
@@ -445,6 +495,35 @@ export default function App() {
     setHud((prev) => ({ ...prev, isAiming: next }));
   }, [savedProgress.equippedWeapon, hud.inVehicle, hud.inVanInterior, hud.carryingNpc]);
 
+  const handleBuyConsumable = useCallback((item: ConsumableItem) => {
+    setSavedProgress((prev) => {
+      const res = buyConsumable(prev.cash, prev.consumables, item);
+      if (!res.ok) return prev;
+      soundEngine.playCashRegister();
+      return {
+        ...prev,
+        cash: res.cash,
+        consumables: res.consumables,
+      };
+    });
+  }, []);
+
+  const handleConsumeItem = useCallback((item: ConsumableItem) => {
+    setSavedProgress((prev) => {
+      const res = consumeConsumable(prev.consumables, item);
+      if (!res.ok) return prev;
+      if (item.category === 'drink') soundEngine.playDrink();
+      else if (item.category === 'smoke') soundEngine.playSmoke();
+      else if (item.id === 'item-chips') soundEngine.playCrunch();
+      else soundEngine.playEat();
+      setConsumableTrigger((cur) => ({ seq: (cur?.seq ?? 0) + 1, item }));
+      return {
+        ...prev,
+        consumables: res.consumables,
+      };
+    });
+  }, []);
+
   const handleResetSave = useCallback(() => {
     localStorage.removeItem(SAVE_KEY);
     setSavedProgress(DEFAULT_SAVE);
@@ -459,7 +538,8 @@ export default function App() {
     organBuyerOpen ||
     weaponDealerOpen ||
     tableModalOpen ||
-    craftingTableOpen;
+    craftingTableOpen ||
+    gasShopState.open;
   const kb = settings.keyBindings;
 
   useEffect(() => {
@@ -477,8 +557,12 @@ export default function App() {
         settings={settings}
         paused={!started || anyModalOpen}
         hasTableNpc={Boolean(tableNpc)}
+        consumableTrigger={consumableTrigger}
         onOpenOrganBuyer={() => setOrganBuyerOpen(true)}
         onOpenWeaponDealer={() => setWeaponDealerOpen(true)}
+        onOpenGasShop={(_shopId, shopLabel) =>
+          setGasShopState({ open: true, title: shopLabel })
+        }
         onOpenTableInventory={() => {
           if (tableNpc) setTableModalOpen(true);
         }}
@@ -503,6 +587,9 @@ export default function App() {
           ownedWeapons={savedProgress.ownedWeapons}
           equippedWeapon={savedProgress.equippedWeapon}
           pistolSuppressed={savedProgress.pistolSuppressed}
+          gasShopOpen={gasShopState.open}
+          gasShopTitle={gasShopState.title}
+          consumables={savedProgress.consumables}
           onOpenLargeMap={() => setLargeMapOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onCloseSettings={() => setSettingsOpen(false)}
@@ -520,6 +607,9 @@ export default function App() {
           onBuyWeapon={handleBuyWeapon}
           onToggleEquipWeapon={handleToggleEquipWeapon}
           onSelectWeapon={handleSelectWeapon}
+          onCloseGasShop={() => setGasShopState((prev) => ({ ...prev, open: false }))}
+          onBuyConsumable={handleBuyConsumable}
+          onConsumeItem={handleConsumeItem}
           onToggleAim={handleToggleAim}
           onResetSave={handleResetSave}
         />

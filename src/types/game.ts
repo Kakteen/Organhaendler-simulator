@@ -61,6 +61,18 @@ export interface WeaponItem {
   effectLabel: string;
 }
 
+export interface ConsumableItem {
+  id: string;
+  name: string;
+  price: number;
+  category: 'drink' | 'smoke' | 'food';
+  description: string;
+  consumeVerb: string;
+  effectLabel: string;
+  speedBoostSec?: number;
+  smokeSec?: number;
+}
+
 export interface InteractablePoint {
   id: string;
   type:
@@ -68,6 +80,7 @@ export interface InteractablePoint {
     | 'sewer_exit'
     | 'organ_buyer'
     | 'weapon_dealer'
+    | 'gas_shop'
     | 'van_cab'
     | 'van_rear'
     | 'van_exit'
@@ -81,6 +94,7 @@ export interface InteractablePoint {
   y: number;
   z: number;
   radius: number;
+  shopLabel?: string;
   targetSpawn?: { x: number; y: number; z: number; yaw: number; underground: boolean };
 }
 
@@ -131,6 +145,7 @@ export interface HudSnapshot {
   vanUnderground: boolean;
   inVehicle: boolean;
   inVanInterior: boolean;
+  inGasStationShop: boolean;
   carryingNpc: boolean;
   tableHasNpc: boolean;
   vehicleSpeedKmh: number;
@@ -138,6 +153,8 @@ export interface HudSnapshot {
   vanZ: number;
   cash: number;
   organCount: number;
+  consumableCount: number;
+  activeBuffLabel: string | null;
   equippedWeapon: string | null;
   pistolSuppressed: boolean;
   isAiming: boolean;
@@ -148,7 +165,7 @@ export interface HudSnapshot {
     id: string;
     label: string;
     sublabel: string;
-    actionType: 'sewer' | 'vendor' | 'van' | 'npc' | 'table' | 'craft';
+    actionType: 'sewer' | 'vendor' | 'shop' | 'van' | 'npc' | 'table' | 'craft';
   } | null;
   isCrouching: boolean;
   isSprinting: boolean;
@@ -164,6 +181,7 @@ export interface SavedProgress {
   cash: number;
   discoveredDistricts: DistrictId[];
   organs: OrganItem[];
+  consumables: Record<string, number>;
   ownedWeapons: string[];
   equippedWeapon: string | null;
   pistolSuppressed: boolean;

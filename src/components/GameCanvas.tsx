@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  ConsumableItem,
   ControlSettings,
   HudSnapshot,
   InputState,
@@ -9,6 +10,7 @@ import {
   OrganItem,
   SavedProgress,
 } from '../types/game';
+import { getTotalConsumableCount } from '../game/consumables';
 import { animateCharacterRig, applyRagdollPose, buildAgent47 } from '../game/character';
 import {
   applyPlayerAttackHit,
@@ -34,8 +36,10 @@ interface GameCanvasProps {
   settings: ControlSettings;
   paused: boolean;
   hasTableNpc: boolean;
+  consumableTrigger: { seq: number; item: ConsumableItem } | null;
   onOpenOrganBuyer: () => void;
   onOpenWeaponDealer: () => void;
+  onOpenGasShop: (shopId: string, shopLabel: string) => void;
   onOpenTableInventory: () => void;
   onOpenCraftingTable: () => void;
   onPlaceNpcOnTable: (npcName: string, organs: OrganItem[]) => void;
@@ -65,8 +69,10 @@ export function GameCanvas({
   settings,
   paused,
   hasTableNpc,
+  consumableTrigger,
   onOpenOrganBuyer,
   onOpenWeaponDealer,
+  onOpenGasShop,
   onOpenTableInventory,
   onOpenCraftingTable,
   onPlaceNpcOnTable,
@@ -84,11 +90,20 @@ export function GameCanvas({
   progressRef.current = initialProgress;
   const hasTableNpcRef = useRef(hasTableNpc);
   hasTableNpcRef.current = hasTableNpc;
+  const pendingConsumableRef = useRef<ConsumableItem | null>(null);
+
+  useEffect(() => {
+    if (consumableTrigger) {
+      pendingConsumableRef.current = consumableTrigger.item;
+    }
+  }, [consumableTrigger]);
 
   const onOpenOrganBuyerRef = useRef(onOpenOrganBuyer);
   onOpenOrganBuyerRef.current = onOpenOrganBuyer;
   const onOpenWeaponDealerRef = useRef(onOpenWeaponDealer);
   onOpenWeaponDealerRef.current = onOpenWeaponDealer;
+  const onOpenGasShopRef = useRef(onOpenGasShop);
+  onOpenGasShopRef.current = onOpenGasShop;
   const onOpenTableInventoryRef = useRef(onOpenTableInventory);
   onOpenTableInventoryRef.current = onOpenTableInventory;
   const onOpenCraftingTableRef = useRef(onOpenCraftingTable);
@@ -263,16 +278,30 @@ export function GameCanvas({
     impactSpark.visible = false;
     scene.add(impactSpark);
 
+    const cigSmokeGeo = new THREE.SphereGeometry(0.08, 6, 6);
+    const cigSmokePuffs = [0, 1, 2, 3].map(() => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xe2e8f0,
+        transparent: true,
+        opacity: 0,
+      });
+      const mesh = new THREE.Mesh(cigSmokeGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      return { mesh, mat, life: 0, maxLife: 1.2 };
+    });
+
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // Spawn in West-Waldstück forest clearing right beside the Black Van
-    let playerX = -125.5;
+    // Spawn in West-Waldstück forest clearing right beside the Black Van (unless ?spawn=gas-west)
+    const spawnParam = new URLSearchParams(window.location.search).get('spawn');
+    let playerX = spawnParam === 'gas-west' ? -76.0 : -125.5;
     let playerY = 0;
-    let playerZ = 74.8;
+    let playerZ = spawnParam === 'gas-west' ? 10.5 : 74.8;
     let playerVelY = 0;
-    let playerYaw = Math.PI * 0.45;
+    let playerYaw = spawnParam === 'gas-west' ? -Math.PI * 0.5 : Math.PI * 0.45;
     let isGrounded = true;
     let isUnderground = false;
     let vanUnderground = false;
@@ -285,7 +314,7 @@ export function GameCanvas({
     let fireEffectTimer = 0;
     let fireEffectSuppressed = false;
 
-    let camYaw = Math.PI * 0.45;
+    let camYaw = playerYaw;
     let camPitch = 0.32;
     let camDist = settingsRef.current.cameraDistance;
     let cameraSnapped = false;
@@ -294,6 +323,12 @@ export function GameCanvas({
     let toastText: string | null = null;
     let toastTimer = 0;
     let lastHudEmit = 0;
+    let speedBuffTimer = 0;
+    let speedBuffMult = 1.0;
+    let speedBuffName = '';
+    let smokeTimer = 0;
+    let smokeEmitTimer = 0;
+    let inGasStationShop = false;
 
     const showToast = (msg: string) => {
       toastText = msg;
@@ -514,6 +549,9 @@ export function GameCanvas({
         }
       }
       if (!isUnderground) {
+        if (world.treeHash.collides(nx, nz, r)) {
+          return true;
+        }
         for (const car of world.trafficCars) {
           if (Math.hypot(nx - car.x, nz - car.z) < 2.15) {
             return true;
@@ -552,6 +590,9 @@ export function GameCanvas({
           }
         }
         if (!isUnderground) {
+          if (world.treeHash.collides(cx, cz, r)) {
+            return true;
+          }
           for (const car of world.trafficCars) {
             if (Math.hypot(cx - car.x, cz - car.z) < 2.35) {
               return true;
@@ -571,6 +612,9 @@ export function GameCanvas({
         if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
           return true;
         }
+      }
+      if (world.treeHash.collides(nx, nz, r)) {
+        return true;
       }
       if (!ignoreVan && !vanUnderground) {
         const v = world.playerVan;
@@ -677,11 +721,31 @@ export function GameCanvas({
       }
       const isAiming = !pausedRef.current && aimEligibleNow && inp.aimActive;
 
+      // Sync gas station cutaway roofs when walking inside a gas station shop
+      inGasStationShop = false;
+      if (!isUnderground && !inVanInterior && !inVehicle) {
+        for (const gs of world.gasStationInteriors) {
+          const inside =
+            playerX >= gs.minX &&
+            playerX <= gs.maxX &&
+            playerZ >= gs.minZ &&
+            playerZ <= gs.maxZ;
+          gs.roofGroup.visible = !inside;
+          if (inside) inGasStationShop = true;
+        }
+      } else {
+        for (const gs of world.gasStationInteriors) {
+          gs.roofGroup.visible = true;
+        }
+      }
+
       const targetCamDist = inVehicle
         ? curSettings.cameraDistance + 2.4
         : isAiming
           ? 2.45
-          : curSettings.cameraDistance;
+          : inGasStationShop
+            ? 3.7
+            : curSettings.cameraDistance;
       camDist = THREE.MathUtils.damp(camDist, targetCamDist, isAiming ? 12 : 6, dt);
 
       if (inp.cameraDeltaYaw !== 0 || inp.cameraDeltaPitch !== 0) {
@@ -804,12 +868,57 @@ export function GameCanvas({
         const isBraking = inp.brake || Boolean(keys[kb.jump]);
         const isCrouching = !inVehicle && !inVanInterior && inp.crouch;
 
+        const pendingCons = pendingConsumableRef.current;
+        if (pendingCons) {
+          pendingConsumableRef.current = null;
+          if (pendingCons.speedBoostSec) {
+            speedBuffTimer = pendingCons.speedBoostSec;
+            speedBuffMult = pendingCons.id === 'item-beer' ? 1.1 : 1.15;
+            speedBuffName = pendingCons.name;
+          }
+          if (pendingCons.smokeSec) {
+            smokeTimer = pendingCons.smokeSec;
+          }
+          showToast(`${pendingCons.name} konsumiert · ${pendingCons.effectLabel}`);
+        }
+
+        if (speedBuffTimer > 0) {
+          speedBuffTimer = Math.max(0, speedBuffTimer - dt);
+        }
+        if (smokeTimer > 0) {
+          smokeTimer = Math.max(0, smokeTimer - dt);
+          smokeEmitTimer -= dt;
+          if (smokeEmitTimer <= 0) {
+            smokeEmitTimer = 0.28;
+            const slot = cigSmokePuffs.find((p) => p.life <= 0) ?? cigSmokePuffs[0];
+            slot.life = slot.maxLife;
+            slot.mesh.position.set(
+              playerX + Math.sin(playerYaw) * 0.28,
+              playerY + (inp.crouch ? 1.25 : 1.62),
+              playerZ + Math.cos(playerYaw) * 0.28,
+            );
+            slot.mesh.scale.setScalar(0.8);
+            slot.mesh.visible = true;
+          }
+        }
+        for (const p of cigSmokePuffs) {
+          if (p.life > 0) {
+            p.life = Math.max(0, p.life - dt);
+            const prog = 1 - p.life / p.maxLife;
+            p.mesh.position.y += 0.65 * dt;
+            p.mesh.position.x += Math.sin(elapsed * 2 + p.life) * 0.12 * dt;
+            p.mesh.scale.setScalar(0.8 + prog * 2.4);
+            p.mat.opacity = Math.max(0, (1 - prog) * 0.48);
+            if (p.life <= 0) p.mesh.visible = false;
+          }
+        }
+
         const upgrades = progressRef.current.ownedUpgrades;
         const speedMult =
-          upgrades.includes('item-runners') ||
+          (upgrades.includes('item-runners') ||
           progressRef.current.ownedWeapons.includes('item-runners')
             ? 1.2
-            : 1.0;
+            : 1.0) * (speedBuffTimer > 0 ? speedBuffMult : 1.0);
         const hasBriefcase = upgrades.includes('item-briefcase');
         const equippedWeapon = progressRef.current.equippedWeapon;
 
@@ -1328,7 +1437,12 @@ export function GameCanvas({
           animateCharacterRig(p.rig, dt, movedSpeed, false, true, false);
         }
 
-        // Update Street Pedestrians (wall & van collision safe + full ragdoll physics)
+        // Animate Gas Station Clerks behind the counters
+        for (const clerk of world.gasStationClerks) {
+          animateCharacterRig(clerk, dt, 0, false, true, false);
+        }
+
+        // Update Street & Gas Station Customer Pedestrians
         for (const ped of world.pedestrians) {
           if (ped.hitFlash > 0) {
             ped.hitFlash = Math.max(0, ped.hitFlash - dt);
@@ -1338,15 +1452,22 @@ export function GameCanvas({
           }
 
           if (ped.state === 'walking') {
-            const wp = ped.waypoints[ped.currentIdx];
-            const dx = wp.x - ped.x;
-            const dz = wp.y - ped.z;
-            const dist = Math.hypot(dx, dz);
             let movedSpeed = 0;
-            if (dist < 0.7) {
-              ped.currentIdx = (ped.currentIdx + 1) % ped.waypoints.length;
+            if (ped.pauseTimer > 0) {
+              ped.pauseTimer = Math.max(0, ped.pauseTimer - dt);
             } else {
-              movedSpeed = moveNpcSafely(ped, dx / dist, dz / dist, dt);
+              const wp = ped.waypoints[ped.currentIdx];
+              const dx = wp.x - ped.x;
+              const dz = wp.y - ped.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist < 0.7) {
+                if (ped.pauseAtWaypoints?.includes(ped.currentIdx)) {
+                  ped.pauseTimer = 2.4;
+                }
+                ped.currentIdx = (ped.currentIdx + 1) % ped.waypoints.length;
+              } else {
+                movedSpeed = moveNpcSafely(ped, dx / dist, dz / dist, dt);
+              }
             }
             ped.y = world.groundHeightAt(ped.x, ped.z, false);
             ped.rig.root.visible = true;
@@ -1809,6 +1930,8 @@ export function GameCanvas({
               onOpenOrganBuyerRef.current();
             } else if (closest.type === 'weapon_dealer') {
               onOpenWeaponDealerRef.current();
+            } else if (closest.type === 'gas_shop') {
+              onOpenGasShopRef.current(closest.id, closest.shopLabel ?? closest.title);
             }
           } else if (carriedPed && !isUnderground) {
             // Drop carried NPC gently on the ground if nowhere near the van
@@ -1857,6 +1980,7 @@ export function GameCanvas({
             vanUnderground,
             inVehicle,
             inVanInterior,
+            inGasStationShop,
             carryingNpc: Boolean(carriedPed),
             tableHasNpc: hasTableNpcRef.current,
             vehicleSpeedKmh: Math.round(Math.abs(van.speed) * 3.6),
@@ -1864,6 +1988,13 @@ export function GameCanvas({
             vanZ: van.z,
             cash: progressRef.current.cash,
             organCount: progressRef.current.organs.length,
+            consumableCount: getTotalConsumableCount(progressRef.current.consumables),
+            activeBuffLabel:
+              speedBuffTimer > 0
+                ? `${speedBuffName} (${Math.ceil(speedBuffTimer)}s)`
+                : smokeTimer > 0
+                  ? `Zigarette (${Math.ceil(smokeTimer)}s)`
+                  : null,
             equippedWeapon: progressRef.current.equippedWeapon,
             pistolSuppressed:
               progressRef.current.pistolSuppressed &&
@@ -1888,9 +2019,11 @@ export function GameCanvas({
                           ? 'craft'
                           : closest.type === 'npc_knocked'
                             ? 'npc'
-                            : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
-                              ? 'vendor'
-                              : 'sewer',
+                            : closest.type === 'gas_shop'
+                              ? 'shop'
+                              : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
+                                ? 'vendor'
+                                : 'sewer',
                 }
               : null,
             isCrouching,
@@ -1942,12 +2075,16 @@ export function GameCanvas({
           ? Math.min(camDist, 4.4)
           : isAiming
             ? 2.15
-            : camDist;
+            : inGasStationShop
+              ? Math.min(camDist, 3.7)
+              : camDist;
         const effectivePitch = isUnderground
           ? Math.min(camPitch, 0.38)
           : isAiming
             ? THREE.MathUtils.clamp(camPitch, -0.38, 0.24)
-            : camPitch;
+            : inGasStationShop
+              ? Math.max(camPitch, 0.42)
+              : camPitch;
         const horiz = Math.cos(effectivePitch) * effectiveDist;
         const vert = Math.sin(effectivePitch) * effectiveDist;
 
