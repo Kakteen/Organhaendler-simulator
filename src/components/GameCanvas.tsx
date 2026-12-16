@@ -11,17 +11,33 @@ import {
   SavedProgress,
 } from '../types/game';
 import { getTotalConsumableCount } from '../game/consumables';
-import { animateCharacterRig, applyRagdollPose, buildAgent47 } from '../game/character';
+import {
+  animateCharacterRig,
+  applyRagdollPose,
+  buildAgent47,
+  syncCharacterDismemberment,
+} from '../game/character';
 import {
   applyPlayerAttackHit,
-  applyVanCollisionRagdoll,
   canAimWeapon,
+  createInitialSeveredLimbs,
   createRagdollState,
   findAutoAimHeadTarget,
+  getVehicleWheelWorldPositions,
+  launchRagdoll,
+  resolveVehicleDriveOverAndWheels,
   stepRagdollPhysics,
   supportsAutoAim,
 } from '../game/combatPhysics';
-import { buildOakbridgeWorld, WorldPedestrian } from '../game/world';
+import {
+  CAR_WHEEL_OFFSETS,
+  createVehiclePhysicsState,
+  resolveVehicleCollision,
+  stepDynamicProps,
+  stepVanDrivingPhysics,
+  VAN_WHEEL_OFFSETS,
+} from '../game/worldPhysics';
+import { buildOakbridgeWorld, WorldPatrol, WorldPedestrian } from '../game/world';
 import {
   formatKeyCode,
   generateNpcOrgans,
@@ -329,6 +345,13 @@ export function GameCanvas({
     let smokeTimer = 0;
     let smokeEmitTimer = 0;
     let inGasStationShop = false;
+    const vanPhys = createVehiclePhysicsState();
+    vanPhys.chassisY = world.groundHeightAt(world.playerVan.x, world.playerVan.z, false);
+    let camShake = 0;
+    let vanBumpSoundCooldown = 0;
+    let crashSoundCooldown = 0;
+    let prevPlayerX = playerX;
+    let prevPlayerZ = playerZ;
 
     const showToast = (msg: string) => {
       toastText = msg;
@@ -557,6 +580,11 @@ export function GameCanvas({
             return true;
           }
         }
+        for (const pc of world.parkedCars) {
+          if (Math.hypot(nx - pc.x, nz - pc.z) < 2.15) {
+            return true;
+          }
+        }
       }
       if (!ignoreVan && vanUnderground === isUnderground) {
         const v = world.playerVan;
@@ -573,13 +601,18 @@ export function GameCanvas({
       return false;
     };
 
-    const vanCollidesAt = (vx: number, vz: number, vyaw: number): boolean => {
-      if (!isUnderground && (vx < -144 || vx > 144 || vz < -134 || vz > 136)) return true;
+    const vanCollidesAt = (
+      vx: number,
+      vz: number,
+      vyaw: number,
+      underground = isUnderground,
+    ): boolean => {
+      if (!underground && (vx < -144 || vx > 144 || vz < -134 || vz > 136)) return true;
       const sinY = Math.sin(vyaw);
       const cosY = Math.cos(vyaw);
       const offsets = [-1.45, 0, 1.55];
       const r = 1.18;
-      const colliderList = isUnderground ? world.undergroundColliders : world.surfaceColliders;
+      const colliderList = underground ? world.undergroundColliders : world.surfaceColliders;
       for (const off of offsets) {
         const cx = vx + sinY * off;
         const cz = vz + cosY * off;
@@ -589,21 +622,29 @@ export function GameCanvas({
             return true;
           }
         }
-        if (!isUnderground) {
+        if (!underground) {
           if (world.treeHash.collides(cx, cz, r)) {
             return true;
-          }
-          for (const car of world.trafficCars) {
-            if (Math.hypot(cx - car.x, cz - car.z) < 2.35) {
-              return true;
-            }
           }
         }
       }
       return false;
     };
 
-    const npcCollidesAt = (nx: number, nz: number, ignoreVan = false): boolean => {
+    const carStaticCollidesAt = (cx: number, cz: number): boolean => {
+      if (cx < -144 || cx > 144 || cz < -134 || cz > 136) return true;
+      const r = 1.25;
+      for (let i = 0; i < world.surfaceColliders.length; i++) {
+        const c = world.surfaceColliders[i];
+        if (c.maxY < 0.7) continue;
+        if (cx + r > c.minX && cx - r < c.maxX && cz + r > c.minZ && cz - r < c.maxZ) {
+          return true;
+        }
+      }
+      return world.treeHash.collides(cx, cz, r);
+    };
+
+    const npcCollidesAt = (nx: number, nz: number, ignoreVehicles = false): boolean => {
       if (nx < -144 || nx > 144 || nz < -134 || nz > 136) return true;
       const r = 0.45;
       for (let i = 0; i < world.surfaceColliders.length; i++) {
@@ -616,16 +657,23 @@ export function GameCanvas({
       if (world.treeHash.collides(nx, nz, r)) {
         return true;
       }
-      if (!ignoreVan && !vanUnderground) {
-        const v = world.playerVan;
-        const dx = nx - v.x;
-        const dz = nz - v.z;
-        const cosY = Math.cos(-v.yaw);
-        const sinY = Math.sin(-v.yaw);
-        const lx = dx * cosY - dz * sinY;
-        const lz = dx * sinY + dz * cosY;
-        if (Math.abs(lx) < 1.38 && Math.abs(lz) < 2.68) {
-          return true;
+      if (!ignoreVehicles) {
+        for (const pc of world.parkedCars) {
+          if (Math.hypot(nx - pc.x, nz - pc.z) < 2.05) {
+            return true;
+          }
+        }
+        if (!vanUnderground) {
+          const v = world.playerVan;
+          const dx = nx - v.x;
+          const dz = nz - v.z;
+          const cosY = Math.cos(-v.yaw);
+          const sinY = Math.sin(-v.yaw);
+          const lx = dx * cosY - dz * sinY;
+          const lz = dx * sinY + dz * cosY;
+          if (Math.abs(lx) < 1.38 && Math.abs(lz) < 2.68) {
+            return true;
+          }
         }
       }
       return false;
@@ -924,49 +972,31 @@ export function GameCanvas({
 
         const van = world.playerVan;
 
+        if (vanBumpSoundCooldown > 0) vanBumpSoundCooldown = Math.max(0, vanBumpSoundCooldown - dt);
+        if (crashSoundCooldown > 0) crashSoundCooldown = Math.max(0, crashSoundCooldown - dt);
+        if (camShake > 0) camShake = Math.max(0, camShake - dt * 1.4);
+
         if (punchCooldown > 0) punchCooldown = Math.max(0, punchCooldown - dt);
         if (punchAnimTimer > 0) punchAnimTimer = Math.max(0, punchAnimTimer - dt);
 
         if (inVehicle) {
-          // --- DRIVING THE PLAYER'S BLACK VAN ---
-          const maxFwd = isSprinting ? 14.0 : 10.8;
-          const maxRev = -4.8;
-
-          if (isBraking) {
-            van.speed = THREE.MathUtils.damp(van.speed, 0, 7.5, dt);
-          } else if (Math.abs(moveY) > 0.05) {
-            const accel = moveY > 0 ? 9.8 : 8.2;
-            van.speed = THREE.MathUtils.clamp(van.speed + moveY * accel * dt, maxRev, maxFwd);
-          } else {
-            van.speed = THREE.MathUtils.damp(van.speed, 0, 2.5, dt);
-          }
-
-          const targetSteer = -THREE.MathUtils.clamp(moveX, -1, 1) * 0.54;
-          van.steerAngle = THREE.MathUtils.damp(van.steerAngle, targetSteer, 11, dt);
-
-          const speedFactor = Math.min(1, Math.abs(van.speed) / 2.2);
-          const nextYaw =
-            van.yaw + (van.speed / 2.85) * Math.sin(van.steerAngle) * speedFactor * dt;
-
-          const vx = Math.sin(nextYaw) * van.speed;
-          const vz = Math.cos(nextYaw) * van.speed;
-
-          let moved = false;
-          const candX = van.x + vx * dt;
-          if (!vanCollidesAt(candX, van.z, nextYaw)) {
-            van.x = candX;
-            moved = true;
-          }
-          const candZ = van.z + vz * dt;
-          if (!vanCollidesAt(van.x, candZ, nextYaw)) {
-            van.z = candZ;
-            moved = true;
-          }
-
-          if (!moved && Math.abs(van.speed) > 1.2) {
-            van.speed *= -0.18;
-          } else if (!vanCollidesAt(van.x, van.z, nextYaw)) {
-            van.yaw = nextYaw;
+          // --- DRIVING THE PLAYER'S BLACK VAN (REALISTIC DRIFT, TRACTION & SUSPENSION) ---
+          const { wallCrashIntensity } = stepVanDrivingPhysics(
+            van,
+            vanPhys,
+            moveX,
+            moveY,
+            isSprinting,
+            isBraking,
+            dt,
+            isUnderground,
+            world.groundHeightAt,
+            (vx, vz, vyaw) => vanCollidesAt(vx, vz, vyaw, isUnderground),
+          );
+          if (wallCrashIntensity > 0.16 && crashSoundCooldown <= 0) {
+            soundEngine.playCarCrash(wallCrashIntensity);
+            crashSoundCooldown = 0.24;
+            camShake = Math.max(camShake, wallCrashIntensity * 0.26);
           }
 
           // Check drive-in / drive-out portals at the Open Harbor Container Secret Car Elevator (z = 54)
@@ -979,6 +1009,13 @@ export function GameCanvas({
             van.yaw = -Math.PI / 2;
             van.speed = 0;
             van.steerAngle = 0;
+            vanPhys.vx = 0;
+            vanPhys.vz = 0;
+            vanPhys.angVelY = 0;
+            vanPhys.chassisY = -14;
+            vanPhys.chassisVelY = 0;
+            vanPhys.pitch = 0;
+            vanPhys.roll = 0;
             camYaw = van.yaw;
             soundEngine.playSewerTransition();
             showToast('Geheimer Auto-Fahrstuhl aktiviert — im Schwarzmarkt-Lager unten');
@@ -991,56 +1028,20 @@ export function GameCanvas({
             van.yaw = -Math.PI / 2;
             van.speed = 0;
             van.steerAngle = 0;
+            vanPhys.vx = 0;
+            vanPhys.vz = 0;
+            vanPhys.angVelY = 0;
+            vanPhys.chassisY = 0;
+            vanPhys.chassisVelY = 0;
+            vanPhys.pitch = 0;
+            vanPhys.roll = 0;
             camYaw = van.yaw;
             soundEngine.playSewerTransition();
             showToast('Auto-Fahrstuhl zurück zum offenen Hafen-Container gefahren');
           }
 
-          const vanGroundY = world.groundHeightAt(van.x, van.z, isUnderground);
-          van.mesh.position.set(van.x, vanGroundY, van.z);
-          van.mesh.rotation.y = van.yaw;
-
-          for (const fw of van.frontWheels) {
-            fw.rotation.y = van.steerAngle;
-          }
-          const wheelSpin = (van.speed / 0.42) * dt;
-          for (const wm of van.allWheelMeshes) {
-            wm.rotation.x += wheelSpin;
-          }
-
-          // Van vs Pedestrian Ragdoll Impact (0 damage, flight scales with van speed)
-          if (!vanUnderground && Math.abs(van.speed) >= 1.1) {
-            const cosV = Math.cos(-van.yaw);
-            const sinV = Math.sin(-van.yaw);
-            for (const ped of world.pedestrians) {
-              if (ped.vanImpactCooldown > 0) continue;
-              if (ped.state === 'carried' || ped.state === 'on_table' || ped.state === 'done') {
-                continue;
-              }
-              const pdx = ped.x - van.x;
-              const pdz = ped.z - van.z;
-              const lx = pdx * cosV - pdz * sinV;
-              const lz = pdx * sinV + pdz * cosV;
-              if (Math.abs(lx) < 1.36 && Math.abs(lz) < 2.66) {
-                const hit = applyVanCollisionRagdoll(
-                  ped,
-                  van.x,
-                  van.z,
-                  vx,
-                  vz,
-                  van.speed,
-                  Math.random(),
-                );
-                if (hit) {
-                  ped.vanImpactCooldown = 0.65;
-                  soundEngine.playPunch(true);
-                }
-              }
-            }
-          }
-
           playerX = van.x;
-          playerY = vanGroundY;
+          playerY = vanPhys.chassisY;
           playerZ = van.z;
           playerYaw = van.yaw;
           playerVelY = 0;
@@ -1412,6 +1413,71 @@ export function GameCanvas({
           }
         }
 
+        // Coasting & Suspension Settling when Player is outside the Van
+        if (!inVehicle && !inVanInterior) {
+          const vanMovingOrSettling =
+            Math.hypot(vanPhys.vx, vanPhys.vz) > 0.04 ||
+            Math.abs(vanPhys.chassisVelY) > 0.01 ||
+            Math.abs(vanPhys.pitch) > 0.002 ||
+            Math.abs(vanPhys.roll) > 0.002 ||
+            vanPhys.wheelLift.some((l) => l > 0.002);
+          if (vanMovingOrSettling) {
+            stepVanDrivingPhysics(
+              van,
+              vanPhys,
+              0,
+              0,
+              false,
+              false,
+              dt,
+              vanUnderground,
+              world.groundHeightAt,
+              (vx, vz, vyaw) => vanCollidesAt(vx, vz, vyaw, vanUnderground),
+            );
+          } else {
+            vanPhys.chassisY = world.groundHeightAt(van.x, van.z, vanUnderground);
+          }
+        }
+
+        // Sync Van visual position, 4-wheel suspension travel & spinning wheels
+        van.mesh.position.set(van.x, vanPhys.chassisY, van.z);
+        van.mesh.rotation.y = van.yaw;
+        van.bodyPivot.rotation.set(vanPhys.pitch, 0, vanPhys.roll);
+        for (const fw of van.frontWheels) {
+          fw.rotation.y = van.steerAngle;
+        }
+        const vanWheelSpin = (van.speed / 0.42) * dt;
+        for (const wm of van.allWheelMeshes) {
+          wm.rotation.x += vanWheelSpin;
+        }
+        for (let wi = 0; wi < 4; wi++) {
+          van.allWheelPivots[wi].position.y = 0.42 + vanPhys.wheelLift[wi];
+        }
+
+        // Dynamic Vehicle-to-Vehicle Collisions (Player Van vs Traffic Cars & Parked Cars)
+        if (!vanUnderground && !inVanInterior) {
+          for (const car of world.trafficCars) {
+            const imp = resolveVehicleCollision(van, vanPhys, car, 1350, false);
+            if (imp > 0) {
+              car.stunTimer = Math.max(car.stunTimer, 2.6);
+              car.currentSpeed = car.vx * Math.sin(car.yaw) + car.vz * Math.cos(car.yaw);
+              if (imp > 0.12 && crashSoundCooldown <= 0) {
+                soundEngine.playCarCrash(imp);
+                crashSoundCooldown = 0.22;
+                camShake = Math.max(camShake, imp * 0.28);
+              }
+            }
+          }
+          for (const pc of world.parkedCars) {
+            const imp = resolveVehicleCollision(van, vanPhys, pc, 1450, true);
+            if (imp > 0.12 && crashSoundCooldown <= 0) {
+              soundEngine.playCarCrash(imp * 0.85);
+              crashSoundCooldown = 0.22;
+              camShake = Math.max(camShake, imp * 0.22);
+            }
+          }
+        }
+
         // Animate Surface Props & Sewer Beacons
         world.boatMesh.position.y = 0.05 + Math.sin(elapsed * 1.4) * 0.08;
         world.boatMesh.rotation.z = Math.sin(elapsed * 1.1) * 0.025;
@@ -1420,21 +1486,204 @@ export function GameCanvas({
           b.position.y = 1.45 + Math.sin(elapsed * 3) * 0.12;
         });
 
-        // Update Police Patrols (wall & van collision safe)
-        for (const p of world.patrols) {
-          const wp = p.waypoints[p.currentIdx];
-          const dx = wp.x - p.x;
-          const dz = wp.y - p.z;
-          const dist = Math.hypot(dx, dz);
-          let movedSpeed = 0;
-          if (dist < 0.7) {
-            p.currentIdx = (p.currentIdx + 1) % p.waypoints.length;
-          } else {
-            movedSpeed = moveNpcSafely(p, dx / dist, dz / dist, dt);
+        // Vehicle Drive-Over & GTA 6 Spinning-Wheel Dismemberment Helper
+        const vanWheels = !vanUnderground
+          ? getVehicleWheelWorldPositions(van.x, van.z, van.yaw, van.speed, VAN_WHEEL_OFFSETS)
+          : null;
+
+        // Emit bloody tire marks when Van wheels carry blood
+        if (vanWheels && Math.abs(van.speed) > 0.35) {
+          const stepDist = Math.abs(van.speed) * dt;
+          for (let wi = 0; wi < 4; wi++) {
+            if (vanPhys.wheelBloodTimer[wi] <= 0) continue;
+            vanPhys.wheelBloodStepDist[wi] += stepDist;
+            if (vanPhys.wheelBloodStepDist[wi] >= 0.48) {
+              vanPhys.wheelBloodStepDist[wi] = 0;
+              const w = vanWheels[wi];
+              world.goreSystem.spawnTireBloodMark(
+                w.worldX,
+                world.groundHeightAt(w.worldX, w.worldZ, false),
+                w.worldZ,
+                van.yaw,
+              );
+            }
           }
-          p.rig.root.position.set(p.x, world.groundHeightAt(p.x, p.z, false), p.z);
-          p.rig.root.rotation.y = p.yaw;
-          animateCharacterRig(p.rig, dt, movedSpeed, false, true, false);
+        }
+
+        const applyVehicleToNpc = (
+          npc: WorldPedestrian | WorldPatrol,
+          vx: number,
+          vz: number,
+          vyaw: number,
+          vvx: number,
+          vvz: number,
+          vspeed: number,
+          wheels: ReturnType<typeof getVehicleWheelWorldPositions>,
+          halfW: number,
+          halfL: number,
+          isPlayerVan: boolean,
+        ) => {
+          if (Math.abs(npc.x - vx) > halfL + 2.0 && Math.abs(npc.z - vz) > halfL + 2.0) {
+            return;
+          }
+          const gY = world.groundHeightAt(npc.x, npc.z, false);
+          const res = resolveVehicleDriveOverAndWheels(
+            npc,
+            vx,
+            vz,
+            vyaw,
+            vvx,
+            vvz,
+            vspeed,
+            wheels,
+            halfW,
+            halfL,
+            gY,
+            Math.random(),
+          );
+          if (res.knockedDownNow) {
+            soundEngine.playPunch(true);
+          }
+          if (isPlayerVan && res.wheelLiftIndices.length > 0 && res.suspensionBump > 0.05) {
+            for (const idx of res.wheelLiftIndices) {
+              vanPhys.wheelLift[idx] = Math.max(
+                vanPhys.wheelLift[idx],
+                0.22 * res.suspensionBump,
+              );
+              const off = VAN_WHEEL_OFFSETS[idx];
+              vanPhys.pitchVel += (off.z > 0 ? 1 : -1) * 0.55 * res.suspensionBump;
+              vanPhys.rollVel += (off.x > 0 ? 1 : -1) * 0.55 * res.suspensionBump;
+            }
+            vanPhys.chassisVelY += 0.35 * res.suspensionBump;
+            if (vanBumpSoundCooldown <= 0 && Math.abs(vspeed) > 0.6) {
+              soundEngine.playSuspensionBump(res.suspensionBump);
+              vanBumpSoundCooldown = 0.22;
+            }
+          }
+          if (res.dismemberment) {
+            const ev = res.dismemberment;
+            syncCharacterDismemberment(npc.rig, npc.severedLimbs, npc.state !== 'dismembered');
+            const wGroundY = world.groundHeightAt(ev.wheelX, ev.wheelZ, false);
+            for (const limbId of ev.newlySevered) {
+              world.goreSystem.spawnSeveredLimb(
+                npc.rig.style,
+                limbId,
+                maxAnisotropy,
+                ev.wheelX,
+                wGroundY + 0.22,
+                ev.wheelZ,
+                ev.flingDirX,
+                ev.flingDirZ,
+                ev.wheelSpeed,
+              );
+            }
+            world.goreSystem.spawnBloodBurst(
+              ev.wheelX,
+              wGroundY + 0.12,
+              ev.wheelZ,
+              ev.flingDirX,
+              ev.flingDirZ,
+              ev.wheelSpeed,
+              28,
+            );
+            world.goreSystem.spawnBloodPool(
+              npc.x,
+              world.groundHeightAt(npc.x, npc.z, false),
+              npc.z,
+              1.35,
+            );
+            if (isPlayerVan) {
+              vanPhys.wheelBloodTimer[ev.wheelIndex] = 4.5;
+              camShake = Math.max(camShake, 0.22);
+            }
+            soundEngine.playDismemberment();
+            if (ev.becameDismembered) {
+              npc.respawnTimer = 18;
+              showToast(`${npc.name} von den Rädern zerstückelt!`);
+            }
+          }
+        };
+
+        // Update Police Patrols (walking + ragdoll + wheel dismemberment)
+        for (const p of world.patrols) {
+          if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
+          if (p.vanImpactCooldown > 0) p.vanImpactCooldown = Math.max(0, p.vanImpactCooldown - dt);
+
+          if (vanWheels && !inVanInterior) {
+            applyVehicleToNpc(
+              p,
+              van.x,
+              van.z,
+              van.yaw,
+              vanPhys.vx,
+              vanPhys.vz,
+              van.speed,
+              vanWheels,
+              1.32,
+              2.62,
+              true,
+            );
+          }
+
+          if (p.state === 'walking') {
+            const wp = p.waypoints[p.currentIdx];
+            const dx = wp.x - p.x;
+            const dz = wp.y - p.z;
+            const dist = Math.hypot(dx, dz);
+            let movedSpeed = 0;
+            if (dist < 0.7) {
+              p.currentIdx = (p.currentIdx + 1) % p.waypoints.length;
+            } else {
+              movedSpeed = moveNpcSafely(p, dx / dist, dz / dist, dt);
+            }
+            p.y = world.groundHeightAt(p.x, p.z, false);
+            p.rig.root.visible = true;
+            p.rig.root.position.set(p.x, p.y, p.z);
+            p.rig.root.rotation.set(0, p.yaw, 0);
+            animateCharacterRig(p.rig, dt, movedSpeed, false, true, false);
+          } else if (
+            p.state === 'ragdoll_recover' ||
+            p.state === 'ragdoll_ko' ||
+            p.state === 'getting_up' ||
+            p.state === 'dismembered'
+          ) {
+            const groundY = world.groundHeightAt(p.x, p.z, false);
+            stepRagdollPhysics(p, dt, groundY, (nx, nz) =>
+              npcCollidesAt(nx, nz, p.underVehicleTimer > 0),
+            );
+            p.rig.root.visible = true;
+            p.rig.root.position.set(p.x, p.y, p.z);
+            p.rig.root.rotation.set(p.rotX, p.yaw, p.rotZ);
+            applyRagdollPose(p.rig, p.limbs);
+            syncCharacterDismemberment(p.rig, p.severedLimbs, p.state !== 'dismembered');
+
+            if (p.state === 'dismembered') {
+              p.respawnTimer -= dt;
+              if (p.respawnTimer <= 0) {
+                const startWp = p.waypoints[0];
+                Object.assign(p, createRagdollState(startWp.x, startWp.y, 0));
+                p.currentIdx = 1 % p.waypoints.length;
+                p.hits = 0;
+                p.state = 'walking';
+                p.severedLimbs = createInitialSeveredLimbs();
+                syncCharacterDismemberment(p.rig, p.severedLimbs, true);
+                p.rig.root.visible = true;
+                p.rig.root.rotation.set(0, 0, 0);
+                applyRagdollPose(p.rig, p.limbs);
+              }
+            }
+          } else if (p.state === 'knocked_out') {
+            p.rig.root.visible = true;
+            p.rig.root.position.set(p.x, p.y, p.z);
+            p.rig.root.rotation.set(p.rotX, p.yaw, p.rotZ);
+            applyRagdollPose(p.rig, p.limbs);
+            p.respawnTimer -= dt;
+            if (p.respawnTimer <= 0) {
+              p.state = 'getting_up';
+              p.staysDown = false;
+              p.getUpProgress = 0;
+            }
+          }
         }
 
         // Animate Gas Station Clerks behind the counters
@@ -1443,12 +1692,29 @@ export function GameCanvas({
         }
 
         // Update Street & Gas Station Customer Pedestrians
-        for (const ped of world.pedestrians) {
+        for (let pi = 0; pi < world.pedestrians.length; pi++) {
+          const ped = world.pedestrians[pi];
           if (ped.hitFlash > 0) {
             ped.hitFlash = Math.max(0, ped.hitFlash - dt);
           }
           if (ped.vanImpactCooldown > 0) {
             ped.vanImpactCooldown = Math.max(0, ped.vanImpactCooldown - dt);
+          }
+
+          if (vanWheels && !inVanInterior) {
+            applyVehicleToNpc(
+              ped,
+              van.x,
+              van.z,
+              van.yaw,
+              vanPhys.vx,
+              vanPhys.vz,
+              van.speed,
+              vanWheels,
+              1.32,
+              2.62,
+              true,
+            );
           }
 
           if (ped.state === 'walking') {
@@ -1477,19 +1743,58 @@ export function GameCanvas({
           } else if (
             ped.state === 'ragdoll_recover' ||
             ped.state === 'ragdoll_ko' ||
-            ped.state === 'getting_up'
+            ped.state === 'getting_up' ||
+            ped.state === 'dismembered'
           ) {
             const groundY = world.groundHeightAt(ped.x, ped.z, false);
-            stepRagdollPhysics(ped, dt, groundY, (nx, nz) => npcCollidesAt(nx, nz, true));
+            stepRagdollPhysics(ped, dt, groundY, (nx, nz) =>
+              npcCollidesAt(nx, nz, ped.underVehicleTimer > 0),
+            );
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);
             ped.rig.root.rotation.set(ped.rotX, ped.yaw, ped.rotZ);
             applyRagdollPose(ped.rig, ped.limbs);
+            syncCharacterDismemberment(ped.rig, ped.severedLimbs, ped.state !== 'dismembered');
+
+            // Ragdolling fast NPC bowls into standing NPCs
+            const ragSpd = Math.hypot(ped.vx, ped.vz);
+            if (ragSpd > 3.6 && ped.state !== 'getting_up') {
+              for (let oi = 0; oi < world.pedestrians.length; oi++) {
+                if (oi === pi) continue;
+                const other = world.pedestrians[oi];
+                if (other.state !== 'walking') continue;
+                const odx = other.x - ped.x;
+                const odz = other.z - ped.z;
+                if (Math.hypot(odx, odz) < 0.78) {
+                  launchRagdoll(other, ped.vx, ped.vz, ragSpd * 0.58, 1.8, false, 1.8, Math.random());
+                  ped.vx *= 0.6;
+                  ped.vz *= 0.6;
+                }
+              }
+            }
+
+            if (ped.state === 'dismembered') {
+              ped.respawnTimer -= dt;
+              if (ped.respawnTimer <= 0) {
+                const startWp = ped.waypoints[0];
+                Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
+                ped.currentIdx = 1 % ped.waypoints.length;
+                ped.hits = 0;
+                ped.state = 'walking';
+                ped.organs = generateNpcOrgans();
+                ped.severedLimbs = createInitialSeveredLimbs();
+                syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
+                ped.rig.root.visible = true;
+                ped.rig.root.rotation.set(0, 0, 0);
+                applyRagdollPose(ped.rig, ped.limbs);
+              }
+            }
           } else if (ped.state === 'knocked_out') {
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);
             ped.rig.root.rotation.set(ped.rotX, ped.yaw, ped.rotZ);
             applyRagdollPose(ped.rig, ped.limbs);
+            syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
           } else if (ped.state === 'done') {
             ped.respawnTimer -= dt;
             if (ped.respawnTimer <= 0) {
@@ -1499,6 +1804,8 @@ export function GameCanvas({
               ped.hits = 0;
               ped.state = 'walking';
               ped.organs = generateNpcOrgans();
+              ped.severedLimbs = createInitialSeveredLimbs();
+              syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
               ped.rig.root.visible = true;
               ped.rig.root.rotation.set(0, 0, 0);
               applyRagdollPose(ped.rig, ped.limbs);
@@ -1506,131 +1813,305 @@ export function GameCanvas({
           }
         }
 
-        // Update Moving Traffic Cars on Oakbridge Roads & Bridges
+        // Update Moving Traffic Cars (AI Driving + Realistic Collision Physics + 4-Wheel Suspension + Wheel Dismemberment)
         for (let ci = 0; ci < world.trafficCars.length; ci++) {
           const car = world.trafficCars[ci];
-          const wp = car.waypoints[car.currentIdx];
-          const dx = wp.x - car.x;
-          const dz = wp.y - car.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist < 1.2) {
-            car.currentIdx = (car.currentIdx + 1) % car.waypoints.length;
-          }
+          const prevSpd = car.currentSpeed;
+          const prevYaw = car.yaw;
 
-          const dirX = dist > 0.01 ? dx / dist : Math.sin(car.yaw);
-          const dirZ = dist > 0.01 ? dz / dist : Math.cos(car.yaw);
-          const rightX = -dirZ;
-          const rightZ = dirX;
+          if (car.stunTimer > 0) {
+            car.stunTimer = Math.max(0, car.stunTimer - dt);
+            const candX = car.x + car.vx * dt;
+            if (!carStaticCollidesAt(candX, car.z)) car.x = candX;
+            else car.vx = -car.vx * 0.35;
 
-          if (car.honkCooldown > 0) car.honkCooldown -= dt;
-          if (car.bypassTimer > 0) car.bypassTimer -= dt;
+            const candZ = car.z + car.vz * dt;
+            if (!carStaticCollidesAt(car.x, candZ)) car.z = candZ;
+            else car.vz = -car.vz * 0.35;
 
-          let targetSpd = car.baseSpeed;
-          let hardStop = false;
-          let deadlockedWithOther = false;
+            car.yaw += car.angVelY * dt;
+            const linDamp = Math.exp(-2.6 * dt);
+            car.vx *= linDamp;
+            car.vz *= linDamp;
+            car.angVelY *= Math.exp(-4.8 * dt);
+            car.currentSpeed = car.vx * Math.sin(car.yaw) + car.vz * Math.cos(car.yaw);
 
-          if (!isUnderground && !inVanInterior) {
-            const pdx = playerX - car.x;
-            const pdz = playerZ - car.z;
-            const pFwd = pdx * dirX + pdz * dirZ;
-            const pLat = Math.abs(pdx * rightX + pdz * rightZ);
-            if (pFwd > 0.5 && pFwd < (inVehicle ? 8.2 : 6.2) && pLat < (inVehicle ? 2.5 : 1.9)) {
-              targetSpd = 0;
-              if (pFwd < 4.5) hardStop = true;
-              if (car.honkCooldown <= 0) {
-                car.honkCooldown = 3.5;
-                soundEngine.playHorn();
-              }
-            }
-            if (!inVehicle) {
-              const vdx = van.x - car.x;
-              const vdz = van.z - car.z;
-              const vFwd = vdx * dirX + vdz * dirZ;
-              const vLat = Math.abs(vdx * rightX + vdz * rightZ);
-              if (vFwd > 0.5 && vFwd < 8.4 && vLat < 2.55) {
-                targetSpd = 0;
-                if (vFwd < 5.0) hardStop = true;
-              }
-            }
-          }
-
-          for (let oi = 0; oi < world.trafficCars.length; oi++) {
-            if (oi === ci) continue;
-            const other = world.trafficCars[oi];
-            const odx = other.x - car.x;
-            const odz = other.z - car.z;
-            const oDist = Math.hypot(odx, odz);
-            if (oDist > 10.5) continue;
-
-            const fwdDist = odx * dirX + odz * dirZ;
-            const latDist = Math.abs(odx * rightX + odz * rightZ);
-            const headingDot =
-              dirX * Math.sin(other.yaw) + dirZ * Math.cos(other.yaw);
-            const sameDir = headingDot > 0.55;
-
-            if (sameDir) {
-              if (fwdDist > 0.5 && fwdDist < 9.2 && latDist < 2.2) {
-                if (fwdDist < 5.2) {
-                  targetSpd = 0;
-                  if (fwdDist < 4.4) hardStop = true;
-                } else {
-                  targetSpd = Math.min(targetSpd, Math.max(0, other.currentSpeed * 0.85));
+            // Pile-up momentum with other traffic cars & parked cars while stunned
+            for (let oi = 0; oi < world.trafficCars.length; oi++) {
+              if (oi === ci) continue;
+              const other = world.trafficCars[oi];
+              const odx = other.x - car.x;
+              const odz = other.z - car.z;
+              const oDist = Math.hypot(odx, odz);
+              if (oDist < 2.45 && oDist > 0.001) {
+                const nx = odx / oDist;
+                const nz = odz / oDist;
+                const overlap = (2.45 - oDist) * 0.5;
+                car.x -= nx * overlap;
+                car.z -= nz * overlap;
+                other.x += nx * overlap;
+                other.z += nz * overlap;
+                const relN = (other.vx - car.vx) * nx + (other.vz - car.vz) * nz;
+                if (relN < 0) {
+                  const imp = -relN * 0.7;
+                  car.vx -= imp * nx;
+                  car.vz -= imp * nz;
+                  other.vx += imp * nx;
+                  other.vz += imp * nz;
+                  other.stunTimer = Math.max(other.stunTimer, 1.8);
+                  other.pitchVel -= 0.4;
+                  car.pitchVel += 0.4;
                 }
+              }
+            }
+          } else {
+            const wp = car.waypoints[car.currentIdx];
+            const dx = wp.x - car.x;
+            const dz = wp.y - car.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < 1.2) {
+              car.currentIdx = (car.currentIdx + 1) % car.waypoints.length;
+            }
+
+            const dirX = dist > 0.01 ? dx / dist : Math.sin(car.yaw);
+            const dirZ = dist > 0.01 ? dz / dist : Math.cos(car.yaw);
+            const rightX = -dirZ;
+            const rightZ = dirX;
+
+            if (car.honkCooldown > 0) car.honkCooldown -= dt;
+            if (car.bypassTimer > 0) car.bypassTimer -= dt;
+
+            let targetSpd = car.baseSpeed;
+            let hardStop = false;
+            let deadlockedWithOther = false;
+
+            if (!isUnderground && !inVanInterior) {
+              const pdx = playerX - car.x;
+              const pdz = playerZ - car.z;
+              const pFwd = pdx * dirX + pdz * dirZ;
+              const pLat = Math.abs(pdx * rightX + pdz * rightZ);
+              if (pFwd > 0.5 && pFwd < (inVehicle ? 8.2 : 6.2) && pLat < (inVehicle ? 2.5 : 1.9)) {
+                targetSpd = 0;
+                if (pFwd < 4.5) hardStop = true;
+                if (car.honkCooldown <= 0) {
+                  car.honkCooldown = 3.5;
+                  soundEngine.playHorn();
+                }
+              }
+              if (!inVehicle) {
+                const vdx = van.x - car.x;
+                const vdz = van.z - car.z;
+                const vFwd = vdx * dirX + vdz * dirZ;
+                const vLat = Math.abs(vdx * rightX + vdz * rightZ);
+                if (vFwd > 0.5 && vFwd < 8.4 && vLat < 2.55) {
+                  targetSpd = 0;
+                  if (vFwd < 5.0) hardStop = true;
+                }
+              }
+            }
+
+            for (let oi = 0; oi < world.trafficCars.length; oi++) {
+              if (oi === ci) continue;
+              const other = world.trafficCars[oi];
+              const odx = other.x - car.x;
+              const odz = other.z - car.z;
+              const oDist = Math.hypot(odx, odz);
+              if (oDist > 10.5) continue;
+
+              const fwdDist = odx * dirX + odz * dirZ;
+              const latDist = Math.abs(odx * rightX + odz * rightZ);
+              const headingDot =
+                dirX * Math.sin(other.yaw) + dirZ * Math.cos(other.yaw);
+              const sameDir = headingDot > 0.55;
+
+              if (sameDir) {
+                if (fwdDist > 0.5 && fwdDist < 9.2 && latDist < 2.2) {
+                  if (fwdDist < 5.2) {
+                    targetSpd = 0;
+                    if (fwdDist < 4.4) hardStop = true;
+                  } else {
+                    targetSpd = Math.min(targetSpd, Math.max(0, other.currentSpeed * 0.85));
+                  }
+                }
+              } else {
+                if (car.bypassTimer > 0) {
+                  if (fwdDist > 0.4 && fwdDist < 4.0 && latDist < 1.9) {
+                    targetSpd = 0;
+                    hardStop = true;
+                  }
+                } else if (fwdDist > 0.2 && fwdDist < 8.0 && latDist < 2.65) {
+                  const otherMoving = other.currentSpeed > 1.2;
+                  const shouldYield =
+                    otherMoving || ci > oi || (fwdDist > 3.6 && oDist > 4.8);
+                  if (shouldYield) {
+                    targetSpd = 0;
+                    if (fwdDist < 4.8) hardStop = true;
+                    if (other.currentSpeed < 0.8) deadlockedWithOther = true;
+                  }
+                }
+              }
+            }
+
+            if (targetSpd === 0 && deadlockedWithOther) {
+              car.waitTimer += dt;
+              if (car.waitTimer > 1.2) {
+                car.waitTimer = 0;
+                car.bypassTimer = 2.0;
+                targetSpd = car.baseSpeed;
+                hardStop = false;
               }
             } else {
-              if (car.bypassTimer > 0) {
-                if (fwdDist > 0.4 && fwdDist < 4.0 && latDist < 1.9) {
-                  targetSpd = 0;
-                  hardStop = true;
-                }
-              } else if (fwdDist > 0.2 && fwdDist < 8.0 && latDist < 2.65) {
-                const otherMoving = other.currentSpeed > 1.2;
-                const shouldYield =
-                  otherMoving || ci > oi || (fwdDist > 3.6 && oDist > 4.8);
-                if (shouldYield) {
-                  targetSpd = 0;
-                  if (fwdDist < 4.8) hardStop = true;
-                  if (other.currentSpeed < 0.8) deadlockedWithOther = true;
-                }
-              }
+              car.waitTimer = Math.max(0, car.waitTimer - dt * 2);
             }
+
+            if (hardStop) {
+              car.currentSpeed = 0;
+            } else {
+              car.currentSpeed = THREE.MathUtils.damp(
+                car.currentSpeed,
+                targetSpd,
+                targetSpd === 0 ? 10 : 5,
+                dt,
+              );
+            }
+
+            car.x += dirX * car.currentSpeed * dt;
+            car.z += dirZ * car.currentSpeed * dt;
+            if (dist > 0.2) {
+              car.yaw = dampAngle(car.yaw, Math.atan2(dirX, dirZ), 9, dt);
+            }
+            car.vx = Math.sin(car.yaw) * car.currentSpeed;
+            car.vz = Math.cos(car.yaw) * car.currentSpeed;
+            car.angVelY = (car.yaw - prevYaw) / Math.max(dt, 0.008);
           }
 
-          if (targetSpd === 0 && deadlockedWithOther) {
-            car.waitTimer += dt;
-            if (car.waitTimer > 1.2) {
-              car.waitTimer = 0;
-              car.bypassTimer = 2.0;
-              targetSpd = car.baseSpeed;
-              hardStop = false;
-            }
-          } else {
-            car.waitTimer = Math.max(0, car.waitTimer - dt * 2);
-          }
-
-          if (hardStop) {
-            car.currentSpeed = 0;
-          } else {
-            car.currentSpeed = THREE.MathUtils.damp(
+          // Moving traffic cars can also run over downed/ragdolling NPCs and dismember them!
+          const carSpd = Math.hypot(car.vx, car.vz);
+          if (carSpd >= 0.9) {
+            const carWheels = getVehicleWheelWorldPositions(
+              car.x,
+              car.z,
+              car.yaw,
               car.currentSpeed,
-              targetSpd,
-              targetSpd === 0 ? 10 : 5,
-              dt,
+              CAR_WHEEL_OFFSETS,
             );
+            for (const ped of world.pedestrians) {
+              if (ped.state === 'walking' || ped.state === 'getting_up') continue;
+              applyVehicleToNpc(
+                ped,
+                car.x,
+                car.z,
+                car.yaw,
+                car.vx,
+                car.vz,
+                car.currentSpeed,
+                carWheels,
+                1.14,
+                2.15,
+                false,
+              );
+            }
           }
 
-          car.x += dirX * car.currentSpeed * dt;
-          car.z += dirZ * car.currentSpeed * dt;
-          if (dist > 0.2) {
-            car.yaw = dampAngle(car.yaw, Math.atan2(dirX, dirZ), 9, dt);
-          }
+          // Traffic Car 4-wheel bridge slope + spring-damper chassis suspension
+          const sinC = Math.sin(car.yaw);
+          const cosC = Math.cos(car.yaw);
+          const wY = CAR_WHEEL_OFFSETS.map((off) =>
+            world.groundHeightAt(car.x + off.x * cosC + off.z * sinC, car.z - off.x * sinC + off.z * cosC, false),
+          );
+          const carY = (wY[0] + wY[1] + wY[2] + wY[3]) * 0.25;
+          const slopePitch = ((wY[2] + wY[3]) * 0.5 - (wY[0] + wY[1]) * 0.5) / 2.6;
+          const slopeRoll = ((wY[0] + wY[2]) * 0.5 - (wY[1] + wY[3]) * 0.5) / 2.0;
+          const accelLong = (car.currentSpeed - prevSpd) / Math.max(dt, 0.008);
+          const tgtPitch = slopePitch + THREE.MathUtils.clamp(-accelLong * 0.009, -0.09, 0.09);
+          const tgtRoll = slopeRoll + THREE.MathUtils.clamp(car.currentSpeed * car.angVelY * 0.015, -0.1, 0.1);
+          car.pitchVel += ((tgtPitch - car.pitch) * 65 - car.pitchVel * 8.5) * dt;
+          car.pitch = THREE.MathUtils.clamp(car.pitch + car.pitchVel * dt, -0.28, 0.28);
+          car.rollVel += ((tgtRoll - car.roll) * 65 - car.rollVel * 8.5) * dt;
+          car.roll = THREE.MathUtils.clamp(car.roll + car.rollVel * dt, -0.28, 0.28);
 
-          const carY = world.groundHeightAt(car.x, car.z, false);
           car.mesh.position.set(car.x, carY, car.z);
           car.mesh.rotation.y = car.yaw;
+          car.bodyPivot.rotation.set(car.pitch, 0, car.roll);
           car.wheels.forEach((w) => {
             w.rotation.x += car.currentSpeed * dt * 2.4;
           });
+        }
+
+        // Update Parked Cars (shunt impulse, wall safety & suspension wobble)
+        for (const pc of world.parkedCars) {
+          if (
+            Math.hypot(pc.vx, pc.vz) > 0.02 ||
+            Math.abs(pc.angVelY) > 0.01 ||
+            Math.abs(pc.pitch) > 0.002 ||
+            Math.abs(pc.roll) > 0.002 ||
+            Math.abs(pc.pitchVel) > 0.01 ||
+            Math.abs(pc.rollVel) > 0.01
+          ) {
+            const candX = pc.x + pc.vx * dt;
+            if (!carStaticCollidesAt(candX, pc.z)) pc.x = candX;
+            else pc.vx = -pc.vx * 0.3;
+
+            const candZ = pc.z + pc.vz * dt;
+            if (!carStaticCollidesAt(pc.x, candZ)) pc.z = candZ;
+            else pc.vz = -pc.vz * 0.3;
+
+            pc.yaw += pc.angVelY * dt;
+            const damp = Math.exp(-5.6 * dt);
+            pc.vx *= damp;
+            pc.vz *= damp;
+            pc.angVelY *= damp;
+
+            pc.pitchVel += ((0 - pc.pitch) * 72 - pc.pitchVel * 8.5) * dt;
+            pc.pitch = THREE.MathUtils.clamp(pc.pitch + pc.pitchVel * dt, -0.26, 0.26);
+            pc.rollVel += ((0 - pc.roll) * 72 - pc.rollVel * 8.5) * dt;
+            pc.roll = THREE.MathUtils.clamp(pc.roll + pc.rollVel * dt, -0.26, 0.26);
+
+            const pcY = world.groundHeightAt(pc.x, pc.z, false);
+            pc.mesh.position.set(pc.x, pcY, pc.z);
+            pc.mesh.rotation.y = pc.yaw;
+            pc.bodyPivot.rotation.set(pc.pitch, 0, pc.roll);
+          }
+        }
+
+        // Step Dynamic Small World Objects (Cones, Trash Cans, Crates, Barrels, Hydrants, Patio Tables)
+        const playerVx = (playerX - prevPlayerX) / Math.max(dt, 0.008);
+        const playerVz = (playerZ - prevPlayerZ) / Math.max(dt, 0.008);
+        prevPlayerX = playerX;
+        prevPlayerZ = playerZ;
+
+        stepDynamicProps(
+          world.dynamicProps,
+          dt,
+          world.groundHeightAt,
+          world.surfaceColliders,
+          world.treeHash,
+          van,
+          vanPhys,
+          world.trafficCars,
+          {
+            x: playerX,
+            y: playerY,
+            z: playerZ,
+            vx: playerVx,
+            vz: playerVz,
+            inVehicle,
+            isUnderground,
+          },
+          world.pedestrians,
+          (light) => {
+            if (vanBumpSoundCooldown <= 0) {
+              soundEngine.playPropHit(light);
+              vanBumpSoundCooldown = 0.09;
+            }
+          },
+        );
+
+        // Update Gore System (Severed Limbs, Blood Spray, Ground Pools & Tire Marks)
+        if (!isUnderground && !inVanInterior) {
+          world.goreSystem.update(dt, world.groundHeightAt, (nx, nz) =>
+            npcCollidesAt(nx, nz, true),
+          );
         }
 
         // District Discovery Check (surface & underground)
@@ -1831,13 +2312,14 @@ export function GameCanvas({
               }
             }
             inVehicle = false;
-            van.speed = 0;
             van.steerAngle = 0;
             for (const fw of van.frontWheels) fw.rotation.y = 0;
             setVanHeadlights(false);
             playerX = exitPos[0];
             playerZ = exitPos[1];
             playerY = world.groundHeightAt(playerX, playerZ, isUnderground);
+            prevPlayerX = playerX;
+            prevPlayerZ = playerZ;
             agent47.root.visible = true;
             agent47.root.position.set(playerX, playerY, playerZ);
             soundEngine.playDoorLatch();
@@ -2116,6 +2598,17 @@ export function GameCanvas({
           cameraSnapped = true;
         } else {
           camera.position.lerp(_desiredCamPos, 1 - Math.exp(-(isAiming ? 18 : 14) * dt));
+        }
+        if (camShake > 0.002) {
+          const sx = (Math.random() - 0.5) * camShake * 0.55;
+          const sy = (Math.random() - 0.5) * camShake * 0.45;
+          const sz = (Math.random() - 0.5) * camShake * 0.55;
+          camera.position.x += sx;
+          camera.position.y += sy;
+          camera.position.z += sz;
+          _camTarget.x += sx * 0.5;
+          _camTarget.y += sy * 0.5;
+          _camTarget.z += sz * 0.5;
         }
         camera.lookAt(_camTarget);
       }

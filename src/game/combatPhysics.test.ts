@@ -8,6 +8,8 @@ import {
   craftPistolWithSuppressor,
   createRagdollState,
   findAutoAimHeadTarget,
+  getVehicleWheelWorldPositions,
+  resolveVehicleDriveOverAndWheels,
   stepRagdollPhysics,
   supportsAutoAim,
   type PedCombatTarget,
@@ -240,5 +242,83 @@ test('redesigned Oakbridge landmarks and sewer entrances resolve to matching dis
   assert.equal(getDistrictAt(-24, 84, false).id, 'rustmill');
   assert.equal(getDistrictAt(14, 84, false).id, 'rustmill');
 });
+
+test('driving onto NPCs knocks them under the vehicle and spinning wheels dismember limbs', () => {
+  const wheelOffsets = [
+    { x: -1.08, z: 1.65 },
+    { x: 1.08, z: 1.65 },
+    { x: -1.08, z: -1.45 },
+    { x: 1.08, z: -1.45 },
+  ];
+
+  // 1. Standing NPC inside vehicle footprint at slow speed gets knocked down under chassis
+  const ped = makePed(0, 1.4);
+  const stationaryWheels = getVehicleWheelWorldPositions(0, 0, 0, 0, wheelOffsets);
+  const driveWheels = getVehicleWheelWorldPositions(0, 0, 0, 5.5, wheelOffsets);
+
+  const knockRes = resolveVehicleDriveOverAndWheels(
+    ped,
+    0,
+    0,
+    0,
+    0,
+    5.5,
+    5.5,
+    driveWheels,
+    1.32,
+    2.62,
+    0,
+    0.5,
+  );
+  assert.equal(knockRes.underChassis, true);
+  assert.equal(knockRes.knockedDownNow, true);
+  assert.ok(ped.underVehicleTimer > 0);
+  assert.equal(ped.state, 'ragdoll_ko');
+
+  // 2. Stationary wheel touching a downed NPC triggers suspension bump but NO dismemberment
+  ped.x = -1.08;
+  ped.z = 1.65;
+  const parkRes = resolveVehicleDriveOverAndWheels(
+    ped,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    stationaryWheels,
+    1.32,
+    2.62,
+    0,
+    0.5,
+  );
+  assert.ok(parkRes.wheelLiftIndices.includes(0));
+  assert.ok(parkRes.suspensionBump > 0.5);
+  assert.equal(parkRes.dismemberment, null);
+
+  // 3. Spinning wheel touching the downed NPC severs limbs & triggers dismembered state
+  const disRes = resolveVehicleDriveOverAndWheels(
+    ped,
+    0,
+    0,
+    0,
+    0,
+    7.2,
+    7.2,
+    getVehicleWheelWorldPositions(0, 0, 0, 7.2, wheelOffsets),
+    1.32,
+    2.62,
+    0,
+    0.5,
+  );
+  assert.ok(disRes.dismemberment);
+  assert.ok(disRes.dismemberment.newlySevered.length >= 1);
+  assert.equal(ped.state, 'dismembered');
+  assert.ok(
+    Object.values(ped.severedLimbs).some(Boolean),
+    'At least one limb must be marked severed',
+  );
+});
+
 
 

@@ -364,6 +364,126 @@ class SoundEngine {
     src.start(now);
     src.stop(now + dur);
   }
+
+  playCarCrash(intensity = 0.7) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const str = Math.max(0.2, Math.min(1.0, intensity));
+
+    // Metallic crunch noise
+    const dur = 0.24;
+    const count = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, count, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < count; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / count, 1.8);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(920, now);
+    filter.Q.setValueAtTime(1.2, now);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.22 * str, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + dur);
+
+    // Low chassis thud
+    const osc = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.19);
+    tGain.gain.setValueAtTime(0.24 * str, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(tGain);
+    tGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.21);
+  }
+
+  playPropHit(light = true) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = light ? 'triangle' : 'square';
+    osc.frequency.setValueAtTime(light ? 260 : 145, now);
+    osc.frequency.exponentialRampToValueAtTime(light ? 75 : 48, now + 0.09);
+    gain.gain.setValueAtTime(light ? 0.065 : 0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  playSuspensionBump(strength = 0.6) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(88, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.11);
+    gain.gain.setValueAtTime(0.14 * Math.min(1, strength), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  playDismemberment() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Wet crunch + tire squish
+    const dur = 0.28;
+    const count = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, count, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < count; i++) {
+      const env = Math.pow(1 - i / count, 1.4);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1450, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + dur);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + dur);
+
+    // Bone snap pop
+    const snapOsc = ctx.createOscillator();
+    const snapGain = ctx.createGain();
+    snapOsc.type = 'sawtooth';
+    snapOsc.frequency.setValueAtTime(340, now + 0.02);
+    snapOsc.frequency.exponentialRampToValueAtTime(62, now + 0.14);
+    snapGain.gain.setValueAtTime(0.18, now + 0.02);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    snapOsc.connect(snapGain);
+    snapGain.connect(ctx.destination);
+    snapOsc.start(now + 0.02);
+    snapOsc.stop(now + 0.16);
+  }
 }
 
 export const soundEngine = new SoundEngine();

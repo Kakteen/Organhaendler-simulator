@@ -33,15 +33,25 @@ import {
   RIVER_PATH_POINTS,
 } from './worldLayout';
 
-export interface WorldPatrol {
+import {
+  buildDynamicPropMesh,
+  createDefaultOakbridgeProps,
+  DynamicProp,
+  GoreSystem,
+} from './worldPhysics';
+
+export interface WorldPatrol extends RagdollBody {
   id: string;
+  name: string;
   rig: CharacterRig;
   waypoints: THREE.Vector2[];
   currentIdx: number;
-  x: number;
-  z: number;
-  yaw: number;
   speed: number;
+  state: PedestrianState;
+  hits: number;
+  hitFlash: number;
+  respawnTimer: number;
+  vanImpactCooldown: number;
 }
 
 export interface WorldPedestrian extends RagdollBody {
@@ -64,12 +74,21 @@ export interface WorldPedestrian extends RagdollBody {
 export interface WorldTrafficCar {
   id: string;
   mesh: THREE.Group;
+  bodyPivot: THREE.Group;
   wheels: THREE.Mesh[];
   waypoints: THREE.Vector2[];
   currentIdx: number;
   x: number;
   z: number;
   yaw: number;
+  vx: number;
+  vz: number;
+  angVelY: number;
+  pitch: number;
+  pitchVel: number;
+  roll: number;
+  rollVel: number;
+  stunTimer: number;
   baseSpeed: number;
   currentSpeed: number;
   colorHex: string;
@@ -78,9 +97,28 @@ export interface WorldTrafficCar {
   bypassTimer: number;
 }
 
+export interface WorldParkedCar {
+  id: string;
+  mesh: THREE.Group;
+  bodyPivot: THREE.Group;
+  x: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  angVelY: number;
+  pitch: number;
+  pitchVel: number;
+  roll: number;
+  rollVel: number;
+  isPolice: boolean;
+}
+
 export interface PlayerVanRig {
   mesh: THREE.Group;
+  bodyPivot: THREE.Group;
   frontWheels: THREE.Group[];
+  allWheelPivots: THREE.Group[];
   allWheelMeshes: THREE.Mesh[];
   headlights: THREE.Mesh[];
   x: number;
@@ -108,6 +146,9 @@ export interface BuiltWorld {
   patrols: WorldPatrol[];
   pedestrians: WorldPedestrian[];
   trafficCars: WorldTrafficCar[];
+  parkedCars: WorldParkedCar[];
+  dynamicProps: DynamicProp[];
+  goreSystem: GoreSystem;
   playerVan: PlayerVanRig;
   tableNpcGroup: THREE.Group;
   workbenchPistolGroup: THREE.Group;
@@ -138,6 +179,8 @@ export function buildOakbridgeWorld(
   const patrols: WorldPatrol[] = [];
   const pedestrians: WorldPedestrian[] = [];
   const trafficCars: WorldTrafficCar[] = [];
+  const parkedCars: WorldParkedCar[] = [];
+  const dynamicProps: DynamicProp[] = [];
   const staticInteractables: InteractablePoint[] = [];
   const sewerBeacons: THREE.Mesh[] = [];
 
@@ -1265,7 +1308,7 @@ export function buildOakbridgeWorld(
     surfaceGroup.add(badge, pdBeaconRed, pdBeaconBlue);
   };
 
-  const buildCafe = (cx: number, cz: number, rotY: number, title: string, depth = 8.5, patioDist = 5.0) => {
+  const buildCafe = (cx: number, cz: number, rotY: number, title: string, depth = 8.5) => {
     buildShopBuilding({
       x: cx,
       z: cz,
@@ -1282,23 +1325,6 @@ export function buildOakbridgeWorld(
       stories: 1,
       rotY,
     });
-    // Outdoor patio table & umbrella
-    const patio = new THREE.Group();
-    patio.position.set(cx + Math.sin(rotY) * patioDist, 0, cz + Math.cos(rotY) * patioDist);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.2, 8), darkTrimMat);
-    pole.position.y = 1.1;
-    const tbl = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.75, 0.75, 0.1, 10),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 }),
-    );
-    tbl.position.y = 0.78;
-    const umb = new THREE.Mesh(
-      new THREE.ConeGeometry(1.2, 0.65, 8),
-      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 }),
-    );
-    umb.position.y = 2.2;
-    patio.add(pole, tbl, umb);
-    surfaceGroup.add(patio);
   };
 
   const brickRedMat = new THREE.MeshStandardMaterial({ map: brickRedTex, roughness: 0.84 });
@@ -1310,7 +1336,7 @@ export function buildOakbridgeWorld(
   // =========================================================================
   buildPoliceStation(-10.0, -14.2);
   buildTownHall(16.5, -14.2);
-  buildCafe(-11.0, 10.2, 0, 'CAFÉ OAKBRIDGE', 8.5, 5.2);
+  buildCafe(-11.0, 10.2, 0, 'CAFÉ OAKBRIDGE', 8.5);
   buildShopBuilding({
     x: 16.0,
     z: 10.2,
@@ -1420,7 +1446,7 @@ export function buildOakbridgeWorld(
   // 3. SÜD-HALBINSEL (SÜD-TANKSTELLE & CAFÉ #2 INSIDE THE RIVER LOOP)
   // =========================================================================
   buildGasStation('gas-south', -24.0, 83.75, Math.PI, 'SÜD TANKSTELLE');
-  buildCafe(14.0, 84.2, Math.PI, 'CAFÉ AM FLUSS', 8.0, 4.7);
+  buildCafe(14.0, 84.2, Math.PI, 'CAFÉ AM FLUSS', 8.0);
 
   // =========================================================================
   // 4. OSTHAFEN (WERKSTATT, FISCH LADEN, PIER, KRAN, BOOT & SCHWARZMARKT-LAGER)
@@ -1474,18 +1500,7 @@ export function buildOakbridgeWorld(
     rotY: -Math.PI / 2,
   });
 
-  // Fish crates outside Fisch Laden
-  const fishCrateMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.7 });
-  [
-    [94.2, 7.2],
-    [94.2, 14.2],
-  ].forEach(([fx, fz]) => {
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.85, 1.4), fishCrateMat);
-    crate.position.set(fx, 0.43, fz);
-    crate.castShadow = true;
-    surfaceGroup.add(crate);
-    addSurfaceCollider(fx, fz, 1.2, 1.5, 1.2, 'Fischkiste');
-  });
+  // Dynamic fish crates & street props are spawned in the dynamicProps section below
 
   // Harbor Containers & All Road-Cleared Suburban Houses
   const addContainer = (cx: number, cz: number, colorHex: number, rotY = 0, stackY = 0) => {
@@ -1719,6 +1734,9 @@ export function buildOakbridgeWorld(
     van.position.set(vx, 0, vz);
     van.rotation.y = vyaw;
 
+    const bodyPivot = new THREE.Group();
+    van.add(bodyPivot);
+
     const vanPaint = new THREE.MeshPhysicalMaterial({
       color: 0x101216,
       roughness: 0.28,
@@ -1783,17 +1801,18 @@ export function buildOakbridgeWorld(
       hl.position.set(lx, 0.82, 2.67);
       const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.08), tlMat);
       tl.position.set(lx, 0.96, -2.31);
-      van.add(hl, tl);
+      bodyPivot.add(hl, tl);
       headlights.push(hl);
     });
 
-    // Wheels (front 2 inside steer pivots!)
+    // Wheels (front 2 inside steer pivots, all 4 on root for independent suspension travel!)
     const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 14);
     wheelGeo.rotateZ(Math.PI / 2);
     const hubGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.34, 10);
     hubGeo.rotateZ(Math.PI / 2);
 
     const frontWheels: THREE.Group[] = [];
+    const allWheelPivots: THREE.Group[] = [];
     const allWheelMeshes: THREE.Mesh[] = [];
     const makeWheel = (wx: number, wz: number, isFront: boolean) => {
       const pivot = new THREE.Group();
@@ -1804,6 +1823,7 @@ export function buildOakbridgeWorld(
       tire.add(hub);
       pivot.add(tire);
       van.add(pivot);
+      allWheelPivots.push(pivot);
       allWheelMeshes.push(tire);
       if (isFront) frontWheels.push(pivot);
     };
@@ -1812,12 +1832,24 @@ export function buildOakbridgeWorld(
     makeWheel(-1.08, -1.45, false);
     makeWheel(1.08, -1.45, false);
 
-    van.add(rearCargo, frontCab, hood, windshield, frontBumper, rearBumper, grille, rackL, rackR);
+    bodyPivot.add(
+      rearCargo,
+      frontCab,
+      hood,
+      windshield,
+      frontBumper,
+      rearBumper,
+      grille,
+      rackL,
+      rackR,
+    );
     surfaceGroup.add(van);
 
     return {
       mesh: van,
+      bodyPivot,
       frontWheels,
+      allWheelPivots,
       allWheelMeshes,
       headlights,
       x: vx,
@@ -1835,6 +1867,8 @@ export function buildOakbridgeWorld(
   // =========================================================================
   const buildCarMesh = (colorHex: number, isPolice = false) => {
     const car = new THREE.Group();
+    const bodyPivot = new THREE.Group();
+    car.add(bodyPivot);
     const paint = new THREE.MeshPhysicalMaterial({
       color: colorHex,
       roughness: 0.28,
@@ -1868,7 +1902,7 @@ export function buildOakbridgeWorld(
       hl.position.set(lx, 0.72, 2.11);
       const tl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.08), tailLightMat);
       tl.position.set(lx, 0.74, -2.11);
-      car.add(hl, tl);
+      bodyPivot.add(hl, tl);
     });
 
     if (isPolice) {
@@ -1882,7 +1916,7 @@ export function buildOakbridgeWorld(
         new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 0.9 }),
       );
       barBlue.position.set(0.28, 1.86, -0.15);
-      car.add(barRed, barBlue);
+      bodyPivot.add(barRed, barBlue);
     }
 
     const wheels: THREE.Mesh[] = [];
@@ -1900,10 +1934,11 @@ export function buildOakbridgeWorld(
       wheels.push(w);
     });
 
-    car.add(chassis, cabin, windshield);
-    return { car, wheels };
+    bodyPivot.add(chassis, cabin, windshield);
+    return { car, bodyPivot, wheels };
   };
 
+  let parkedIdx = 0;
   const addParkedCar = (
     cx: number,
     cz: number,
@@ -1911,13 +1946,26 @@ export function buildOakbridgeWorld(
     colorHex: number,
     isPolice = false,
   ) => {
-    const { car } = buildCarMesh(colorHex, isPolice);
+    const { car, bodyPivot } = buildCarMesh(colorHex, isPolice);
     car.position.set(cx, 0, cz);
     car.rotation.y = rotY;
     surfaceGroup.add(car);
-    const w = Math.abs(Math.cos(rotY)) * 2.2 + Math.abs(Math.sin(rotY)) * 4.4;
-    const d = Math.abs(Math.sin(rotY)) * 2.2 + Math.abs(Math.cos(rotY)) * 4.4;
-    addSurfaceCollider(cx, cz, w, d, 2.2, isPolice ? 'Polizeiwagen' : 'Geparktes Auto');
+    parkedCars.push({
+      id: `parked-${parkedIdx++}`,
+      mesh: car,
+      bodyPivot,
+      x: cx,
+      z: cz,
+      yaw: rotY,
+      vx: 0,
+      vz: 0,
+      angVelY: 0,
+      pitch: 0,
+      pitchVel: 0,
+      roll: 0,
+      rollVel: 0,
+      isPolice,
+    });
   };
   // Two Police Cruisers parked beside Oakbridge Polizei-Station
   addParkedCar(-18.5, -17.0, 0.04, 0x1e3a8a, true);
@@ -1939,7 +1987,7 @@ export function buildOakbridgeWorld(
     speed: number,
     isPolice = false,
   ) => {
-    const { car, wheels } = buildCarMesh(colorHex, isPolice);
+    const { car, bodyPivot, wheels } = buildCarMesh(colorHex, isPolice);
     const start = waypoints[startIdx];
     const next = waypoints[(startIdx + 1) % waypoints.length];
     const startYaw = Math.atan2(next.x - start.x, next.y - start.y);
@@ -1949,12 +1997,21 @@ export function buildOakbridgeWorld(
     trafficCars.push({
       id,
       mesh: car,
+      bodyPivot,
       wheels,
       waypoints,
       currentIdx: (startIdx + 1) % waypoints.length,
       x: start.x,
       z: start.y,
       yaw: startYaw,
+      vx: Math.sin(startYaw) * speed,
+      vz: Math.cos(startYaw) * speed,
+      angVelY: 0,
+      pitch: 0,
+      pitchVel: 0,
+      roll: 0,
+      rollVel: 0,
+      stunTimer: 0,
       baseSpeed: speed,
       currentSpeed: speed,
       colorHex: colorCss,
@@ -2154,13 +2211,17 @@ export function buildOakbridgeWorld(
 
     patrols.push({
       id: `cop-${idx}`,
+      name: `Polizist ${idx + 1}`,
       rig,
       waypoints,
       currentIdx: 1,
-      x: start.x,
-      z: start.y,
-      yaw: 0,
+      ...createRagdollState(start.x, start.y, 0),
       speed: 2.8,
+      state: 'walking',
+      hits: 0,
+      hitFlash: 0,
+      respawnTimer: 0,
+      vanImpactCooldown: 0,
     });
   });
 
@@ -2383,6 +2444,43 @@ export function buildOakbridgeWorld(
       organs: generateNpcOrgans(),
     });
   });
+
+  // =========================================================================
+  // DYNAMIC SMALL WORLD OBJECTS (Cones, Trash Cans, Crates, Barrels, Hydrants)
+  // =========================================================================
+  createDefaultOakbridgeProps().forEach((spec, idx) => {
+    const built = buildDynamicPropMesh(spec.kind);
+    const gY = groundHeightAt(spec.x, spec.z, false);
+    const yaw = spec.yaw ?? ((idx * 1.37) % (Math.PI * 2));
+    built.mesh.position.set(spec.x, gY, spec.z);
+    built.mesh.rotation.set(0, yaw, 0);
+    surfaceGroup.add(built.mesh);
+    dynamicProps.push({
+      id: `prop-${idx}`,
+      kind: spec.kind,
+      mesh: built.mesh,
+      x: spec.x,
+      y: gY,
+      z: spec.z,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      rotX: 0,
+      yaw,
+      rotZ: 0,
+      angVelX: 0,
+      angVelY: 0,
+      angVelZ: 0,
+      radius: built.radius,
+      halfHeight: built.halfHeight,
+      mass: built.mass,
+      restitution: built.restitution,
+      sleeping: true,
+      hitCooldown: 0,
+    });
+  });
+
+  const goreSystem = new GoreSystem(surfaceGroup);
 
   // =========================================================================
   // DENSE PROCEDURAL FOREST ON ALL OPEN AREAS (Reduced by 50% twice -> 25%)
@@ -3316,6 +3414,9 @@ export function buildOakbridgeWorld(
     patrols,
     pedestrians,
     trafficCars,
+    parkedCars,
+    dynamicProps,
+    goreSystem,
     playerVan,
     tableNpcGroup,
     workbenchPistolGroup: wbPistol,

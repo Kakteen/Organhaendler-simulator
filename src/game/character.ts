@@ -5,7 +5,7 @@ import {
   createNpcFaceTexture,
 } from './textures';
 
-import type { RagdollLimbAngles } from './combatPhysics';
+import type { LimbId, RagdollLimbAngles, SeveredLimbMap } from './combatPhysics';
 
 export interface CharacterRig {
   root: THREE.Group;
@@ -15,6 +15,9 @@ export interface CharacterRig {
   rightArm: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  contactShadow?: THREE.Mesh;
+  stumps?: Record<LimbId, THREE.Group>;
+  style?: NpcStyle;
   briefcase?: THREE.Group;
   weapons?: Record<string, THREE.Group>;
   pistolSuppressor?: THREE.Object3D;
@@ -647,6 +650,33 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
     head.add(capCrown, visor);
   }
 
+  const makeStump = (sx: number, sy: number, sz: number, radius: number) => {
+    const sg = new THREE.Group();
+    sg.position.set(sx, sy, sz);
+    const meat = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius * 0.92, 0.09, 8),
+      new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.35, metalness: 0.05 }),
+    );
+    const bone = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.36, radius * 0.36, 0.11, 6),
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.5 }),
+    );
+    sg.add(meat, bone);
+    sg.visible = false;
+    bodyPivot.add(sg);
+    return sg;
+  };
+
+  const stumps: Record<LimbId, THREE.Group> = {
+    head: makeStump(0, 1.38, 0, 0.11),
+    leftArm: makeStump(-0.32, 1.24, 0, 0.09),
+    rightArm: makeStump(0.32, 1.24, 0, 0.09),
+    leftLeg: makeStump(-0.14, 0.68, 0, 0.105),
+    rightLeg: makeStump(0.14, 0.68, 0, 0.105),
+  };
+  stumps.leftArm.rotation.z = Math.PI / 2;
+  stumps.rightArm.rotation.z = -Math.PI / 2;
+
   const makeArm = (sx: number) => {
     const g = new THREE.Group();
     g.position.set(sx, 1.3, 0);
@@ -670,8 +700,111 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
     rightArm,
     leftLeg,
     rightLeg,
+    contactShadow,
+    stumps,
+    style,
     walkPhase: Math.random() * Math.PI * 2,
   };
+}
+
+export function syncCharacterDismemberment(
+  rig: CharacterRig,
+  severed: SeveredLimbMap,
+  showShadow = true,
+) {
+  rig.head.visible = !severed.head;
+  rig.leftArm.visible = !severed.leftArm;
+  rig.rightArm.visible = !severed.rightArm;
+  rig.leftLeg.visible = !severed.leftLeg;
+  rig.rightLeg.visible = !severed.rightLeg;
+  if (rig.stumps) {
+    rig.stumps.head.visible = severed.head;
+    rig.stumps.leftArm.visible = severed.leftArm;
+    rig.stumps.rightArm.visible = severed.rightArm;
+    rig.stumps.leftLeg.visible = severed.leftLeg;
+    rig.stumps.rightLeg.visible = severed.rightLeg;
+  }
+  if (rig.contactShadow) {
+    rig.contactShadow.visible = showShadow;
+  }
+}
+
+export function buildSeveredLimbMesh(
+  style: NpcStyle | undefined,
+  limbId: LimbId,
+  anisotropy: number,
+): THREE.Group {
+  const g = new THREE.Group();
+  const s: NpcStyle = style ?? {
+    skinHex: '#f1c7a4',
+    shirtHex: '#0284c7',
+    pantsHex: '#1e293b',
+  };
+  const skinMat = new THREE.MeshStandardMaterial({ color: s.skinHex, roughness: 0.65 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: s.shirtHex, roughness: 0.72 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: s.pantsHex, roughness: 0.78 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.45 });
+  const goreMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.32 });
+  const boneMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.5 });
+
+  if (limbId === 'head') {
+    const faceTex = createNpcFaceTexture(
+      s.skinHex,
+      s.eyeHex ?? '#3b82f6',
+      Boolean(s.hasStache),
+      Boolean(s.hasGlasses),
+      anisotropy,
+    );
+    const faceMat = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.65 });
+    const skull = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.45, 0.45),
+      [skinMat, skinMat, skinMat, goreMat, faceMat, skinMat],
+    );
+    skull.castShadow = true;
+    const neckGore = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.08, 8), goreMat);
+    neckGore.position.y = -0.25;
+    const neckBone = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.1, 6), boneMat);
+    neckBone.position.y = -0.27;
+    g.add(skull, neckGore, neckBone);
+
+    if (s.hairHex) {
+      const hairMat = new THREE.MeshStandardMaterial({ color: s.hairHex, roughness: 0.82 });
+      const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.11, 0.47), hairMat);
+      hairTop.position.y = 0.21;
+      g.add(hairTop);
+    }
+    if (s.hatHex || s.isPolice) {
+      const hatMat = new THREE.MeshStandardMaterial({
+        color: s.isPolice ? 0x1e293b : s.hatHex,
+        roughness: 0.65,
+      });
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.49, 0.13, 0.48), hatMat);
+      cap.position.y = 0.23;
+      g.add(cap);
+    }
+  } else if (limbId === 'leftArm' || limbId === 'rightArm') {
+    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 0.19), shirtMat);
+    sleeve.castShadow = true;
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.13, 0.16), skinMat);
+    hand.position.y = -0.27;
+    const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.05, 8), goreMat);
+    stump.position.y = 0.22;
+    const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.07, 6), boneMat);
+    bone.position.y = 0.24;
+    g.add(sleeve, hand, stump, bone);
+  } else {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.56, 0.24), pantsMat);
+    leg.castShadow = true;
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.3), shoeMat);
+    shoe.position.set(0, -0.33, 0.03);
+    const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 8), goreMat);
+    stump.position.y = 0.29;
+    const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.08, 6), boneMat);
+    bone.position.y = 0.31;
+    g.add(leg, shoe, stump, bone);
+  }
+
+  return g;
 }
 
 export function applyRagdollPose(rig: CharacterRig, limbs: RagdollLimbAngles) {
