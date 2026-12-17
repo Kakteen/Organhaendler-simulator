@@ -20,12 +20,16 @@ export interface RagdollLimbAngles {
   headZ: number;
   leftArmX: number;
   leftArmZ: number;
+  leftElbowX: number;
   rightArmX: number;
   rightArmZ: number;
+  rightElbowX: number;
   leftLegX: number;
   leftLegZ: number;
+  leftKneeX: number;
   rightLegX: number;
   rightLegZ: number;
+  rightKneeX: number;
 }
 
 export type SeveredLimbMap = Record<LimbId, boolean>;
@@ -43,6 +47,11 @@ export interface RagdollBody {
   angVelX: number;
   angVelY: number;
   angVelZ: number;
+  fallPitch: number;
+  fallRoll: number;
+  groundSlopeX: number;
+  groundSlopeZ: number;
+  stumbleTimer: number;
   recoverTimer: number;
   getUpProgress: number;
   staysDown: boolean;
@@ -66,12 +75,16 @@ export function createInitialRagdollLimbs(): RagdollLimbAngles {
     headZ: 0,
     leftArmX: 0,
     leftArmZ: 0,
+    leftElbowX: 0,
     rightArmX: 0,
     rightArmZ: 0,
+    rightElbowX: 0,
     leftLegX: 0,
     leftLegZ: 0,
+    leftKneeX: 0,
     rightLegX: 0,
     rightLegZ: 0,
+    rightKneeX: 0,
   };
 }
 
@@ -179,6 +192,11 @@ export function createRagdollState(x: number, z: number, yaw: number): RagdollBo
     angVelX: 0,
     angVelY: 0,
     angVelZ: 0,
+    fallPitch: -Math.PI * 0.48,
+    fallRoll: 0,
+    groundSlopeX: 0,
+    groundSlopeZ: 0,
+    stumbleTimer: 0,
     recoverTimer: 0,
     getUpProgress: 0,
     staysDown: false,
@@ -191,7 +209,8 @@ export function createRagdollState(x: number, z: number, yaw: number): RagdollBo
 
 /**
  * Triggers a ragdoll impulse in a given horizontal direction (dirX, dirZ)
- * scaled by launchSpeed and vertical lift.
+ * scaled by launchSpeed and vertical lift, computing prone vs supine fall
+ * orientation and articulated elbow/knee whip impulses.
  */
 export function launchRagdoll(
   body: PedCombatTarget,
@@ -212,45 +231,91 @@ export function launchRagdoll(
   body.vy = Math.max(body.vy, verticalSpeed);
   body.y = Math.max(body.y, 0.12);
 
-  // Align yaw roughly opposite or perpendicular to impact so fall looks natural
-  const spinSign = seed >= 0.5 ? 1 : -1;
-  body.angVelX = (4.8 + horizontalSpeed * 0.52) * spinSign;
-  body.angVelY = (horizontalSpeed * 0.55 + 2.4) * (seed >= 0.35 ? 1 : -1);
-  body.angVelZ = (3.8 + horizontalSpeed * 0.48) * -spinSign;
+  // Determine whether force hits back (prone forward tumble) or chest (supine backward tumble)
+  const fwdX = Math.sin(body.yaw);
+  const fwdZ = Math.cos(body.yaw);
+  const impactDot = nx * fwdX + nz * fwdZ;
+  const isProne = impactDot > 0.15;
+  body.fallPitch = isProne ? Math.PI * 0.48 : -Math.PI * 0.48;
+  body.fallRoll = (seed - 0.5) * 0.54;
+  body.stumbleTimer = 0;
+
+  const pitchSign = isProne ? 1 : -1;
+  const sideSign = seed >= 0.5 ? 1 : -1;
+  body.angVelX = (4.6 + horizontalSpeed * 0.52) * pitchSign;
+  body.angVelY = (horizontalSpeed * 0.52 + 2.1) * (seed >= 0.35 ? 1 : -1);
+  body.angVelZ = (3.4 + horizontalSpeed * 0.44) * -sideSign;
 
   body.staysDown = staysDown;
   body.recoverTimer = staysDown ? 0 : recoverDelay;
   body.getUpProgress = 0;
   body.state = staysDown ? 'ragdoll_ko' : 'ragdoll_recover';
 
-  // Fling all joints immediately with real angular velocities on impact
+  // Fling all joints immediately with realistic elbow & knee flexion
   const limbKick = Math.min(1.65, 0.55 + horizontalSpeed * 0.085);
-  body.limbs.torsoPitch = 0.28 * spinSign;
-  body.limbs.torsoRoll = -0.22 * spinSign;
-  body.limbs.leftArmX = -limbKick * 1.15;
-  body.limbs.leftArmZ = -0.9 * limbKick;
-  body.limbs.rightArmX = limbKick * 0.9;
-  body.limbs.rightArmZ = 0.95 * limbKick;
-  body.limbs.leftLegX = limbKick * 0.85;
-  body.limbs.leftLegZ = -0.4;
-  body.limbs.rightLegX = -limbKick * 0.8;
-  body.limbs.rightLegZ = 0.4;
-  body.limbs.headX = -0.52 * spinSign;
-  body.limbs.headZ = 0.38 * spinSign;
+  body.limbs.torsoPitch = 0.32 * pitchSign;
+  body.limbs.torsoRoll = -0.24 * sideSign;
+  body.limbs.leftArmX = -limbKick * 1.1;
+  body.limbs.leftArmZ = -0.85 * limbKick;
+  body.limbs.leftElbowX = -0.75;
+  body.limbs.rightArmX = limbKick * 0.85;
+  body.limbs.rightArmZ = 0.9 * limbKick;
+  body.limbs.rightElbowX = -0.85;
+  body.limbs.leftLegX = limbKick * 0.78;
+  body.limbs.leftLegZ = -0.35;
+  body.limbs.leftKneeX = 0.65;
+  body.limbs.rightLegX = -limbKick * 0.72;
+  body.limbs.rightLegZ = 0.35;
+  body.limbs.rightKneeX = 0.55;
+  body.limbs.headX = -0.54 * pitchSign;
+  body.limbs.headZ = 0.38 * sideSign;
 
   const velKick = Math.min(16, 4.5 + horizontalSpeed * 0.65);
-  body.limbVels.torsoPitch = 3.5 * spinSign;
-  body.limbVels.torsoRoll = -3.2 * spinSign;
+  body.limbVels.torsoPitch = 3.8 * pitchSign;
+  body.limbVels.torsoRoll = -3.4 * sideSign;
   body.limbVels.leftArmX = -velKick * 0.9;
   body.limbVels.leftArmZ = -velKick * 0.6;
+  body.limbVels.leftElbowX = -velKick * 0.55;
   body.limbVels.rightArmX = velKick * 0.85;
   body.limbVels.rightArmZ = velKick * 0.65;
+  body.limbVels.rightElbowX = -velKick * 0.5;
   body.limbVels.leftLegX = velKick * 0.7;
   body.limbVels.leftLegZ = -velKick * 0.35;
+  body.limbVels.leftKneeX = velKick * 0.5;
   body.limbVels.rightLegX = -velKick * 0.7;
   body.limbVels.rightLegZ = velKick * 0.35;
-  body.limbVels.headX = -velKick * 0.45 * spinSign;
-  body.limbVels.headZ = velKick * 0.4 * spinSign;
+  body.limbVels.rightKneeX = velKick * 0.45;
+  body.limbVels.headX = -velKick * 0.48 * pitchSign;
+  body.limbVels.headZ = velKick * 0.4 * sideSign;
+}
+
+/**
+ * Applies physical momentum transfer when a sprinting character bumps into a pedestrian.
+ * Hard sprint impacts bowl the NPC into recoverable ragdoll; lighter bumps trigger a stumble.
+ */
+export function applyNpcShoulderBump(
+  ped: PedCombatTarget,
+  dirX: number,
+  dirZ: number,
+  bumpSpeed: number,
+  seed = 0.5,
+): 'none' | 'stumble' | 'knockdown' {
+  if (ped.state !== 'walking') return 'none';
+  if (bumpSpeed < 4.4) return 'none';
+
+  const len = Math.hypot(dirX, dirZ) || 1;
+  const nx = dirX / len;
+  const nz = dirZ / len;
+
+  if (bumpSpeed >= 7.4) {
+    launchRagdoll(ped, nx, nz, bumpSpeed * 0.62, 1.9, false, 1.75, seed);
+    return 'knockdown';
+  }
+
+  ped.stumbleTimer = 0.52;
+  ped.vx = nx * (bumpSpeed * 0.38);
+  ped.vz = nz * (bumpSpeed * 0.38);
+  return 'stumble';
 }
 
 /**
@@ -441,18 +506,26 @@ export function applySpikedVanImpact(
 }
 
 /**
- * Advances ragdoll physics or stand-up recovery by `dt` seconds.
- * Includes second-order spring-damper limb inertia and ground impact bounce.
+ * Advances ragdoll physics or 2-stage stand-up recovery by `dt` seconds.
+ * Includes second-order spring-damper limb & elbow/knee inertia, directional fall
+ * orientation (prone vs supine), ground impact rotational-to-linear transfer, and 3D slope reaction.
  */
 export function stepRagdollPhysics(
   ped: PedCombatTarget,
   dt: number,
   groundY: number,
   collidesAt: (x: number, z: number) => boolean,
+  slopeX = 0,
+  slopeZ = 0,
 ): void {
   if (ped.underVehicleTimer > 0) {
     ped.underVehicleTimer = Math.max(0, ped.underVehicleTimer - dt);
   }
+  if (ped.stumbleTimer > 0) {
+    ped.stumbleTimer = Math.max(0, ped.stumbleTimer - dt);
+  }
+  ped.groundSlopeX = slopeX;
+  ped.groundSlopeZ = slopeZ;
 
   if (
     ped.state === 'ragdoll_recover' ||
@@ -468,10 +541,11 @@ export function stepRagdollPhysics(
       ped.x = nextX;
     } else {
       ped.vx = -ped.vx * 0.42;
-      ped.angVelY *= -0.7;
+      ped.angVelY *= -0.68;
       ped.angVelZ += (Math.random() - 0.5) * 4.5;
       ped.limbVels.leftArmX += (Math.random() - 0.5) * 8;
       ped.limbVels.rightArmX += (Math.random() - 0.5) * 8;
+      ped.limbVels.leftElbowX -= 5.0;
     }
 
     const nextZ = ped.z + ped.vz * dt;
@@ -479,10 +553,11 @@ export function stepRagdollPhysics(
       ped.z = nextZ;
     } else {
       ped.vz = -ped.vz * 0.42;
-      ped.angVelY *= -0.7;
+      ped.angVelY *= -0.68;
       ped.angVelX += (Math.random() - 0.5) * 4.5;
       ped.limbVels.leftLegX += (Math.random() - 0.5) * 7;
       ped.limbVels.rightLegX += (Math.random() - 0.5) * 7;
+      ped.limbVels.leftKneeX += 4.5;
     }
 
     ped.y += ped.vy * dt;
@@ -491,7 +566,9 @@ export function stepRagdollPhysics(
     ped.rotZ += ped.angVelZ * dt;
 
     const airborne = ped.y > groundY + 0.28;
-    const targetFallX = -Math.PI * 0.48;
+    const isProne = (ped.fallPitch ?? -Math.PI * 0.48) > 0;
+    const targetFallX = (ped.fallPitch ?? -Math.PI * 0.48) + slopeZ * 0.42;
+    const targetFallZ = (ped.fallRoll ?? 0) - slopeX * 0.42;
     const floorRestingY = groundY + (ped.state === 'dismembered' ? 0.19 : 0.25);
 
     const stepJoint = (
@@ -499,80 +576,128 @@ export function stepRagdollPhysics(
       target: number,
       springK: number,
       springDamp: number,
-      clampRange: number,
+      clampMin: number,
+      clampMax = clampMin,
     ) => {
+      const minV = clampMax === clampMin ? -clampMin : clampMin;
+      const maxV = clampMax === clampMin ? clampMin : clampMax;
       const acc = (target - ped.limbs[key]) * springK - ped.limbVels[key] * springDamp;
       ped.limbVels[key] += acc * dt;
       ped.limbs[key] = Math.max(
-        -clampRange,
-        Math.min(clampRange, ped.limbs[key] + ped.limbVels[key] * dt),
+        minV,
+        Math.min(maxV, ped.limbs[key] + ped.limbVels[key] * dt),
       );
     };
 
     if (airborne) {
-      // Multi-joint floppy ragdoll springs driven by velocity, gravity & centrifugal spin
-      const airFlutter = Math.sin((ped.x + ped.z) * 1.35 + ped.rotX * 0.9) * 0.58;
+      const isBracing = ped.state === 'ragdoll_recover';
+      const airFlutter = Math.sin((ped.x + ped.z) * 1.35 + ped.rotX * 0.9) * (isBracing ? 0.42 : 0.65);
       const spinFlail = Math.max(-0.85, Math.min(0.85, ped.angVelY * 0.11));
-      const vertLag = Math.max(-0.9, Math.min(0.9, -ped.vy * 0.08));
+      const vertLag = Math.max(-0.9, Math.min(0.9, -ped.vy * 0.085));
 
       stepJoint('torsoPitch', Math.max(-0.5, Math.min(0.5, ped.angVelX * 0.05)), 24, 4.5, 0.65);
       stepJoint('torsoRoll', Math.max(-0.5, Math.min(0.5, ped.angVelZ * 0.05)), 24, 4.5, 0.65);
-      stepJoint('leftArmX', airFlutter - 0.95 + vertLag, 34, 4.8, 2.1);
-      stepJoint('leftArmZ', -0.75 - Math.abs(spinFlail) * 0.9, 32, 4.6, 1.9);
-      stepJoint('rightArmX', -airFlutter - 0.85 + vertLag, 34, 4.8, 2.1);
-      stepJoint('rightArmZ', 0.75 + Math.abs(spinFlail) * 0.9, 32, 4.6, 1.9);
-      stepJoint('leftLegX', -airFlutter * 0.85 - vertLag * 0.65, 36, 5.2, 1.5);
-      stepJoint('leftLegZ', -0.28 - spinFlail * 0.35, 32, 5.0, 1.1);
-      stepJoint('rightLegX', airFlutter * 0.85 - vertLag * 0.65, 36, 5.2, 1.5);
-      stepJoint('rightLegZ', 0.28 + spinFlail * 0.35, 32, 5.0, 1.1);
-      stepJoint('headX', -ped.angVelX * 0.09 + vertLag * 0.35, 40, 5.5, 0.85);
+      // Euphoria-style defensive arm windmilling vs limp KO flail
+      stepJoint('leftArmX', (isBracing ? -1.15 : -0.75) + airFlutter + vertLag, isBracing ? 38 : 28, 4.6, 2.1);
+      stepJoint('leftArmZ', (isBracing ? -0.95 : -0.65) - Math.abs(spinFlail) * 0.8, 32, 4.6, 1.9);
+      stepJoint('leftElbowX', isBracing ? -1.05 : -0.55 - airFlutter * 0.35, 36, 5.2, -2.1, -0.05);
+      stepJoint('rightArmX', (isBracing ? -1.05 : -0.65) - airFlutter + vertLag, isBracing ? 38 : 28, 4.6, 2.1);
+      stepJoint('rightArmZ', (isBracing ? 0.95 : 0.65) + Math.abs(spinFlail) * 0.8, 32, 4.6, 1.9);
+      stepJoint('rightElbowX', isBracing ? -1.1 : -0.5 + airFlutter * 0.35, 36, 5.2, -2.1, -0.05);
+
+      stepJoint('leftLegX', (isBracing ? -0.35 : -0.1) - airFlutter * 0.7 - vertLag * 0.55, 34, 5.0, 1.5);
+      stepJoint('leftLegZ', -0.26 - spinFlail * 0.35, 30, 5.0, 1.1);
+      stepJoint('leftKneeX', isBracing ? 0.85 : 0.45 + Math.abs(airFlutter) * 0.4, 34, 5.2, 0.05, 2.0);
+      stepJoint('rightLegX', (isBracing ? -0.25 : 0.1) + airFlutter * 0.7 - vertLag * 0.55, 34, 5.0, 1.5);
+      stepJoint('rightLegZ', 0.26 + spinFlail * 0.35, 30, 5.0, 1.1);
+      stepJoint('rightKneeX', isBracing ? 0.72 : 0.4 + Math.abs(airFlutter) * 0.4, 34, 5.2, 0.05, 2.0);
+
+      stepJoint('headX', (isBracing ? 0.25 : -ped.angVelX * 0.09) + vertLag * 0.3, 40, 5.5, 0.85);
       stepJoint('headZ', ped.angVelZ * 0.09, 40, 5.5, 0.85);
     }
 
+    const slopeMag = Math.hypot(slopeX, slopeZ);
     if (ped.y <= floorRestingY) {
       ped.y = floorRestingY;
       if (prevVy < -2.4) {
-        ped.vy = -prevVy * 0.36;
-        ped.angVelX *= 0.56;
-        ped.angVelZ *= 0.56;
-        // Ground slap impulse whips limbs outward on impact bounce
-        ped.limbVels.torsoPitch += 3.0;
-        ped.limbVels.leftArmZ -= 5.0;
-        ped.limbVels.rightArmZ += 5.0;
+        ped.vy = -prevVy * 0.34;
+        // Impact bounce converts rotational spin into tangential skid + limb whip
+        const impactLin = Math.hypot(ped.vx, ped.vz);
+        ped.angVelX = ped.angVelX * 0.52 + (isProne ? 1.2 : -1.2);
+        ped.angVelZ *= 0.54;
+        ped.vx *= 0.86;
+        ped.vz *= 0.86;
+        if (impactLin > 1.0) {
+          ped.limbVels.torsoPitch += isProne ? -3.2 : 3.2;
+        }
+        ped.limbVels.leftArmZ -= 5.2;
+        ped.limbVels.rightArmZ += 5.2;
+        ped.limbVels.leftElbowX -= 4.5;
+        ped.limbVels.rightElbowX -= 4.5;
         ped.limbVels.leftArmX += (Math.random() - 0.5) * 6.5;
         ped.limbVels.rightArmX += (Math.random() - 0.5) * 6.5;
         ped.limbVels.leftLegX += (Math.random() - 0.5) * 4.5;
         ped.limbVels.rightLegX += (Math.random() - 0.5) * 4.5;
-        ped.limbVels.headX += 3.2;
+        ped.limbVels.leftKneeX += 4.2;
+        ped.limbVels.rightKneeX += 4.2;
+        ped.limbVels.headX += isProne ? -3.0 : 3.2;
       } else {
         ped.vy = 0;
       }
 
-      // Ground friction & settling flat on the pavement
-      const damp = Math.exp(-7.2 * dt);
+      // Slope downhill slide force on steep hills (no effect on flat ground)
+      if (slopeMag > 0.24) {
+        ped.vx -= slopeX * 15.5 * dt;
+        ped.vz -= slopeZ * 15.5 * dt;
+      }
+
+      // Ground friction & settling flat on terrain
+      const damp = Math.exp(-7.4 * dt);
       ped.vx *= damp;
       ped.vz *= damp;
       ped.angVelX *= damp;
       ped.angVelY *= damp;
       ped.angVelZ *= damp;
 
-      const settleRate = Math.min(1, dt * 8.5);
+      const settleRate = Math.min(1, dt * 8.8);
       ped.rotX += (targetFallX - ped.rotX) * settleRate;
-      ped.rotZ += (0 - ped.rotZ) * settleRate;
+      ped.rotZ += (targetFallZ - ped.rotZ) * settleRate;
 
-      // Spring-splay limbs naturally onto ground with damped inertia
+      // Asymmetrical resting limb pose depending on prone vs supine landing
+      const rollSign = Math.sign(ped.fallRoll || 1);
       stepJoint('torsoPitch', 0, 32, 8.5, 0.65);
       stepJoint('torsoRoll', 0, 32, 8.5, 0.65);
-      stepJoint('leftArmX', -0.35, 34, 8.0, 2.0);
-      stepJoint('leftArmZ', -0.78, 34, 8.0, 1.8);
-      stepJoint('rightArmX', 0.25, 34, 8.0, 2.0);
-      stepJoint('rightArmZ', 0.82, 34, 8.0, 1.8);
-      stepJoint('leftLegX', 0.14, 34, 8.0, 1.4);
-      stepJoint('leftLegZ', -0.2, 34, 8.0, 1.0);
-      stepJoint('rightLegX', -0.1, 34, 8.0, 1.4);
-      stepJoint('rightLegZ', 0.24, 34, 8.0, 1.0);
-      stepJoint('headX', 0.18, 36, 8.2, 0.8);
-      stepJoint('headZ', 0.22, 36, 8.2, 0.8);
+      if (isProne) {
+        stepJoint('leftArmX', -0.45 * rollSign, 34, 8.2, 2.0);
+        stepJoint('leftArmZ', -0.88, 34, 8.2, 1.8);
+        stepJoint('leftElbowX', -0.78, 34, 8.2, -2.0, -0.05);
+        stepJoint('rightArmX', 0.22 * rollSign, 34, 8.2, 2.0);
+        stepJoint('rightArmZ', 0.92, 34, 8.2, 1.8);
+        stepJoint('rightElbowX', -0.62, 34, 8.2, -2.0, -0.05);
+        stepJoint('leftLegX', -0.14, 34, 8.2, 1.4);
+        stepJoint('leftLegZ', -0.22, 34, 8.2, 1.0);
+        stepJoint('leftKneeX', 0.34, 34, 8.2, 0.0, 1.8);
+        stepJoint('rightLegX', 0.1, 34, 8.2, 1.4);
+        stepJoint('rightLegZ', 0.24, 34, 8.2, 1.0);
+        stepJoint('rightKneeX', 0.18, 34, 8.2, 0.0, 1.8);
+        stepJoint('headX', -0.14, 36, 8.4, 0.8);
+        stepJoint('headZ', 0.42 * rollSign, 36, 8.4, 0.8);
+      } else {
+        stepJoint('leftArmX', -0.35, 34, 8.2, 2.0);
+        stepJoint('leftArmZ', -0.78, 34, 8.2, 1.8);
+        stepJoint('leftElbowX', -0.45, 34, 8.2, -2.0, -0.05);
+        stepJoint('rightArmX', 0.25, 34, 8.2, 2.0);
+        stepJoint('rightArmZ', 0.82, 34, 8.2, 1.8);
+        stepJoint('rightElbowX', -0.58, 34, 8.2, -2.0, -0.05);
+        stepJoint('leftLegX', 0.14, 34, 8.2, 1.4);
+        stepJoint('leftLegZ', -0.2, 34, 8.2, 1.0);
+        stepJoint('leftKneeX', 0.28, 34, 8.2, 0.0, 1.8);
+        stepJoint('rightLegX', -0.1, 34, 8.2, 1.4);
+        stepJoint('rightLegZ', 0.24, 34, 8.2, 1.0);
+        stepJoint('rightKneeX', 0.42, 34, 8.2, 0.0, 1.8);
+        stepJoint('headX', 0.18, 36, 8.4, 0.8);
+        stepJoint('headZ', 0.22 * rollSign, 36, 8.4, 0.8);
+      }
     }
 
     const linearSpeed = Math.hypot(ped.vx, ped.vz);
@@ -580,6 +705,7 @@ export function stepRagdollPhysics(
       ped.y <= floorRestingY + 0.02 &&
       ped.vy === 0 &&
       linearSpeed < 0.35 &&
+      slopeMag <= 0.36 &&
       ped.underVehicleTimer <= 0;
 
     if (settled) {
@@ -589,10 +715,9 @@ export function stepRagdollPhysics(
       ped.angVelY = 0;
       ped.angVelZ = 0;
       ped.rotX = targetFallX;
-      ped.rotZ = 0;
+      ped.rotZ = targetFallZ;
 
       if (ped.state === 'dismembered') {
-        // Stay dismembered on the ground until respawn timer triggers
         return;
       }
 
@@ -610,22 +735,57 @@ export function stepRagdollPhysics(
   }
 
   if (ped.state === 'getting_up') {
-    ped.getUpProgress = Math.min(1, ped.getUpProgress + dt / 0.65);
+    ped.getUpProgress = Math.min(1, ped.getUpProgress + dt / 0.82);
     const t = ped.getUpProgress;
-    const smooth = t * t * (3 - 2 * t);
-    ped.rotX = -Math.PI * 0.48 * (1 - smooth);
-    ped.rotZ = 0;
-    ped.y = groundY + 0.25 * (1 - smooth);
+    const startRotX = ped.fallPitch ?? -Math.PI * 0.48;
+    const startRotZ = ped.fallRoll ?? 0;
 
-    const relax = 1 - smooth;
-    ped.limbs.leftArmZ = -0.75 * relax;
-    ped.limbs.rightArmZ = 0.8 * relax;
-    ped.limbs.leftArmX = -0.35 * relax;
-    ped.limbs.rightArmX = 0.25 * relax;
-    ped.limbs.leftLegZ = -0.18 * relax;
-    ped.limbs.rightLegZ = 0.22 * relax;
-    ped.limbs.headX = 0.18 * relax;
-    ped.limbs.headZ = 0.2 * relax;
+    if (t < 0.45) {
+      // Phase 1: Roll toward knees & push torso up with hands
+      const p1 = t / 0.45;
+      const s1 = p1 * p1 * (3 - 2 * p1);
+      ped.rotX = startRotX * (1 - s1) + 0.36 * s1;
+      ped.rotZ = startRotZ * (1 - s1);
+      ped.y = groundY + 0.25 * (1 - s1) + 0.14 * s1;
+
+      ped.limbs.torsoPitch = 0.26 * s1;
+      ped.limbs.leftArmX = -0.35 * (1 - s1) - 0.92 * s1;
+      ped.limbs.rightArmX = 0.25 * (1 - s1) - 0.85 * s1;
+      ped.limbs.leftArmZ = -0.78 * (1 - s1) - 0.18 * s1;
+      ped.limbs.rightArmZ = 0.82 * (1 - s1) + 0.18 * s1;
+      ped.limbs.leftElbowX = -0.5 * (1 - s1) - 0.9 * s1;
+      ped.limbs.rightElbowX = -0.55 * (1 - s1) - 0.85 * s1;
+      ped.limbs.leftLegX = -0.62 * s1;
+      ped.limbs.rightLegX = -0.45 * s1;
+      ped.limbs.leftKneeX = 0.32 * (1 - s1) + 1.15 * s1;
+      ped.limbs.rightKneeX = 0.32 * (1 - s1) + 0.95 * s1;
+      ped.limbs.headX = -0.18 * s1;
+      ped.limbs.headZ = 0.2 * (1 - s1);
+    } else {
+      // Phase 2: Push up from bent-knee crouch cleanly to upright stance
+      const p2 = (t - 0.45) / 0.55;
+      const s2 = p2 * p2 * (3 - 2 * p2);
+      const r = 1 - s2;
+      ped.rotX = 0.36 * r;
+      ped.rotZ = 0;
+      ped.y = groundY + 0.14 * r;
+
+      ped.limbs.torsoPitch = 0.26 * r;
+      ped.limbs.leftArmX = -0.92 * r;
+      ped.limbs.rightArmX = -0.85 * r;
+      ped.limbs.leftArmZ = -0.18 * r;
+      ped.limbs.rightArmZ = 0.18 * r;
+      ped.limbs.leftElbowX = -0.9 * r;
+      ped.limbs.rightElbowX = -0.85 * r;
+      ped.limbs.leftLegX = -0.62 * r;
+      ped.limbs.rightLegX = -0.45 * r;
+      ped.limbs.leftKneeX = 1.15 * r;
+      ped.limbs.rightKneeX = 0.95 * r;
+      ped.limbs.leftLegZ = -0.12 * r;
+      ped.limbs.rightLegZ = 0.12 * r;
+      ped.limbs.headX = -0.18 * r;
+      ped.limbs.headZ = 0;
+    }
 
     if (ped.getUpProgress >= 1) {
       ped.state = 'walking';
@@ -744,7 +904,10 @@ export function resolveVehicleDriveOverAndWheels(
       const lift = absSpeed > 11.5 ? 2.2 : 0.45;
       launchRagdoll(ped, tx, tz, pushSpeed, lift, true, 0, seed);
       ped.y = groundY + 0.24;
+      ped.fallPitch = -Math.PI * 0.48;
+      ped.fallRoll = 0;
       ped.rotX = -Math.PI * 0.48;
+      ped.rotZ = 0;
       ped.underVehicleTimer = 0.45;
       knockedDownNow = true;
     }

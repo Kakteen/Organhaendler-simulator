@@ -18,6 +18,7 @@ import {
   syncCharacterDismemberment,
 } from '../game/character';
 import {
+  applyNpcShoulderBump,
   applyPlayerAttackHit,
   applySpikedVanImpact,
   applyVanCollisionRagdoll,
@@ -211,11 +212,11 @@ export function GameCanvas({
     scene.environment = envTex;
     pmremGenerator.dispose();
 
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x4b5344, 0.72);
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x4b5344, 0.74);
     hemiLight.position.set(0, 60, 0);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.82);
+    const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.85);
     sunLight.position.set(-70, 72, 145);
     sunLight.castShadow = !isSoftwareGl;
     sunLight.shadow.mapSize.width = 2048;
@@ -432,9 +433,9 @@ export function GameCanvas({
       } else {
         scene.background = surfaceSkyColor.clone();
         scene.fog = surfaceFog;
-        sunLight.intensity = 1.65;
-        hemiLight.intensity = 0.78;
-        rimLight.intensity = 0.48;
+        sunLight.intensity = 1.85;
+        hemiLight.intensity = 0.74;
+        rimLight.intensity = 0.44;
       }
     };
 
@@ -1225,6 +1226,28 @@ export function GameCanvas({
             playerZ = nextZ;
           }
 
+          // Realistic sprint shoulder-bump & knockdown momentum against walking pedestrians
+          if (!isUnderground && moveSpeed > 4.4 && !carriedPed) {
+            for (const ped of world.pedestrians) {
+              if (ped.state !== 'walking' || ped.stumbleTimer > 0) continue;
+              const bdx = ped.x - playerX;
+              const bdz = ped.z - playerZ;
+              const bDist = Math.hypot(bdx, bdz);
+              if (bDist < 0.72) {
+                const outcome = applyNpcShoulderBump(
+                  ped,
+                  vx * 0.75 + bdx * 2.2,
+                  vz * 0.75 + bdz * 2.2,
+                  moveSpeed,
+                  Math.random(),
+                );
+                if (outcome === 'knockdown') {
+                  soundEngine.playPunch(true);
+                }
+              }
+            }
+          }
+
           if (isAiming) {
             playerYaw = dampAngle(playerYaw, camYaw, 20, dt);
           }
@@ -1597,7 +1620,7 @@ export function GameCanvas({
         }
 
         // Animate Surface Props & Sewer Beacons
-        world.boatMesh.position.y = 0.05 + Math.sin(elapsed * 1.4) * 0.08;
+        world.boatMesh.position.y = -0.22 + Math.sin(elapsed * 1.4) * 0.08;
         world.boatMesh.rotation.z = Math.sin(elapsed * 1.1) * 0.025;
         world.sewerBeacons.forEach((b) => {
           b.rotation.y = elapsed * 2.2;
@@ -1843,8 +1866,19 @@ export function GameCanvas({
             p.state === 'dismembered'
           ) {
             const groundY = world.groundHeightAt(p.x, p.z, false);
-            stepRagdollPhysics(p, dt, groundY, (nx, nz) =>
-              npcCollidesAt(nx, nz, p.underVehicleTimer > 0),
+            const slopeX =
+              world.groundHeightAt(p.x + 0.5, p.z, false) -
+              world.groundHeightAt(p.x - 0.5, p.z, false);
+            const slopeZ =
+              world.groundHeightAt(p.x, p.z + 0.5, false) -
+              world.groundHeightAt(p.x, p.z - 0.5, false);
+            stepRagdollPhysics(
+              p,
+              dt,
+              groundY,
+              (nx, nz) => npcCollidesAt(nx, nz, p.underVehicleTimer > 0),
+              slopeX,
+              slopeZ,
             );
             p.rig.root.visible = true;
             p.rig.root.position.set(p.x, p.y, p.z);
@@ -1909,7 +1943,17 @@ export function GameCanvas({
 
           if (ped.state === 'walking') {
             let movedSpeed = 0;
-            if (ped.pauseTimer > 0) {
+            if (ped.stumbleTimer > 0) {
+              ped.stumbleTimer = Math.max(0, ped.stumbleTimer - dt);
+              const candX = ped.x + ped.vx * dt;
+              if (!npcCollidesAt(candX, ped.z)) ped.x = candX;
+              const candZ = ped.z + ped.vz * dt;
+              if (!npcCollidesAt(ped.x, candZ)) ped.z = candZ;
+              const damp = Math.exp(-5.2 * dt);
+              ped.vx *= damp;
+              ped.vz *= damp;
+              movedSpeed = Math.hypot(ped.vx, ped.vz);
+            } else if (ped.pauseTimer > 0) {
               ped.pauseTimer = Math.max(0, ped.pauseTimer - dt);
             } else {
               const wp = ped.waypoints[ped.currentIdx];
@@ -1933,7 +1977,20 @@ export function GameCanvas({
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);
             ped.rig.root.rotation.set(0, ped.yaw, 0);
-            animateCharacterRig(ped.rig, dt, movedSpeed, false, true, false);
+            animateCharacterRig(
+              ped.rig,
+              dt,
+              movedSpeed,
+              false,
+              true,
+              false,
+              0,
+              false,
+              null,
+              false,
+              false,
+              ped.stumbleTimer,
+            );
           } else if (
             ped.state === 'ragdoll_recover' ||
             ped.state === 'ragdoll_ko' ||
@@ -1941,8 +1998,19 @@ export function GameCanvas({
             ped.state === 'dismembered'
           ) {
             const groundY = world.groundHeightAt(ped.x, ped.z, false);
-            stepRagdollPhysics(ped, dt, groundY, (nx, nz) =>
-              npcCollidesAt(nx, nz, ped.underVehicleTimer > 0),
+            const slopeX =
+              world.groundHeightAt(ped.x + 0.5, ped.z, false) -
+              world.groundHeightAt(ped.x - 0.5, ped.z, false);
+            const slopeZ =
+              world.groundHeightAt(ped.x, ped.z + 0.5, false) -
+              world.groundHeightAt(ped.x, ped.z - 0.5, false);
+            stepRagdollPhysics(
+              ped,
+              dt,
+              groundY,
+              (nx, nz) => npcCollidesAt(nx, nz, ped.underVehicleTimer > 0),
+              slopeX,
+              slopeZ,
             );
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);

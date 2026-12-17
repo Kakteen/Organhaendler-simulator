@@ -13,8 +13,12 @@ export interface CharacterRig {
   head: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
+  leftForearm?: THREE.Group;
+  rightForearm?: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  leftShin?: THREE.Group;
+  rightShin?: THREE.Group;
   contactShadow?: THREE.Mesh;
   stumps?: Record<LimbId, THREE.Group>;
   style?: NpcStyle;
@@ -282,27 +286,40 @@ export function buildAgent47(anisotropy: number): CharacterRig {
     legGroup.position.set(sideX, 0.72, 0);
 
     const upperLeg = new THREE.Mesh(
-      new THREE.BoxGeometry(0.25, 0.6, 0.27),
+      new THREE.BoxGeometry(0.25, 0.34, 0.27),
       pantsMat,
     );
-    upperLeg.position.y = -0.3;
+    upperLeg.position.y = -0.17;
     upperLeg.castShadow = true;
     upperLeg.receiveShadow = true;
     legGroup.add(upperLeg);
+
+    const shinGroup = new THREE.Group();
+    shinGroup.position.set(0, -0.34, 0);
+    const lowerLeg = new THREE.Mesh(
+      new THREE.BoxGeometry(0.23, 0.28, 0.25),
+      pantsMat,
+    );
+    lowerLeg.position.y = -0.14;
+    lowerLeg.castShadow = true;
+    lowerLeg.receiveShadow = true;
 
     const shoe = new THREE.Mesh(
       new THREE.BoxGeometry(0.26, 0.13, 0.35),
       shoeMat,
     );
-    shoe.position.set(0, -0.655, 0.04);
+    shoe.position.set(0, -0.315, 0.04);
     shoe.castShadow = true;
-    legGroup.add(shoe);
+    shinGroup.add(lowerLeg, shoe);
+    legGroup.add(shinGroup);
 
-    return legGroup;
+    return { legGroup, shinGroup };
   };
 
-  const leftLeg = createLeg(-0.15);
-  const rightLeg = createLeg(0.15);
+  const leftLegBuilt = createLeg(-0.15);
+  const rightLegBuilt = createLeg(0.15);
+  const leftLeg = leftLegBuilt.legGroup;
+  const rightLeg = rightLegBuilt.legGroup;
   bodyPivot.add(leftLeg, rightLeg);
 
   const torsoGroup = new THREE.Group();
@@ -408,33 +425,44 @@ export function buildAgent47(anisotropy: number): CharacterRig {
     shoulder.castShadow = true;
     armGroup.add(shoulder);
 
-    const sleeve = new THREE.Mesh(
-      new THREE.BoxGeometry(0.2, 0.44, 0.21),
+    const upperSleeve = new THREE.Mesh(
+      new THREE.BoxGeometry(0.2, 0.24, 0.21),
       suitMat,
     );
-    sleeve.position.y = -0.28;
-    sleeve.castShadow = true;
-    armGroup.add(sleeve);
+    upperSleeve.position.y = -0.18;
+    upperSleeve.castShadow = true;
+    armGroup.add(upperSleeve);
+
+    const forearmGroup = new THREE.Group();
+    forearmGroup.position.set(0, -0.3, 0);
+
+    const lowerSleeve = new THREE.Mesh(
+      new THREE.BoxGeometry(0.19, 0.22, 0.2),
+      suitMat,
+    );
+    lowerSleeve.position.y = -0.1;
+    lowerSleeve.castShadow = true;
+    forearmGroup.add(lowerSleeve);
 
     const cuff = new THREE.Mesh(
       new THREE.BoxGeometry(0.18, 0.05, 0.19),
       shirtMat,
     );
-    cuff.position.y = -0.51;
-    armGroup.add(cuff);
+    cuff.position.y = -0.21;
+    forearmGroup.add(cuff);
 
     const hand = new THREE.Mesh(
       new THREE.BoxGeometry(0.17, 0.14, 0.18),
       gloveMat,
     );
-    hand.position.y = -0.59;
+    hand.position.y = -0.29;
     hand.castShadow = true;
-    armGroup.add(hand);
+    forearmGroup.add(hand);
 
     let briefcase: THREE.Group | undefined;
     if (withBriefcase) {
       briefcase = new THREE.Group();
-      briefcase.position.set(0.06, -0.74, 0.04);
+      briefcase.position.set(0.06, -0.44, 0.04);
 
       const caseBody = new THREE.Mesh(
         new THREE.BoxGeometry(0.12, 0.34, 0.46),
@@ -455,17 +483,18 @@ export function buildAgent47(anisotropy: number): CharacterRig {
       briefcase.add(handle);
 
       briefcase.visible = false;
-      armGroup.add(briefcase);
+      forearmGroup.add(briefcase);
     }
 
-    return { armGroup, briefcase };
+    armGroup.add(forearmGroup);
+    return { armGroup, forearmGroup, briefcase };
   };
 
   const left = createArm(0.43, false);
   const right = createArm(-0.43, true);
   bodyPivot.add(left.armGroup, right.armGroup);
 
-  // Attach toggleable weapons to right hand
+  // Attach toggleable weapons to right forearm hand
   const weapons: Record<string, THREE.Group> = {};
   const steelMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.85, roughness: 0.25 });
   const darkGunMat = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.65, roughness: 0.35 });
@@ -473,18 +502,18 @@ export function buildAgent47(anisotropy: number): CharacterRig {
 
   // Bat
   const bat = new THREE.Group();
-  bat.position.set(0, -0.62, 0.1);
+  bat.position.set(0, -0.32, 0.1);
   bat.rotation.x = Math.PI * 0.42;
   const batShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.032, 0.82, 10), woodBatMat);
   batShaft.position.y = 0.32;
   bat.add(batShaft);
   bat.visible = false;
-  right.armGroup.add(bat);
+  right.forearmGroup.add(bat);
   weapons['weapon-bat'] = bat;
 
   // Revolver
   const revolver = new THREE.Group();
-  revolver.position.set(0, -0.66, 0.12);
+  revolver.position.set(0, -0.36, 0.12);
   revolver.rotation.x = Math.PI * 0.5;
   revolver.scale.setScalar(1.28);
   const revGrip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.15, 0.08), woodBatMat);
@@ -503,16 +532,16 @@ export function buildAgent47(anisotropy: number): CharacterRig {
   revBarrel.position.set(0, 0.25, -0.05);
   revolver.add(revGrip, revFrame, revCylinder, revBarrel);
   revolver.visible = false;
-  right.armGroup.add(revolver);
+  right.forearmGroup.add(revolver);
   weapons['weapon-revolver'] = revolver;
 
   // Detailed 9mm Pistol + detachable tactical Suppressor
   const { pistol, suppressor } = buildPistolModel();
-  pistol.position.set(0, -0.67, 0.12);
+  pistol.position.set(0, -0.37, 0.12);
   pistol.rotation.x = Math.PI * 0.5;
   pistol.scale.setScalar(1.42);
   pistol.visible = false;
-  right.armGroup.add(pistol);
+  right.forearmGroup.add(pistol);
   weapons['weapon-pistol'] = pistol;
 
   return {
@@ -521,8 +550,12 @@ export function buildAgent47(anisotropy: number): CharacterRig {
     head,
     leftArm: left.armGroup,
     rightArm: right.armGroup,
+    leftForearm: left.forearmGroup,
+    rightForearm: right.forearmGroup,
     leftLeg,
     rightLeg,
+    leftShin: leftLegBuilt.shinGroup,
+    rightShin: rightLegBuilt.shinGroup,
     briefcase: right.briefcase,
     weapons,
     pistolSuppressor: suppressor,
@@ -580,16 +613,26 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
   const makeLeg = (sx: number) => {
     const g = new THREE.Group();
     g.position.set(sx, 0.7, 0);
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.58, 0.25), pantsMat);
-    leg.position.y = -0.29;
-    leg.castShadow = true;
+    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.25), pantsMat);
+    thigh.position.y = -0.16;
+    thigh.castShadow = true;
+    g.add(thigh);
+
+    const shin = new THREE.Group();
+    shin.position.set(0, -0.32, 0);
+    const calf = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.27, 0.23), pantsMat);
+    calf.position.y = -0.135;
+    calf.castShadow = true;
     const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.12, 0.32), shoeMat);
-    shoe.position.set(0, -0.64, 0.03);
-    g.add(leg, shoe);
-    return g;
+    shoe.position.set(0, -0.32, 0.03);
+    shin.add(calf, shoe);
+    g.add(shin);
+    return { g, shin };
   };
-  const leftLeg = makeLeg(-0.14);
-  const rightLeg = makeLeg(0.14);
+  const leftLegBuilt = makeLeg(-0.14);
+  const rightLegBuilt = makeLeg(0.14);
+  const leftLeg = leftLegBuilt.g;
+  const rightLeg = rightLegBuilt.g;
   bodyPivot.add(leftLeg, rightLeg);
 
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.64, 0.33), shirtMat);
@@ -680,16 +723,26 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
   const makeArm = (sx: number) => {
     const g = new THREE.Group();
     g.position.set(sx, 1.3, 0);
-    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.44, 0.2), shirtMat);
-    sleeve.position.y = -0.24;
-    sleeve.castShadow = true;
+    const upperSleeve = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.24, 0.2), shirtMat);
+    upperSleeve.position.y = -0.14;
+    upperSleeve.castShadow = true;
+    g.add(upperSleeve);
+
+    const forearm = new THREE.Group();
+    forearm.position.set(0, -0.26, 0);
+    const lowerSleeve = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.21, 0.19), shirtMat);
+    lowerSleeve.position.y = -0.1;
+    lowerSleeve.castShadow = true;
     const hand = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.14, 0.17), skinMat);
-    hand.position.y = -0.52;
-    g.add(sleeve, hand);
-    return g;
+    hand.position.y = -0.26;
+    forearm.add(lowerSleeve, hand);
+    g.add(forearm);
+    return { g, forearm };
   };
-  const leftArm = makeArm(-0.4);
-  const rightArm = makeArm(0.4);
+  const leftArmBuilt = makeArm(-0.4);
+  const rightArmBuilt = makeArm(0.4);
+  const leftArm = leftArmBuilt.g;
+  const rightArm = rightArmBuilt.g;
   bodyPivot.add(leftArm, rightArm);
 
   return {
@@ -698,8 +751,12 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
     head,
     leftArm,
     rightArm,
+    leftForearm: leftArmBuilt.forearm,
+    rightForearm: rightArmBuilt.forearm,
     leftLeg,
     rightLeg,
+    leftShin: leftLegBuilt.shin,
+    rightShin: rightLegBuilt.shin,
     contactShadow,
     stumps,
     style,
@@ -815,6 +872,10 @@ export function applyRagdollPose(rig: CharacterRig, limbs: RagdollLimbAngles) {
   rig.rightArm.rotation.set(limbs.rightArmX, 0, limbs.rightArmZ);
   rig.leftLeg.rotation.set(limbs.leftLegX, 0, limbs.leftLegZ);
   rig.rightLeg.rotation.set(limbs.rightLegX, 0, limbs.rightLegZ);
+  if (rig.leftForearm) rig.leftForearm.rotation.set(limbs.leftElbowX ?? 0, 0, 0);
+  if (rig.rightForearm) rig.rightForearm.rotation.set(limbs.rightElbowX ?? 0, 0, 0);
+  if (rig.leftShin) rig.leftShin.rotation.set(limbs.leftKneeX ?? 0, 0, 0);
+  if (rig.rightShin) rig.rightShin.rotation.set(limbs.rightKneeX ?? 0, 0, 0);
 }
 
 export function animateCharacterRig(
@@ -829,6 +890,7 @@ export function animateCharacterRig(
   equippedWeapon: string | null = null,
   pistolSuppressed = false,
   isAiming = false,
+  stumbleTimer = 0,
 ) {
   const moving = speed > 0.25;
   const freq = speed > 6.5 ? 12.5 : 8.5;
@@ -838,42 +900,78 @@ export function animateCharacterRig(
     rig.walkPhase += dt * 2.0;
   }
 
-  const targetBodyY = isCrouch ? -0.26 : 0;
-  const targetLeanX = isCrouch ? 0.22 : speed > 6.5 && !isAiming ? 0.12 : 0;
+  const stumbling = stumbleTimer > 0;
+  const targetBodyY = isCrouch ? -0.26 : stumbling ? -0.08 : 0;
+  const targetLeanX = isCrouch ? 0.22 : stumbling ? 0.3 : speed > 6.5 && !isAiming ? 0.14 : 0;
+  const targetLeanZ = stumbling ? Math.sin(rig.walkPhase * 1.9) * 0.18 : 0;
   rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, targetBodyY, 14, dt);
   rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, targetLeanX, 12, dt);
-  rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 14, dt);
-  rig.head.rotation.x = THREE.MathUtils.damp(rig.head.rotation.x, isAiming ? -0.04 : 0, 14, dt);
+  rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, targetLeanZ, 12, dt);
+  rig.head.rotation.x = THREE.MathUtils.damp(
+    rig.head.rotation.x,
+    isAiming ? -0.04 : stumbling ? 0.22 : 0,
+    14,
+    dt,
+  );
   rig.head.rotation.y = THREE.MathUtils.damp(rig.head.rotation.y, isAiming ? 0.14 : 0, 14, dt);
   rig.head.rotation.z = THREE.MathUtils.damp(rig.head.rotation.z, 0, 14, dt);
-  rig.leftArm.rotation.z = THREE.MathUtils.damp(rig.leftArm.rotation.z, 0, 14, dt);
-  rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, isAiming ? 0.04 : 0, 14, dt);
+  rig.leftArm.rotation.z = THREE.MathUtils.damp(
+    rig.leftArm.rotation.z,
+    stumbling ? -0.38 : 0,
+    14,
+    dt,
+  );
+  rig.rightArm.rotation.z = THREE.MathUtils.damp(
+    rig.rightArm.rotation.z,
+    isAiming ? 0.04 : stumbling ? 0.38 : 0,
+    14,
+    dt,
+  );
   rig.rightArm.rotation.y = THREE.MathUtils.damp(rig.rightArm.rotation.y, isAiming ? 0.1 : 0, 14, dt);
   rig.leftLeg.rotation.z = THREE.MathUtils.damp(rig.leftLeg.rotation.z, 0, 14, dt);
   rig.rightLeg.rotation.z = THREE.MathUtils.damp(rig.rightLeg.rotation.z, 0, 14, dt);
+
+  let targetLeftKnee = isCrouch ? 0.48 : 0;
+  let targetRightKnee = isCrouch ? 0.48 : 0;
+  let targetLeftElbow = isCarrying ? -0.75 : -0.14;
+  let targetRightElbow = isCarrying ? -0.75 : isAiming ? -0.08 : -0.14;
 
   if (!isGrounded) {
     rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0.45, 12, dt);
     rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, -0.35, 12, dt);
     rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, -0.6, 12, dt);
     rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, 0.4, 12, dt);
+    targetLeftKnee = 0.65;
+    targetRightKnee = 0.35;
+    targetLeftElbow = -0.45;
+    targetRightElbow = -0.45;
   } else if (moving) {
     const amp = Math.min(speed / 5.5, 1.15) * (isCrouch ? 0.45 : isAiming ? 0.48 : 0.72);
     const swing = Math.sin(rig.walkPhase) * amp;
+    const armPhase = Math.cos(rig.walkPhase);
     rig.leftLeg.rotation.x = swing;
     rig.rightLeg.rotation.x = -swing;
-    rig.leftArm.rotation.x = isCarrying ? -1.1 : -swing * 0.85;
+    // Realistic knee bend when leg passes forward/upward during stride
+    targetLeftKnee = Math.max(isCrouch ? 0.45 : 0.04, Math.max(0, -armPhase) * 0.68 * (amp / 0.72));
+    targetRightKnee = Math.max(isCrouch ? 0.45 : 0.04, Math.max(0, armPhase) * 0.68 * (amp / 0.72));
+    rig.leftArm.rotation.x = isCarrying ? -1.1 : -swing * 0.82;
     rig.rightArm.rotation.x = isCarrying
       ? -1.1
       : isAiming
         ? -Math.PI * 0.45
         : hasBriefcase
           ? swing * 0.25 + 0.12
-          : swing * 0.85;
-    rig.bodyPivot.position.y += Math.abs(Math.cos(rig.walkPhase)) * (isAiming ? 0.015 : 0.045);
+          : swing * 0.82;
+    if (!isCarrying) {
+      targetLeftElbow = -0.25 - Math.max(0, -swing) * 0.45;
+      if (!isAiming && !hasBriefcase) {
+        targetRightElbow = -0.25 - Math.max(0, swing) * 0.45;
+      }
+    }
+    rig.bodyPivot.position.y += Math.abs(armPhase) * (isAiming ? 0.015 : 0.042);
   } else {
-    rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0, 12, dt);
-    rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, 0, 12, dt);
+    rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, isCrouch ? -0.32 : 0, 12, dt);
+    rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, isCrouch ? -0.32 : 0, 12, dt);
     rig.leftArm.rotation.x = THREE.MathUtils.damp(
       rig.leftArm.rotation.x,
       isCarrying ? -1.15 : Math.sin(rig.walkPhase) * 0.03,
@@ -894,6 +992,19 @@ export function animateCharacterRig(
     );
   }
 
+  if (rig.leftShin) {
+    rig.leftShin.rotation.x = THREE.MathUtils.damp(rig.leftShin.rotation.x, targetLeftKnee, 14, dt);
+  }
+  if (rig.rightShin) {
+    rig.rightShin.rotation.x = THREE.MathUtils.damp(rig.rightShin.rotation.x, targetRightKnee, 14, dt);
+  }
+  if (rig.leftForearm) {
+    rig.leftForearm.rotation.x = THREE.MathUtils.damp(rig.leftForearm.rotation.x, targetLeftElbow, 14, dt);
+  }
+  if (rig.rightForearm) {
+    rig.rightForearm.rotation.x = THREE.MathUtils.damp(rig.rightForearm.rotation.x, targetRightElbow, 14, dt);
+  }
+
   if (punchProgress > 0) {
     const punchArc = Math.sin(punchProgress * Math.PI);
     if (isAiming) {
@@ -902,12 +1013,13 @@ export function animateCharacterRig(
       rig.bodyPivot.rotation.y = -0.14;
     } else {
       rig.rightArm.rotation.x = -1.75 * punchArc;
+      if (rig.rightForearm) rig.rightForearm.rotation.x = -0.25 * punchArc;
       rig.bodyPivot.rotation.y = -0.35 * punchArc;
     }
   } else {
     rig.bodyPivot.rotation.y = THREE.MathUtils.damp(
       rig.bodyPivot.rotation.y,
-      isAiming ? -0.14 : 0,
+      isAiming ? -0.14 : moving ? Math.sin(rig.walkPhase) * 0.05 : 0,
       14,
       dt,
     );

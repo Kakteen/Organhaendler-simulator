@@ -469,6 +469,72 @@ export function createWoodTexture(
   return configureTexture(c, anisotropy, rx, ry);
 }
 
+export function createBarkTexture(
+  baseHex = '#523824',
+  anisotropy = 4,
+  rx = 1,
+  ry = 2,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const col = new THREE.Color(baseHex);
+  ctx.fillStyle = `#${col.getHexString()}`;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Vertical bark ridges & deep fissures
+  for (let i = 0; i < 64; i++) {
+    const x = (i * 23) % 256;
+    const w = 3 + (i % 5) * 2;
+    const shade = ((i * 19) % 13 - 6) * 0.015;
+    const ridge = col.clone().offsetHSL(0, 0, shade);
+    ctx.fillStyle = `#${ridge.getHexString()}`;
+    ctx.fillRect(x, 0, w, 256);
+  }
+  for (let i = 0; i < 42; i++) {
+    const x = (i * 37 + 11) % 256;
+    const y = (i * 59) % 256;
+    ctx.fillStyle = 'rgba(18, 10, 4, 0.36)';
+    ctx.fillRect(x, y, 2 + (i % 3), 24 + (i % 5) * 14);
+  }
+  return configureTexture(c, anisotropy, rx, ry);
+}
+
+export function createStoneTexture(
+  baseHex = '#6b7280',
+  anisotropy = 4,
+  rx = 2,
+  ry = 2,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const col = new THREE.Color(baseHex);
+  ctx.fillStyle = `#${col.getHexString()}`;
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 180; i++) {
+    const x = (i * 71) % 256;
+    const y = (i * 113) % 256;
+    const r = 6 + (i % 9) * 3;
+    const shade = ((i * 29) % 15 - 7) * 0.014;
+    const stone = col.clone().offsetHSL(0, 0, shade);
+    ctx.fillStyle = `#${stone.getHexString()}`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * 0.65, (i % 6) * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 1600; i++) {
+    const x = (i * 97) % 256;
+    const y = (i * 163) % 256;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.07)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  return configureTexture(c, anisotropy, rx, ry);
+}
+
 export function createLicensePlateTexture(
   plateText: string,
   anisotropy: number,

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyNpcShoulderBump,
   applyPlayerAttackHit,
   applySpikedVanImpact,
   applyVanCollisionRagdoll,
@@ -13,6 +14,7 @@ import {
   getVehicleWheelWorldPositions,
   isBodyDismembered,
   isShopWorkerAvailable,
+  launchRagdoll,
   resolveVehicleDriveOverAndWheels,
   SEVERED_LIMB_LIFETIME_SEC,
   SHOP_WORKER_RESPAWN_SEC,
@@ -420,5 +422,58 @@ test('shop workers (gas station clerks and KFZ-Meister) can be killed and respaw
   assert.equal(worker.z, -42.5);
   assert.equal(worker.yaw, Math.PI / 2);
   assert.equal(isBodyDismembered(worker.severedLimbs), false);
+});
+
+test('NPC physics handle directional prone/supine falls, elbow/knee push-up recovery, slope sliding, and shoulder bumps', () => {
+  // 1. Impact along NPC forward direction -> prone tumble (fallPitch > 0); opposite -> supine (fallPitch < 0)
+  const pronePed = makePed(0, 0);
+  pronePed.yaw = 0; // facing +Z
+  launchRagdoll(pronePed, 0, 1, 6.0, 2.5, false, 1.5, 0.5);
+  assert.ok(pronePed.fallPitch > 0, 'Hit from behind should pitch forward into prone pose');
+
+  const supinePed = makePed(0, 0);
+  supinePed.yaw = 0; // facing +Z
+  launchRagdoll(supinePed, 0, -1, 6.0, 2.5, false, 1.5, 0.5);
+  assert.ok(supinePed.fallPitch < 0, 'Hit from front should pitch backward into supine pose');
+
+  // 2. Stand-up cycle passes through getting_up with non-zero elbow/knee push-up articulation before walking
+  let sawPushUpFlexion = false;
+  for (let i = 0; i < 300; i++) {
+    stepRagdollPhysics(pronePed, 0.02, 0, () => false);
+    if (
+      pronePed.state === 'getting_up' &&
+      (Math.abs(pronePed.limbs.leftElbowX) > 0.2 || Math.abs(pronePed.limbs.rightKneeX) > 0.2)
+    ) {
+      sawPushUpFlexion = true;
+    }
+    if (pronePed.state === 'walking') break;
+  }
+  assert.equal(sawPushUpFlexion, true, 'Expected articulated elbow/knee flexion during stand-up');
+  assert.equal(pronePed.state, 'walking');
+  assert.equal(pronePed.limbs.leftElbowX, 0);
+  assert.equal(pronePed.limbs.rightKneeX, 0);
+
+  // 3. Steep slope causes downhill sliding even after initial impact settles
+  const slopePed = makePed(0, 0);
+  slopePed.state = 'ragdoll_ko';
+  slopePed.staysDown = true;
+  slopePed.y = 0;
+  for (let i = 0; i < 20; i++) {
+    stepRagdollPhysics(slopePed, 0.03, 0, () => false, 0.55, 0);
+  }
+  assert.ok(slopePed.x < -0.05, 'Ragdoll on a +X ascending slope should slide downhill toward -X');
+
+  // 4. Player shoulder bump produces stumble at moderate jog and recoverable knockdown at full sprint
+  const walkPed = makePed(5, 5);
+  assert.equal(applyNpcShoulderBump(walkPed, 1, 0, 3.5), 'none');
+  assert.equal(applyNpcShoulderBump(walkPed, 1, 0, 5.6), 'stumble');
+  assert.ok(walkPed.stumbleTimer > 0.3);
+  assert.equal(walkPed.state, 'walking');
+  assert.equal(walkPed.hits, 0);
+
+  const sprintPed = makePed(8, 8);
+  assert.equal(applyNpcShoulderBump(sprintPed, 0, 1, 9.2, 0.4), 'knockdown');
+  assert.equal(sprintPed.state, 'ragdoll_recover');
+  assert.equal(sprintPed.hits, 0, 'Sprint shoulder bump must deal zero health/hit damage');
 });
 
