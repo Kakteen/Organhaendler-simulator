@@ -33,6 +33,7 @@ import {
   resolveVehicleDriveOverAndWheels,
   type SeveredLimbMap,
   SHOP_WORKER_RESPAWN_SEC,
+  stepNpcVerticalGravity,
   stepRagdollPhysics,
   stepShopWorkerRespawn,
   supportsAutoAim,
@@ -259,7 +260,7 @@ export function GameCanvas({
     titleVanHeadlight.target.position.set(-8.5, 0, -33.2);
     titleNightGroup.add(titleVanHeadlight, titleVanHeadlight.target);
 
-    const titleVanRim = new THREE.PointLight(0x60a5fa, 9, 14, 1.4);
+    const titleVanRim = new THREE.PointLight(0x60a5fa, 14, 18, 1.35);
     titleVanRim.position.set(1.8, 3.2, -23.5);
     titleNightGroup.add(titleVanRim);
 
@@ -402,6 +403,7 @@ export function GameCanvas({
     let camShake = 0;
     let vanBumpSoundCooldown = 0;
     let crashSoundCooldown = 0;
+    let bodyImpactSoundCooldown = 0;
     let prevPlayerX = playerX;
     let prevPlayerZ = playerZ;
 
@@ -421,18 +423,21 @@ export function GameCanvas({
       if (layer === 'underground') {
         scene.background = sewerBgColor.clone();
         scene.fog = sewerFog;
+        world.skyDome.visible = false;
         sunLight.intensity = 0.1;
         hemiLight.intensity = 0.35;
         rimLight.intensity = 0.08;
       } else if (layer === 'van_interior') {
         scene.background = vanBgColor.clone();
         scene.fog = null;
+        world.skyDome.visible = false;
         sunLight.intensity = 0.05;
         hemiLight.intensity = 0.45;
         rimLight.intensity = 0.05;
       } else {
         scene.background = surfaceSkyColor.clone();
         scene.fog = surfaceFog;
+        world.skyDome.visible = true;
         sunLight.intensity = 1.85;
         hemiLight.intensity = 0.74;
         rimLight.intensity = 0.44;
@@ -799,16 +804,19 @@ export function GameCanvas({
       if (titleModeRef.current) {
         if (!wasTitleMode) {
           wasTitleMode = true;
+          soundEngine.updateVehicleAudio(false, 0, 0, false);
+          soundEngine.updateAmbientAudio(false, false, false);
           scene.background = nightSkyColor.clone();
           scene.fog = nightFog;
+          world.skyDome.visible = false;
           sunLight.color.setHex(0x93c5fd);
-          sunLight.intensity = 0.28;
+          sunLight.intensity = 0.42;
           sunLight.position.set(-40, 55, -60);
           sunLight.target.position.set(2, 0, -24);
           sunLight.target.updateMatrixWorld();
-          hemiLight.intensity = 0.26;
-          rimLight.intensity = 0.48;
-          renderer.toneMappingExposure = 0.94;
+          hemiLight.intensity = 0.36;
+          rimLight.intensity = 0.56;
+          renderer.toneMappingExposure = 1.04;
           titleNightGroup.visible = true;
           agent47.root.visible = false;
 
@@ -1019,7 +1027,11 @@ export function GameCanvas({
         return closestPed ? { ped: closestPed, isHeadshot: closestIsHeadshot } : null;
       };
 
-      if (!pausedRef.current) {
+      if (pausedRef.current) {
+        soundEngine.updateVehicleAudio(false, 0, 0, true);
+        soundEngine.updateAmbientAudio(false, isUnderground, true);
+      } else {
+        soundEngine.updateAmbientAudio(true, isUnderground && !inVanInterior, false);
         let kbX = 0;
         let kbY = 0;
         if (keys[kb.forward] || keys['ArrowUp']) kbY += 1;
@@ -1092,6 +1104,7 @@ export function GameCanvas({
 
         if (vanBumpSoundCooldown > 0) vanBumpSoundCooldown = Math.max(0, vanBumpSoundCooldown - dt);
         if (crashSoundCooldown > 0) crashSoundCooldown = Math.max(0, crashSoundCooldown - dt);
+        if (bodyImpactSoundCooldown > 0) bodyImpactSoundCooldown = Math.max(0, bodyImpactSoundCooldown - dt);
         if (camShake > 0) camShake = Math.max(0, camShake - dt * 1.4);
 
         if (punchCooldown > 0) punchCooldown = Math.max(0, punchCooldown - dt);
@@ -1172,6 +1185,18 @@ export function GameCanvas({
               camYaw = dampAngle(camYaw, van.yaw, 4.2, dt);
             }
           }
+          const vanLatSlip = Math.abs(
+            vanPhys.vx * Math.cos(van.yaw) - vanPhys.vz * Math.sin(van.yaw),
+          );
+          soundEngine.updateVehicleAudio(
+            true,
+            Math.abs(van.speed),
+            moveY,
+            pausedRef.current,
+            vanLatSlip,
+            isUnderground,
+            isBraking,
+          );
         } else if (inVanInterior) {
           // --- FIRST-PERSON MOVEMENT INSIDE VAN REAR ---
           _fwd.set(Math.sin(camYaw), 0, Math.cos(camYaw));
@@ -1284,9 +1309,14 @@ export function GameCanvas({
           playerVelY -= 22 * dt;
           playerY += playerVelY * dt;
           if (playerY <= groundH) {
+            if (!isGrounded && playerVelY < -3.2) {
+              soundEngine.playLand(Math.min(1, Math.abs(playerVelY) / 11));
+            }
             playerY = groundH;
             playerVelY = 0;
             isGrounded = true;
+          } else if (playerY > groundH + 0.25) {
+            isGrounded = false;
           }
 
           // Auto-Aim Head-Lock & Crosshair sight check while aiming
@@ -1555,6 +1585,9 @@ export function GameCanvas({
         }
 
         // Coasting & Suspension Settling when Player is outside the Van
+        if (!inVehicle) {
+          soundEngine.updateVehicleAudio(false, 0, 0, pausedRef.current);
+        }
         if (!inVehicle && !inVanInterior) {
           const vanMovingOrSettling =
             Math.hypot(vanPhys.vx, vanPhys.vz) > 0.04 ||
@@ -1854,11 +1887,20 @@ export function GameCanvas({
             } else {
               movedSpeed = moveNpcSafely(p, dx / dist, dz / dist, dt);
             }
-            p.y = world.groundHeightAt(p.x, p.z, false);
+            const gRes = stepNpcVerticalGravity(
+              p,
+              dt,
+              world.groundHeightAt(p.x, p.z, false),
+              Math.random(),
+            );
+            if (gRes.landed && bodyImpactSoundCooldown <= 0) {
+              soundEngine.playBodyImpact(Math.min(1, gRes.impactSpeed / 8));
+              bodyImpactSoundCooldown = 0.08;
+            }
             p.rig.root.visible = true;
             p.rig.root.position.set(p.x, p.y, p.z);
             p.rig.root.rotation.set(0, p.yaw, 0);
-            animateCharacterRig(p.rig, dt, movedSpeed, false, true, false);
+            animateCharacterRig(p.rig, dt, movedSpeed, false, gRes.grounded, false);
           } else if (
             p.state === 'ragdoll_recover' ||
             p.state === 'ragdoll_ko' ||
@@ -1879,6 +1921,12 @@ export function GameCanvas({
               (nx, nz) => npcCollidesAt(nx, nz, p.underVehicleTimer > 0),
               slopeX,
               slopeZ,
+              (impactSpd) => {
+                if (bodyImpactSoundCooldown <= 0) {
+                  soundEngine.playBodyImpact(Math.min(1, impactSpd / 8));
+                  bodyImpactSoundCooldown = 0.08;
+                }
+              },
             );
             p.rig.root.visible = true;
             p.rig.root.position.set(p.x, p.y, p.z);
@@ -1902,6 +1950,7 @@ export function GameCanvas({
               }
             }
           } else if (p.state === 'knocked_out') {
+            stepNpcVerticalGravity(p, dt, world.groundHeightAt(p.x, p.z, false), Math.random());
             p.rig.root.visible = true;
             p.rig.root.position.set(p.x, p.y, p.z);
             p.rig.root.rotation.set(p.rotX, p.yaw, p.rotZ);
@@ -1973,7 +2022,16 @@ export function GameCanvas({
             if (ped.isShopWorker && movedSpeed === 0 && ped.spawnYaw !== undefined) {
               ped.yaw = dampAngle(ped.yaw, ped.spawnYaw, 8, dt);
             }
-            ped.y = world.groundHeightAt(ped.x, ped.z, false);
+            const gRes = stepNpcVerticalGravity(
+              ped,
+              dt,
+              world.groundHeightAt(ped.x, ped.z, false),
+              Math.random(),
+            );
+            if (gRes.landed && bodyImpactSoundCooldown <= 0) {
+              soundEngine.playBodyImpact(Math.min(1, gRes.impactSpeed / 8));
+              bodyImpactSoundCooldown = 0.08;
+            }
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);
             ped.rig.root.rotation.set(0, ped.yaw, 0);
@@ -1982,7 +2040,7 @@ export function GameCanvas({
               dt,
               movedSpeed,
               false,
-              true,
+              gRes.grounded,
               false,
               0,
               false,
@@ -2011,6 +2069,12 @@ export function GameCanvas({
               (nx, nz) => npcCollidesAt(nx, nz, ped.underVehicleTimer > 0),
               slopeX,
               slopeZ,
+              (impactSpd) => {
+                if (bodyImpactSoundCooldown <= 0) {
+                  soundEngine.playBodyImpact(Math.min(1, impactSpd / 8));
+                  bodyImpactSoundCooldown = 0.08;
+                }
+              },
             );
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);
@@ -2028,7 +2092,7 @@ export function GameCanvas({
                 const odx = other.x - ped.x;
                 const odz = other.z - ped.z;
                 if (Math.hypot(odx, odz) < 0.78) {
-                  launchRagdoll(other, ped.vx, ped.vz, ragSpd * 0.58, 1.8, false, 1.8, Math.random());
+                  launchRagdoll(other, ped.vx, ped.vz, ragSpd * 0.58, 1.4, false, 1.8, Math.random());
                   ped.vx *= 0.6;
                   ped.vz *= 0.6;
                 }
@@ -2037,6 +2101,7 @@ export function GameCanvas({
 
             // Torso of a dismembered pedestrian remains on the ground until picked up & operated on!
           } else if (ped.state === 'knocked_out') {
+            stepNpcVerticalGravity(ped, dt, world.groundHeightAt(ped.x, ped.z, false), Math.random());
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);
             ped.rig.root.rotation.set(ped.rotX, ped.yaw, ped.rotZ);
@@ -2928,6 +2993,10 @@ export function GameCanvas({
         camera.lookAt(_camTarget);
       }
 
+      if (world.skyDome.visible) {
+        world.skyDome.position.set(camera.position.x, 0, camera.position.z);
+      }
+
       renderer.render(scene, camera);
 
       if (isSoftwareGl) {
@@ -2945,6 +3014,7 @@ export function GameCanvas({
 
     return () => {
       disposed = true;
+      soundEngine.stopVehicleAudio();
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       window.removeEventListener('keydown', onKeyDown);

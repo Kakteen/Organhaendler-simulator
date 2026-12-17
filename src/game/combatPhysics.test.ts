@@ -15,10 +15,12 @@ import {
   isBodyDismembered,
   isShopWorkerAvailable,
   launchRagdoll,
+  NPC_GRAVITY,
   resolveVehicleDriveOverAndWheels,
   SEVERED_LIMB_LIFETIME_SEC,
   SHOP_WORKER_RESPAWN_SEC,
   type ShopWorkerTarget,
+  stepNpcVerticalGravity,
   stepRagdollPhysics,
   stepShopWorkerRespawn,
   supportsAutoAim,
@@ -475,5 +477,29 @@ test('NPC physics handle directional prone/supine falls, elbow/knee push-up reco
   assert.equal(applyNpcShoulderBump(sprintPed, 0, 1, 9.2, 0.4), 'knockdown');
   assert.equal(sprintPed.state, 'ragdoll_recover');
   assert.equal(sprintPed.hits, 0, 'Sprint shoulder bump must deal zero health/hit damage');
+});
+
+test('NPC gravity uses realistic 9.81 m/s² Earth acceleration and triggers ragdoll on steep drops', () => {
+  assert.equal(NPC_GRAVITY, 9.81);
+
+  const ped = makePed(0, 0);
+  ped.y = 4.0;
+  ped.vy = 0;
+
+  // Step once over groundY = 0: ped must accelerate smoothly downward at 9.81 m/s², not snap to 0
+  const firstStep = stepNpcVerticalGravity(ped, 0.1, 0, 0.5);
+  assert.equal(firstStep.grounded, false);
+  assert.ok(ped.y > 3.5 && ped.y < 4.0, 'Walking NPC must fall smoothly under 9.81 gravity');
+  assert.ok(Math.abs(ped.vy + 0.981) < 1e-4);
+
+  // Continue falling 4m until hitting the ground -> high impact velocity triggers recoverable ragdoll
+  let fallRes = firstStep;
+  for (let i = 0; i < 40; i++) {
+    fallRes = stepNpcVerticalGravity(ped, 0.03, 0, 0.5);
+    if (fallRes.landed) break;
+  }
+  assert.equal(fallRes.landed, true);
+  assert.equal(fallRes.triggeredFallRagdoll, true);
+  assert.equal(ped.state, 'ragdoll_recover');
 });
 

@@ -90,6 +90,7 @@ export function createInitialRagdollLimbs(): RagdollLimbAngles {
 
 export const SEVERED_LIMB_LIFETIME_SEC = 60;
 export const SHOP_WORKER_RESPAWN_SEC = 60;
+export const NPC_GRAVITY = 9.81;
 
 export function isShopWorkerAvailable(state: PedestrianState): boolean {
   return state === 'walking' || state === 'ragdoll_recover' || state === 'getting_up';
@@ -308,7 +309,7 @@ export function applyNpcShoulderBump(
   const nz = dirZ / len;
 
   if (bumpSpeed >= 7.4) {
-    launchRagdoll(ped, nx, nz, bumpSpeed * 0.62, 1.9, false, 1.75, seed);
+    launchRagdoll(ped, nx, nz, bumpSpeed * 0.62, 1.4, false, 1.75, seed);
     return 'knockdown';
   }
 
@@ -347,7 +348,7 @@ export function applyPlayerAttackHit(
 
   if (ped.hits >= hitsNeeded) {
     const hSpeed = isRanged ? 6.8 : isBat ? 7.6 : 4.2;
-    const vSpeed = isRanged ? 3.2 : isBat ? 3.9 : 2.1;
+    const vSpeed = isRanged ? 2.4 : isBat ? 2.8 : 1.6;
     launchRagdoll(ped, dirX, dirZ, hSpeed, vSpeed, true, 0, seed);
     return {
       knockedOut: true,
@@ -360,7 +361,7 @@ export function applyPlayerAttackHit(
 
   if (isBat) {
     // First hit with baseball bat ragdolls the NPC to the ground, then they stand back up
-    launchRagdoll(ped, dirX, dirZ, 6.4, 3.4, false, 2.1, seed);
+    launchRagdoll(ped, dirX, dirZ, 6.4, 2.4, false, 2.1, seed);
     return {
       knockedOut: false,
       knockdownOnly: true,
@@ -414,9 +415,9 @@ export function applyVanCollisionRagdoll(
   const pushX = tx * 0.76 + rx * 0.5;
   const pushZ = tz * 0.76 + rz * 0.5;
 
-  // Faster car => proportionally farther & higher ragdoll flight
+  // Faster car => proportionally farther & higher ragdoll flight calibrated to Earth 9.81 m/s² gravity
   const launchHoriz = 2.6 + absSpeed * 1.92;
-  const launchVert = 2.1 + absSpeed * 0.6;
+  const launchVert = Math.min(8.2, 1.85 + absSpeed * 0.42);
   const wasDismembered = ped.state === 'dismembered';
   const keepDown = ped.state === 'knocked_out' || ped.state === 'ragdoll_ko' || wasDismembered;
 
@@ -491,7 +492,7 @@ export function applySpikedVanImpact(
   }
 
   const launchHoriz = 2.8 + absSpeed * 1.35;
-  const launchVert = 1.9 + absSpeed * 0.42;
+  const launchVert = Math.min(6.4, 1.5 + absSpeed * 0.3);
   launchRagdoll(ped, dirX, dirZ, launchHoriz, launchVert, true, 0, seed);
   ped.state = 'dismembered';
   ped.staysDown = true;
@@ -517,6 +518,7 @@ export function stepRagdollPhysics(
   collidesAt: (x: number, z: number) => boolean,
   slopeX = 0,
   slopeZ = 0,
+  onBounce?: (impactSpeed: number) => void,
 ): void {
   if (ped.underVehicleTimer > 0) {
     ped.underVehicleTimer = Math.max(0, ped.underVehicleTimer - dt);
@@ -532,9 +534,8 @@ export function stepRagdollPhysics(
     ped.state === 'ragdoll_ko' ||
     ped.state === 'dismembered'
   ) {
-    const gravity = 23.0;
     const prevVy = ped.vy;
-    ped.vy -= gravity * dt;
+    ped.vy -= NPC_GRAVITY * dt;
 
     const nextX = ped.x + ped.vx * dt;
     if (!collidesAt(nextX, ped.z)) {
@@ -566,6 +567,11 @@ export function stepRagdollPhysics(
     ped.rotZ += ped.angVelZ * dt;
 
     const airborne = ped.y > groundY + 0.28;
+    if (airborne) {
+      const airDrag = Math.exp(-0.22 * dt);
+      ped.vx *= airDrag;
+      ped.vz *= airDrag;
+    }
     const isProne = (ped.fallPitch ?? -Math.PI * 0.48) > 0;
     const targetFallX = (ped.fallPitch ?? -Math.PI * 0.48) + slopeZ * 0.42;
     const targetFallZ = (ped.fallRoll ?? 0) - slopeX * 0.42;
@@ -619,8 +625,9 @@ export function stepRagdollPhysics(
     const slopeMag = Math.hypot(slopeX, slopeZ);
     if (ped.y <= floorRestingY) {
       ped.y = floorRestingY;
-      if (prevVy < -2.4) {
-        ped.vy = -prevVy * 0.34;
+      if (prevVy < -2.1) {
+        if (onBounce) onBounce(-prevVy);
+        ped.vy = -prevVy * 0.32;
         // Impact bounce converts rotational spin into tangential skid + limb whip
         const impactLin = Math.hypot(ped.vx, ped.vz);
         ped.angVelX = ped.angVelX * 0.52 + (isProne ? 1.2 : -1.2);
@@ -647,8 +654,8 @@ export function stepRagdollPhysics(
 
       // Slope downhill slide force on steep hills (no effect on flat ground)
       if (slopeMag > 0.24) {
-        ped.vx -= slopeX * 15.5 * dt;
-        ped.vz -= slopeZ * 15.5 * dt;
+        ped.vx -= slopeX * NPC_GRAVITY * 1.15 * dt;
+        ped.vz -= slopeZ * NPC_GRAVITY * 1.15 * dt;
       }
 
       // Ground friction & settling flat on terrain
@@ -796,6 +803,74 @@ export function stepRagdollPhysics(
       ped.limbVels = createInitialRagdollLimbs();
     }
   }
+}
+
+export interface NpcGravityStepResult {
+  grounded: boolean;
+  landed: boolean;
+  impactSpeed: number;
+  triggeredFallRagdoll: boolean;
+}
+
+/**
+ * Integrates true Earth vertical gravity (9.81 m/s²) for walking, stumbling, knocked-out,
+ * or downed NPCs instead of snapping them onto ledges/bridges instantaneously.
+ * Hard drops (>= 6.5 m/s vertical impact) launch a recoverable ragdoll tumble.
+ */
+export function stepNpcVerticalGravity(
+  ped: PedCombatTarget,
+  dt: number,
+  groundY: number,
+  seed = 0.5,
+): NpcGravityStepResult {
+  const floorOffset =
+    ped.state === 'dismembered' ? 0.19 : ped.state === 'knocked_out' ? 0.25 : 0;
+  const floorY = groundY + floorOffset;
+
+  // Smoothly follow gentle slopes & steps only when already walking near the ground
+  if (
+    ped.state === 'walking' &&
+    ped.vy <= 0 &&
+    ped.vy >= -1.8 &&
+    ped.y >= floorY - 0.34 &&
+    ped.y <= floorY + 0.08
+  ) {
+    ped.y = floorY;
+    ped.vy = 0;
+    return { grounded: true, landed: false, impactSpeed: 0, triggeredFallRagdoll: false };
+  }
+
+  ped.vy -= NPC_GRAVITY * dt;
+  ped.y += ped.vy * dt;
+
+  if (ped.y <= floorY) {
+    const impactSpeed = Math.max(0, -ped.vy);
+    ped.y = floorY;
+    if (ped.state === 'walking' && impactSpeed >= 6.5) {
+      const fx = Math.abs(ped.vx) + Math.abs(ped.vz) > 0.1 ? ped.vx : Math.sin(ped.yaw);
+      const fz = Math.abs(ped.vx) + Math.abs(ped.vz) > 0.1 ? ped.vz : Math.cos(ped.yaw);
+      launchRagdoll(
+        ped,
+        fx,
+        fz,
+        Math.max(1.8, Math.hypot(ped.vx, ped.vz)),
+        0.75,
+        false,
+        1.4,
+        seed,
+      );
+      return { grounded: true, landed: true, impactSpeed, triggeredFallRagdoll: true };
+    }
+    ped.vy = 0;
+    return {
+      grounded: true,
+      landed: impactSpeed >= 1.8,
+      impactSpeed,
+      triggeredFallRagdoll: false,
+    };
+  }
+
+  return { grounded: false, landed: false, impactSpeed: 0, triggeredFallRagdoll: false };
 }
 
 export interface VehicleWheelSpec {

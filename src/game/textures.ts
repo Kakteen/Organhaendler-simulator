@@ -692,4 +692,114 @@ export function createWaterTexture(
   return configureTexture(c, anisotropy, rx, ry);
 }
 
+/**
+ * High-value neutral grassy/mineral grain texture designed to multiply cleanly
+ * with 3D terrain biome vertexColors without muddying rock, shore, or meadow hues.
+ */
+export function createTerrainDetailTexture(
+  anisotropy: number,
+  rx = 48,
+  ry = 48,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#dde3d8';
+  ctx.fillRect(0, 0, 512, 512);
 
+  for (let i = 0; i < 90; i++) {
+    const x = (i * 89 + 17) % 512;
+    const y = (i * 157 + 31) % 512;
+    const r = 16 + (i % 6) * 8;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(175, 186, 168, 0.24)' : 'rgba(246, 250, 242, 0.22)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < 5200; i++) {
+    const x = (i * 103 + (i % 17) * 9) % 512;
+    const y = (i * 181 + (i % 11) * 13) % 512;
+    ctx.fillStyle =
+      i % 4 === 0
+        ? '#f2f6ee'
+        : i % 4 === 1
+          ? '#b8c2b2'
+          : i % 4 === 2
+            ? '#e3e9de'
+            : '#c6cfc0';
+    ctx.fillRect(x, y, 2, 4);
+  }
+  return configureTexture(c, anisotropy, rx, ry);
+}
+
+/**
+ * Natural packed forest dirt & gravel track texture.
+ */
+export function createDirtTexture(
+  anisotropy: number,
+  rx = 12,
+  ry = 12,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#785a40';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 55; i++) {
+    const x = (i * 73) % 256;
+    const y = (i * 131) % 256;
+    const r = 10 + (i % 5) * 6;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(92, 66, 45, 0.26)' : 'rgba(145, 112, 82, 0.22)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < 2400; i++) {
+    const x = (i * 67 + (i % 7) * 5) % 256;
+    const y = (i * 113 + (i % 11) * 4) % 256;
+    ctx.fillStyle =
+      i % 4 === 0 ? '#5c432d' : i % 4 === 1 ? '#947457' : i % 4 === 2 ? '#6e523a' : '#a88a6e';
+    ctx.fillRect(x, y, 2 + (i % 2), 2);
+  }
+  return configureTexture(c, anisotropy, rx, ry);
+}
+
+/**
+ * Neutral-luminance organic leaf & pine-needle cluster texture for instanced tree foliage.
+ */
+export function createLeafTexture(anisotropy: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#d4e2cf';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 900; i++) {
+    const x = (i * 79 + (i % 13) * 9) % 256;
+    const y = (i * 137 + (i % 7) * 11) % 256;
+    const w = 5 + (i % 5) * 2;
+    const h = 3 + (i % 3) * 2;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate((i % 12) * 0.52);
+    ctx.fillStyle =
+      i % 4 === 0
+        ? 'rgba(245, 252, 240, 0.55)'
+        : i % 4 === 1
+          ? 'rgba(130, 152, 122, 0.5)'
+          : i % 4 === 2
+            ? 'rgba(168, 188, 158, 0.48)'
+            : 'rgba(218, 232, 212, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w, h, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  return configureTexture(c, anisotropy, 2, 2);
+}

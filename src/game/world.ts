@@ -6,13 +6,15 @@ import {
   createBrickTexture,
   createCobbleTexture,
   createContactShadowTexture,
-  createGrassTexture,
+  createDirtTexture,
+  createLeafTexture,
   createLicensePlateTexture,
   createPlasterTexture,
   createShingleTexture,
   createSidewalkTexture,
   createSignTexture,
   createStoneTexture,
+  createTerrainDetailTexture,
   createWaterTexture,
   createWoodTexture,
 } from './textures';
@@ -179,6 +181,7 @@ export interface BuiltWorld {
   waterTextures: THREE.CanvasTexture[];
   groundHeightAt: (x: number, z: number, underground: boolean, vanInterior?: boolean) => number;
   staticInteractables: InteractablePoint[];
+  skyDome: THREE.Mesh;
   surfaceGroup: THREE.Group;
   undergroundGroup: THREE.Group;
   vanInteriorGroup: THREE.Group;
@@ -247,7 +250,9 @@ export function buildOakbridgeWorld(
   };
 
   // --- TEXTURES & REALISTIC PBR MATERIALS ---
-  const grassTex = createGrassTexture(anisotropy, 56, 56);
+  const terrainDetailTex = createTerrainDetailTexture(anisotropy, 58, 58);
+  const dirtTex = createDirtTexture(anisotropy, 14, 14);
+  const leafTex = createLeafTexture(anisotropy);
   const asphaltTex = createAsphaltTexture(anisotropy, 4, 4);
   const sidewalkTex = createSidewalkTexture(anisotropy, 18, 18);
   const cobbleTex = createCobbleTexture(anisotropy, 10, 10);
@@ -266,11 +271,11 @@ export function buildOakbridgeWorld(
   const policePlateTex = createLicensePlateTexture('PD-110', anisotropy);
 
   const grassMat = new THREE.MeshStandardMaterial({
-    map: grassTex,
+    map: terrainDetailTex,
     vertexColors: true,
     roughness: 0.9,
   });
-  const dirtMat = new THREE.MeshStandardMaterial({ color: 0x7a593d, roughness: 0.95 });
+  const dirtMat = new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 0.94 });
   const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.84 });
   const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 0.86 });
   const cobbleMat = new THREE.MeshStandardMaterial({ map: cobbleTex, roughness: 0.86 });
@@ -284,18 +289,20 @@ export function buildOakbridgeWorld(
   });
   const windowGlassMat = new THREE.MeshPhysicalMaterial({
     color: 0x4fc3f7,
-    roughness: 0.1,
-    metalness: 0.55,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.08,
+    roughness: 0.08,
+    metalness: 0.6,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 1.35,
     emissive: 0x0c4a6e,
     emissiveIntensity: 0.24,
   });
   const warmWindowMat = new THREE.MeshPhysicalMaterial({
     color: 0xfef08a,
-    roughness: 0.18,
-    metalness: 0.18,
-    clearcoat: 0.65,
+    roughness: 0.16,
+    metalness: 0.2,
+    clearcoat: 0.75,
+    envMapIntensity: 1.2,
     emissive: 0xf59e0b,
     emissiveIntensity: 0.48,
   });
@@ -335,8 +342,8 @@ export function buildOakbridgeWorld(
     z1: r.z1,
     x2: r.x2,
     z2: r.z2,
-    flatHalf: r.width * 0.5 + (r.isDirt ? 2.4 : 4.2),
-    blendHalf: r.width * 0.5 + (r.isDirt ? 7.2 : 9.6),
+    flatHalf: r.width * 0.5 + (r.isDirt ? 1.8 : 3.2),
+    blendHalf: r.width * 0.5 + (r.isDirt ? 5.0 : 6.8),
   }));
 
   const smoothstep01 = (t: number) => {
@@ -415,22 +422,23 @@ export function buildOakbridgeWorld(
       }
     }
 
-    // 3. Rolling natural interior relief + outer mountain perimeter ridges
+    // 3. Pronounced natural hills, valleys & outer mountain perimeter ridges
     const rolling =
-      (Math.sin(x * 0.036 + 0.4) * Math.cos(z * 0.032 - 0.3) * 1.15 +
-        Math.sin(x * 0.082 - z * 0.068) * 0.48 +
-        0.95) *
+      (Math.sin(x * 0.032 + 0.4) * Math.cos(z * 0.029 - 0.3) * 2.25 +
+        Math.sin(x * 0.075 - z * 0.062) * 0.95 +
+        Math.cos(x * 0.019 + z * 0.024) * 1.25 +
+        1.85) *
       (1 - urbanMask);
 
-    const outerDist = Math.max(0, Math.abs(x) - 144, Math.abs(z) - 138);
+    const outerDist = Math.max(0, Math.abs(x) - 138, Math.abs(z) - 132);
     const eastBayOpenMask =
       x > 125 && z > -142 && z < 165 ? 1 - smoothstep01((x - 125) / 14) : 1;
-    const mountainFactor = smoothstep01(outerDist / 48) * eastBayOpenMask;
+    const mountainFactor = smoothstep01(outerDist / 42) * eastBayOpenMask;
     const ridgeNoise =
-      0.72 +
+      0.74 +
       0.28 * Math.sin(x * 0.045 + z * 0.038) +
-      0.18 * Math.cos(x * 0.09 - z * 0.075);
-    const mountainHeight = mountainFactor * (6.5 + Math.min(22, outerDist * 0.34)) * ridgeNoise;
+      0.2 * Math.cos(x * 0.09 - z * 0.075);
+    const mountainHeight = mountainFactor * (7.5 + Math.min(26, outerDist * 0.42)) * ridgeNoise;
 
     const landHeight = Math.max(0, rolling + mountainHeight);
     if (totalWaterCarve <= 0.001) return landHeight;
@@ -478,33 +486,50 @@ export function buildOakbridgeWorld(
     return terrainElevationAt(x, z);
   };
 
-  // --- PROCEDURAL ATMOSPHERIC SKY DOME ---
-  {
-    const skyGeo = new THREE.SphereGeometry(420, 32, 16);
+  // --- PROCEDURAL ATMOSPHERIC SKY DOME (camera-centered, inside camera.far=440) ---
+  const skyDome = (() => {
+    const skyR = 350;
+    const skyGeo = new THREE.SphereGeometry(skyR, 36, 20);
     const skyPos = skyGeo.attributes.position;
     const skyCols = new Float32Array(skyPos.count * 3);
-    const zenithCol = new THREE.Color(0x528cc4);
-    const midSkyCol = new THREE.Color(0x9bc4e8);
-    const horizonCol = new THREE.Color(0xcde3f5);
+    const zenithCol = new THREE.Color(0x3a77b5);
+    const midSkyCol = new THREE.Color(0x88bbe4);
+    const horizonCol = new THREE.Color(0xdbeaf7);
+    const sunGlowCol = new THREE.Color(0xfff1d6);
+    const sunDir = new THREE.Vector3(-0.45, 0.32, 0.83).normalize();
+    const tmpDir = new THREE.Vector3();
     const tmpCol = new THREE.Color();
     for (let i = 0; i < skyPos.count; i++) {
-      const ny = Math.max(0, skyPos.getY(i) / 420);
+      const px = skyPos.getX(i);
+      const py = skyPos.getY(i);
+      const pz = skyPos.getZ(i);
+      const ny = Math.max(0, py / skyR);
       if (ny < 0.28) {
         tmpCol.copy(horizonCol).lerp(midSkyCol, ny / 0.28);
       } else {
         tmpCol.copy(midSkyCol).lerp(zenithCol, Math.min(1, (ny - 0.28) / 0.65));
       }
+      tmpDir.set(px, py, pz).normalize();
+      const sunDot = Math.max(0, tmpDir.dot(sunDir));
+      const halo = Math.pow(sunDot, 10) * 0.48 + Math.pow(sunDot, 48) * 0.45;
+      tmpCol.lerp(sunGlowCol, Math.min(0.85, halo));
       skyCols[i * 3] = tmpCol.r;
       skyCols[i * 3 + 1] = tmpCol.g;
       skyCols[i * 3 + 2] = tmpCol.b;
     }
     skyGeo.setAttribute('color', new THREE.BufferAttribute(skyCols, 3));
-    const skyDome = new THREE.Mesh(
+    const mesh = new THREE.Mesh(
       skyGeo,
-      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false }),
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+      }),
     );
-    surfaceGroup.add(skyDome);
-  }
+    surfaceGroup.add(mesh);
+    return mesh;
+  })();
 
   // --- TRUE 3D DISPLACED HEIGHTFIELD TERRAIN WITH ELEVATION & BANK VERTEX COLORING ---
   const terrainGeo = new THREE.PlaneGeometry(540, 540, 144, 144);
@@ -512,11 +537,11 @@ export function buildOakbridgeWorld(
   const tPos = terrainGeo.attributes.position;
   const tColors = new Float32Array(tPos.count * 3);
   const colBed = new THREE.Color(0x28362f);
-  const colShore = new THREE.Color(0x78765b);
-  const colLushGrass = new THREE.Color(0x7eb85d);
-  const colRichGrass = new THREE.Color(0x639447);
-  const colHighland = new THREE.Color(0x4b7038);
-  const colRock = new THREE.Color(0x6b706c);
+  const colShore = new THREE.Color(0x9a8f6e);
+  const colLushGrass = new THREE.Color(0x69a34c);
+  const colRichGrass = new THREE.Color(0x52853c);
+  const colHighland = new THREE.Color(0x476838);
+  const colRock = new THREE.Color(0x7d8285);
   const vCol = new THREE.Color();
 
   for (let i = 0; i < tPos.count; i++) {
@@ -529,13 +554,13 @@ export function buildOakbridgeWorld(
       vCol.copy(colBed).lerp(colShore, Math.max(0, (vy + 1.8) / 1.25));
     } else if (vy < 0.08) {
       vCol.copy(colShore).lerp(colLushGrass, smoothstep01((vy + 0.55) / 0.63));
-    } else if (vy < 3.6) {
+    } else if (vy < 3.4) {
       const n = 0.5 + 0.5 * Math.sin(vx * 0.09 + vz * 0.07);
-      vCol.copy(colLushGrass).lerp(colRichGrass, n * 0.65);
-    } else if (vy < 11.5) {
-      vCol.copy(colRichGrass).lerp(colHighland, smoothstep01((vy - 3.6) / 7.9));
+      vCol.copy(colLushGrass).lerp(colRichGrass, n * 0.68);
+    } else if (vy < 8.5) {
+      vCol.copy(colRichGrass).lerp(colHighland, smoothstep01((vy - 3.4) / 5.1));
     } else {
-      vCol.copy(colHighland).lerp(colRock, smoothstep01((vy - 11.5) / 11.0));
+      vCol.copy(colHighland).lerp(colRock, smoothstep01((vy - 8.5) / 8.5));
     }
     tColors[i * 3] = vCol.r;
     tColors[i * 3 + 1] = vCol.g;
@@ -2612,12 +2637,46 @@ export function buildOakbridgeWorld(
   surfaceGroup.add(boatMesh);
 
   // --- WEST-WALDSTÜCK (Black Van Forest Track Clearing at x: -136..-112, z: 62..86) ---
-  const clearingPad = new THREE.Mesh(new THREE.CircleGeometry(11, 20), dirtMat);
+  const clearingPad = new THREE.Mesh(new THREE.CircleGeometry(11, 24), dirtMat);
   clearingPad.rotation.x = -Math.PI / 2;
   clearingPad.position.set(-124, 0.03, 72);
   clearingPad.receiveShadow = true;
-  surfaceGroup.add(clearingPad);
+  const clearingRim = new THREE.Mesh(new THREE.RingGeometry(10.2, 11.8, 24), stoneWallMat);
+  clearingRim.rotation.x = -Math.PI / 2;
+  clearingRim.position.set(-124, 0.025, 72);
+  clearingRim.receiveShadow = true;
+  surfaceGroup.add(clearingPad, clearingRim);
   exclusionCircles.push({ x: -124, z: 72, radius: 11.4 });
+
+  // Natural mossy boulders & stacked firewood logs along West-Waldstück clearing edge
+  const spawnRocks: [number, number, number][] = [
+    [-133.2, 65.5, 0.95],
+    [-131.0, 63.4, 0.65],
+    [-115.2, 64.0, 0.88],
+    [-114.6, 80.5, 1.05],
+    [-129.6, 82.8, 0.78],
+  ];
+  spawnRocks.forEach(([rx, rz, rs], ri) => {
+    const rockGeo = new THREE.IcosahedronGeometry(rs, 1);
+    rockGeo.scale(1.3, 0.74, 1.08);
+    const rock = new THREE.Mesh(rockGeo, stoneWallMat);
+    rock.position.set(rx, groundHeightAt(rx, rz, false) + rs * 0.25, rz);
+    rock.rotation.set(ri * 0.4, ri * 1.3, ri * 0.2);
+    rock.castShadow = true;
+    rock.receiveShadow = true;
+    surfaceGroup.add(rock);
+  });
+  const logGeo = new THREE.CylinderGeometry(0.14, 0.15, 1.45, 8);
+  logGeo.rotateZ(Math.PI / 2);
+  const barkPropMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.9 });
+  for (let li = 0; li < 5; li++) {
+    const row = li >= 3 ? 1 : 0;
+    const col = li >= 3 ? li - 3 : li;
+    const log = new THREE.Mesh(logGeo, barkPropMat);
+    log.position.set(-131.6 + col * 0.28 + row * 0.14, 0.15 + row * 0.22, 82.9);
+    log.castShadow = true;
+    surfaceGroup.add(log);
+  }
 
   // Detailed timber forest cabin shed with pitched shingle roof & stacked firewood
   const shedGroup = new THREE.Group();
@@ -2734,19 +2793,21 @@ export function buildOakbridgeWorld(
 
     const vanPaint = new THREE.MeshPhysicalMaterial({
       color: 0x111318,
-      roughness: 0.24,
-      metalness: 0.44,
-      clearcoat: 0.78,
-      clearcoatRoughness: 0.18,
+      roughness: 0.2,
+      metalness: 0.48,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.4,
     });
     const bumperMat = new THREE.MeshStandardMaterial({ color: 0x22252c, roughness: 0.62, metalness: 0.28 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.2, metalness: 0.9 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.18, metalness: 0.92, envMapIntensity: 1.3 });
     const tintGlassMat = new THREE.MeshPhysicalMaterial({
       color: 0x0b1524,
       roughness: 0.08,
-      metalness: 0.75,
-      clearcoat: 0.92,
-      clearcoatRoughness: 0.06,
+      metalness: 0.78,
+      clearcoat: 0.94,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.4,
     });
     const plateMat = new THREE.MeshStandardMaterial({ map: vanPlateTex, roughness: 0.45 });
 
@@ -3043,10 +3104,11 @@ export function buildOakbridgeWorld(
 
     const paint = new THREE.MeshPhysicalMaterial({
       color: colorHex,
-      roughness: 0.22,
-      metalness: 0.38,
-      clearcoat: 0.82,
-      clearcoatRoughness: 0.16,
+      roughness: 0.2,
+      metalness: 0.4,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.35,
     });
 
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 4.9), carShadowMat);
@@ -3783,8 +3845,8 @@ export function buildOakbridgeWorld(
   const oakTrees = allForestTrees.filter((_, idx) => idx % 9 === 0 || idx % 5 === 0);
 
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.92 });
-  const pineLeafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 });
-  const oakLeafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
+  const pineLeafMat = new THREE.MeshStandardMaterial({ map: leafTex, color: 0xffffff, roughness: 0.84 });
+  const oakLeafMat = new THREE.MeshStandardMaterial({ map: leafTex, color: 0xffffff, roughness: 0.82 });
 
   // Conifer species: 8-seg bark trunk + 3 overlapping sculpted foliage tiers
   const pineTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 3.1, 8);
@@ -4850,6 +4912,7 @@ export function buildOakbridgeWorld(
     waterTextures: [riverWaterTex, bayWaterTex],
     groundHeightAt,
     staticInteractables,
+    skyDome,
     surfaceGroup,
     undergroundGroup,
     vanInteriorGroup,

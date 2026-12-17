@@ -922,7 +922,7 @@ export class GoreSystem {
       }
 
       if (!l.settled) {
-        l.vy -= 22.0 * dt;
+        l.vy -= 9.81 * dt;
         const nx = l.x + l.vx * dt;
         if (!collidesAt(nx, l.z)) l.x = nx;
         else l.vx = -l.vx * 0.45;
@@ -974,7 +974,7 @@ export class GoreSystem {
         d.active = false;
         continue;
       }
-      d.vy -= 21 * dt;
+      d.vy -= 11.5 * dt;
       d.x += d.vx * dt;
       d.y += d.vy * dt;
       d.z += d.vz * dt;
