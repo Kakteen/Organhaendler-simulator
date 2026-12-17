@@ -847,3 +847,8 @@ export function findAutoAimHeadTarget(
 
   return best;
 }
+
+export function canPlaceNpcInVan(carryingNpc: boolean, tableHasNpc: boolean): boolean {
+  return carryingNpc && !tableHasNpc;
+}
+

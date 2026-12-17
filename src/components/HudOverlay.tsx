@@ -67,6 +67,7 @@ interface HudOverlayProps {
   onCraftPistolSuppressor: (action: 'assemble' | 'detach') => void;
   onTakeOrgan: (uid: string) => void;
   onTakeAllOrgans: () => void;
+  onRemoveTableBody: () => void;
   onCloseOrganBuyer: () => void;
   onSellOrgan: (uid: string) => void;
   onSellAllOrgans: () => void;
@@ -174,6 +175,7 @@ export function HudOverlay({
   onCraftPistolSuppressor,
   onTakeOrgan,
   onTakeAllOrgans,
+  onRemoveTableBody,
   onCloseOrganBuyer,
   onSellOrgan,
   onSellAllOrgans,
@@ -297,6 +299,8 @@ export function HudOverlay({
     }
     if (tableNpc.organs.length > 0) {
       menuActions.push({ onTrigger: onTakeAllOrgans });
+    } else {
+      menuActions.push({ onTrigger: onRemoveTableBody });
     }
     menuActions.push({ onTrigger: onCloseTableModal });
   } else if (activeMenuKey === 'organBuyer') {
@@ -1384,7 +1388,7 @@ export function HudOverlay({
             <div className="mt-4 space-y-2.5 overflow-y-auto pr-1">
               {tableNpc.organs.length === 0 ? (
                 <div className="rounded-xl border border-neutral-800 bg-neutral-950/75 p-5 text-center text-sm text-neutral-300">
-                  Alle Organe wurden entnommen. Schließe das Fenster, um weiterzumachen.
+                  Alle Organe wurden entnommen. Der leere Körper liegt noch auf der Operationsliege — trage ihn aus dem Van, um Platz für den nächsten zu machen.
                 </div>
               ) : (
                 tableNpc.organs.map((organ, idx) => {
@@ -1444,11 +1448,28 @@ export function HudOverlay({
                   [{tableNpc.organs.length + 1}] Alle entnehmen ({tableNpc.organs.length})
                 </button>
               ) : (
-                <span />
+                <button
+                  type="button"
+                  data-testid="remove-table-body-btn"
+                  data-menu-focused={
+                    activeMenuKey === 'table' && clampedMenuFocusIdx === 0
+                      ? 'true'
+                      : undefined
+                  }
+                  onMouseEnter={() => setMenuFocusIdx(0)}
+                  onClick={onRemoveTableBody}
+                  className={`rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-neutral-950 hover:bg-amber-400 ${
+                    activeMenuKey === 'table' && clampedMenuFocusIdx === 0
+                      ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900'
+                      : ''
+                  }`}
+                >
+                  [1] Körper aus dem Van tragen
+                </button>
               )}
               {(() => {
                 const closeIdx =
-                  tableNpc.organs.length > 0 ? tableNpc.organs.length + 1 : 0;
+                  tableNpc.organs.length > 0 ? tableNpc.organs.length + 1 : 1;
                 const closeFocused =
                   activeMenuKey === 'table' && clampedMenuFocusIdx === closeIdx;
                 return (

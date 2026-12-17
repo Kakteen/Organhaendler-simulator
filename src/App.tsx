@@ -143,6 +143,7 @@ export default function App() {
     item: ConsumableItem;
   } | null>(null);
   const [tableNpc, setTableNpc] = useState<{ name: string; organs: OrganItem[] } | null>(null);
+  const [removeTableBodyTrigger, setRemoveTableBodyTrigger] = useState(0);
 
   const [isTouchDevice] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -270,7 +271,6 @@ export default function App() {
         else if (gasShopState.open) setGasShopState((prev) => ({ ...prev, open: false }));
         else if (tableModalOpen) {
           setTableModalOpen(false);
-          if (tableNpc && tableNpc.organs.length === 0) setTableNpc(null);
         } else {
           setSettingsOpen((v) => !v);
         }
@@ -342,7 +342,7 @@ export default function App() {
   ]);
 
   const handlePlaceNpcOnTable = useCallback((npcName: string, organs: OrganItem[]) => {
-    setTableNpc({ name: npcName, organs });
+    setTableNpc((prev) => (prev ? prev : { name: npcName, organs }));
   }, []);
 
   const handleTakeOrgan = useCallback(
@@ -375,9 +375,13 @@ export default function App() {
 
   const handleCloseTableModal = useCallback(() => {
     setTableModalOpen(false);
-    if (tableNpc && tableNpc.organs.length === 0) {
-      setTableNpc(null);
-    }
+  }, []);
+
+  const handleRemoveTableBody = useCallback(() => {
+    if (!tableNpc || tableNpc.organs.length > 0) return;
+    setTableModalOpen(false);
+    setTableNpc(null);
+    setRemoveTableBodyTrigger((n) => n + 1);
   }, [tableNpc]);
 
   const handleSellOrgan = useCallback(
@@ -557,6 +561,7 @@ export default function App() {
         settings={settings}
         paused={!started || anyModalOpen}
         hasTableNpc={Boolean(tableNpc)}
+        removeTableBodyTrigger={removeTableBodyTrigger}
         consumableTrigger={consumableTrigger}
         onOpenOrganBuyer={() => setOrganBuyerOpen(true)}
         onOpenWeaponDealer={() => setWeaponDealerOpen(true)}
@@ -600,6 +605,7 @@ export default function App() {
           onCraftPistolSuppressor={handleCraftPistolSuppressor}
           onTakeOrgan={handleTakeOrgan}
           onTakeAllOrgans={handleTakeAllOrgans}
+          onRemoveTableBody={handleRemoveTableBody}
           onCloseOrganBuyer={() => setOrganBuyerOpen(false)}
           onSellOrgan={handleSellOrgan}
           onSellAllOrgans={handleSellAllOrgans}

@@ -5,6 +5,7 @@ import {
   applyVanCollisionRagdoll,
   canAimWeapon,
   canAttachSuppressor,
+  canPlaceNpcInVan,
   craftPistolWithSuppressor,
   createRagdollState,
   findAutoAimHeadTarget,
@@ -326,6 +327,14 @@ test('driving onto NPCs knocks them under the vehicle and spinning wheels dismem
   assert.equal(ped.state, 'dismembered');
   assert.equal(ped.staysDown, true);
 });
+
+test('canPlaceNpcInVan blocks placing another NPC when someone is already inside', () => {
+  assert.equal(canPlaceNpcInVan(true, false), true);
+  assert.equal(canPlaceNpcInVan(true, true), false);
+  assert.equal(canPlaceNpcInVan(false, false), false);
+  assert.equal(canPlaceNpcInVan(false, true), false);
+});
+
 
 
 
