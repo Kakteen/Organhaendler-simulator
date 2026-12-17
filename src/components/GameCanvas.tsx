@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { SSRShader, ColorGradingShader, createQuadMesh, createDepthRenderTarget } from '../game/postProcessing';
+import { SSRShader, ColorGradingShader, createDepthRenderTarget } from '../game/postProcessing';
 import {
   BusinessState,
   CharacterCustomization,
@@ -383,8 +383,7 @@ export function GameCanvas({
     const rainSystem = new RainParticleSystem(gs.rainParticles);
     scene.add(rainSystem.mesh);
 
-    // Bloom pass enabled/disabled
-    bloomPass.enabled = gs.bloom;
+    // Bloom pass disabled (direct renderer.render used in tick)
 
     // =========================================================================
     // DYNAMIC WORLD CLOCK & LIGHTING (Day/Night + Weather integration)
@@ -439,7 +438,10 @@ export function GameCanvas({
       renderer.toneMappingExposure = lighting.exposure;
 
       // Sky dome color
-      if (skyDomeRef.visible && scene.background instanceof THREE.Color) {
+      if (skyDomeRef.visible) {
+        if (!(scene.background instanceof THREE.Color)) {
+          scene.background = new THREE.Color();
+        }
         scene.background.copy(lighting.skyDomeColor);
         skyDomeMatRef.color.copy(lighting.skyDomeColor);
       }

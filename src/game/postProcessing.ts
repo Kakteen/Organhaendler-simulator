@@ -4,6 +4,10 @@ import * as THREE from 'three';
  * Screen-Space Reflections (SSR) shader pass.
  * Reflects the scene geometry onto wet surfaces (streets, puddles) using screen-space raymarching.
  * Designed for cyberpunk wet-street neon reflections.
+ *
+ * Depth handling: MeshDepthMaterial with RGBADepthPacking writes packDepthToRGBA(fragCoordZ)
+ * where fragCoordZ = (NDC_z + 1) / 2 (non-linear [0,1] depth). We unpack it and use NDC z
+ * directly for world-position reconstruction and depth comparison.
  */
 export const SSRShader = {
   uniforms: {
@@ -51,7 +55,7 @@ export const SSRShader = {
 
     varying vec2 vUv;
 
-    float unpackRGBAToLinear(const in vec4 v) {
+    float unpackRGBAToDepth(const in vec4 v) {
       const vec4 bitShift = vec4(
         1.0 / (256.0 * 256.0 * 256.0),
         1.0 / (256.0 * 256.0),
@@ -62,21 +66,19 @@ export const SSRShader = {
     }
 
     float getDepth(const in vec2 uv) {
-      return unpackRGBAToLinear(texture2D(tDepth, uv));
+      return unpackRGBAToDepth(texture2D(tDepth, uv));
     }
 
     vec3 getNormal(const in vec2 uv) {
       return texture2D(tNormal, uv).rgb * 2.0 - 1.0;
     }
 
-    vec3 getWorldPosition(const in vec2 uv, const in float depthLinear) {
+    vec3 getWorldPosition(const in vec2 uv, const in float depth) {
+      // depth is non-linear [0,1] from texture (= (NDC_z + 1) / 2)
       vec2 ndc = uv * 2.0 - 1.0;
       ndc.y *= -1.0;
-      // Convert linear [0,1] depth to NDC [-1,1] for perspective projection
-      float zEye = depthLinear * (cameraFar - cameraNear) + cameraNear;
-      float depth = ((cameraFar + cameraNear) * zEye - 2.0 * cameraFar * cameraNear) /
-                    ((cameraFar - cameraNear) * zEye);
-      vec4 clip = vec4(ndc, depth, 1.0);
+      float ndcZ = depth * 2.0 - 1.0;
+      vec4 clip = vec4(ndc, ndcZ, 1.0);
       vec4 view = cameraInverseProjectionMatrix * clip;
       view /= view.w;
       vec4 world = cameraInverseViewMatrix * view;
@@ -111,7 +113,6 @@ export const SSRShader = {
       currUv.y = 1.0 - currUv.y;
 
       float reflection = 0.0;
-      float lastDepth = 0.0;
 
       for (int i = 0; i < 64; i++) {
         if (currentStep > float(maxSteps)) break;
@@ -125,16 +126,13 @@ export const SSRShader = {
 
         if (currUv.x < 0.0 || currUv.x > 1.0 || currUv.y < 0.0 || currUv.y > 1.0) break;
 
-        lastDepth = getDepth(currUv);
+        float texDepth = getDepth(currUv);
 
-        // Depth test: convert currNDC.z (NDC [-1,1]) to linear depth [0,1]
-        // for proper comparison with texture depth (both linear [0,1])
-        float zEye = (2.0 * cameraFar * cameraNear) /
-                     ((cameraFar + cameraNear) - currNDC.z * (cameraFar - cameraNear));
-        float currDepthLinear = (zEye - cameraNear) / (cameraFar - cameraNear);
-        if (currDepthLinear > lastDepth + 0.001) {
-          // Interpolate hit point using linear depths
-          float t = thickness / (thickness + abs(currDepthLinear - lastDepth));
+        // Depth test: currNDC.z is NDC [-1,1], convert to [0,1] to match texture depth
+        float currDepth = currNDC.z * 0.5 + 0.5;
+        if (currDepth > texDepth + 0.001) {
+          // Interpolate hit point
+          float t = thickness / (thickness + abs(currDepth - texDepth));
           vec3 hitPos = rayOrigin + reflectDir * (currentStep + stepSize * t);
           reflection = intensity * (1.0 - currentStep / float(maxSteps)) * fade;
           break;
@@ -146,8 +144,6 @@ export const SSRShader = {
       vec3 reflectColor = vec3(0.0);
 
       if (reflection > 0.001) {
-        vec2 hitNDC = currUv * 2.0 - 1.0;
-        hitNDC.y *= -1.0;
         reflectColor = texture2D(tDiffuse, currUv).rgb;
       }
 
