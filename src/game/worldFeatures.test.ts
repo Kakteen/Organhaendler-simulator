@@ -18,6 +18,15 @@ import {
   findWorldBuildingOverlaps,
   OAKBRIDGE_ROADS,
 } from './worldLayout';
+import {
+  applyAutoShopSpikeAction,
+  AUTO_SHOP_UPGRADES,
+  doesPlayerOverlapSchwarzmarktBarriers,
+  doesVanOverlapSchwarzmarktBarriers,
+  hasActiveVanSpikes,
+  isVanInAutoShopBay,
+  SCHWARZMARKT_VAN_SPAWN,
+} from './worldData';
 
 test('GAS_SHOP_ITEMS contains Bier, Zigaretten, Bananen, Donuts, Cola and Chips', () => {
   const names = GAS_SHOP_ITEMS.map((item) => item.name);
@@ -140,3 +149,122 @@ test('Oakbridge road network connects Süd-Halbinsel directly to Osthafen', () =
   assert.equal(link.x2, 84);
   assert.equal(link.z2, 82);
 });
+
+test('Auto-Shop bay bounds detect parked Van inside Werkstatt Ost and expose Spike-Upgrade', () => {
+  assert.equal(isVanInAutoShopBay(97.9, -39.25, false), true);
+  assert.equal(isVanInAutoShopBay(106.8, -39.25, false), false);
+  assert.equal(isVanInAutoShopBay(97.9, -28.0, false), false);
+  assert.equal(isVanInAutoShopBay(97.9, -39.25, true), false);
+
+  const spikes = AUTO_SHOP_UPGRADES.find((u) => u.id === 'upgrade-spikes');
+  assert.ok(spikes, 'Expected upgrade-spikes in AUTO_SHOP_UPGRADES');
+  assert.equal(spikes.price, 2500);
+
+  // Buying requires Van in bay + >= $2500
+  const blockedOutside = applyAutoShopSpikeAction({
+    cash: 3000,
+    ownedUpgrades: [],
+    vanSpikesEquipped: false,
+    vanInAutoShop: false,
+    vanUnderground: false,
+    upgrade: spikes,
+  });
+  assert.equal(blockedOutside.ok, false);
+
+  const bought = applyAutoShopSpikeAction({
+    cash: 3000,
+    ownedUpgrades: [],
+    vanSpikesEquipped: false,
+    vanInAutoShop: true,
+    vanUnderground: false,
+    upgrade: spikes,
+  });
+  assert.equal(bought.ok, true);
+  assert.equal(bought.action, 'bought');
+  assert.equal(bought.cash, 500);
+  assert.equal(bought.vanSpikesEquipped, true);
+  assert.equal(hasActiveVanSpikes(bought.ownedUpgrades, bought.vanSpikesEquipped), true);
+
+  // Kfz-Meister can demount spikes without charging again
+  const demounted = applyAutoShopSpikeAction({
+    cash: bought.cash,
+    ownedUpgrades: bought.ownedUpgrades,
+    vanSpikesEquipped: bought.vanSpikesEquipped,
+    vanInAutoShop: true,
+    vanUnderground: false,
+    upgrade: spikes,
+  });
+  assert.equal(demounted.ok, true);
+  assert.equal(demounted.action, 'demounted');
+  assert.equal(demounted.cash, 500);
+  assert.equal(demounted.vanSpikesEquipped, false);
+  assert.equal(hasActiveVanSpikes(demounted.ownedUpgrades, demounted.vanSpikesEquipped), false);
+
+  // And remount them later for free when Van is back in bay
+  const remounted = applyAutoShopSpikeAction({
+    cash: demounted.cash,
+    ownedUpgrades: demounted.ownedUpgrades,
+    vanSpikesEquipped: demounted.vanSpikesEquipped,
+    vanInAutoShop: true,
+    vanUnderground: false,
+    upgrade: spikes,
+  });
+  assert.equal(remounted.ok, true);
+  assert.equal(remounted.action, 'mounted');
+  assert.equal(remounted.cash, 500);
+  assert.equal(remounted.vanSpikesEquipped, true);
+  assert.equal(hasActiveVanSpikes(remounted.ownedUpgrades, remounted.vanSpikesEquipped), true);
+});
+
+test('Schwarzmarkt barrier confines Van to elevator lane while keeping pedestrian passages clear', () => {
+  // Van spawns clear and can drive a short distance forward out of elevator and back in
+  assert.equal(
+    doesVanOverlapSchwarzmarktBarriers(
+      SCHWARZMARKT_VAN_SPAWN.x,
+      SCHWARZMARKT_VAN_SPAWN.z,
+      SCHWARZMARKT_VAN_SPAWN.yaw,
+    ),
+    false,
+  );
+  for (let vx = 16.5; vx <= 24.0; vx += 0.5) {
+    assert.equal(
+      doesVanOverlapSchwarzmarktBarriers(vx, -62, -Math.PI / 2),
+      false,
+      `Expected Van at x=${vx} to move freely along elevator lane`,
+    );
+  }
+
+  // Van cannot cross into main Schwarzmarkt hall (x=13.3), North cryo bay (z=-65.8), or South bay (z=-58.2) at any angle
+  for (let deg = 0; deg < 360; deg += 15) {
+    const yaw = (deg * Math.PI) / 180;
+    for (const z of [-65.0, -64.7, -63.0, -62.0, -61.0, -59.3, -59.0]) {
+      assert.equal(
+        doesVanOverlapSchwarzmarktBarriers(13.3, z, yaw),
+        true,
+        `Van at x=13.3, z=${z}, deg=${deg} must be blocked by West barrier`,
+      );
+    }
+    assert.equal(
+      doesVanOverlapSchwarzmarktBarriers(19.2, -65.8, yaw),
+      true,
+      `Van at z=-65.8, deg=${deg} must be blocked by North guardrail`,
+    );
+    assert.equal(
+      doesVanOverlapSchwarzmarktBarriers(19.2, -58.2, yaw),
+      true,
+      `Van at z=-58.2, deg=${deg} must be blocked by South guardrail`,
+    );
+  }
+
+  // Agent 47 on foot can walk straight through both 1.8m pedestrian gates (z=-64.7 & z=-59.3)
+  for (const gateZ of [-64.7, -59.3]) {
+    for (let px = 11.0; px <= 16.0; px += 0.25) {
+      assert.equal(
+        doesPlayerOverlapSchwarzmarktBarriers(px, gateZ),
+        false,
+        `Player at (${px}, ${gateZ}) must pass freely through pedestrian gate`,
+      );
+    }
+  }
+});
+

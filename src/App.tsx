@@ -3,7 +3,11 @@ import { GameCanvas } from './components/GameCanvas';
 import { HudOverlay } from './components/HudOverlay';
 import { LargeMapModal } from './components/Minimap';
 import { TouchControls } from './components/TouchControls';
-import { canAimWeapon, craftPistolWithSuppressor } from './game/combatPhysics';
+import {
+  canAimWeapon,
+  craftPistolWithSuppressor,
+  type SeveredLimbMap,
+} from './game/combatPhysics';
 import {
   buyConsumable,
   consumeConsumable,
@@ -11,6 +15,7 @@ import {
   getTotalConsumableCount,
 } from './game/consumables';
 import {
+  applyAutoShopSpikeAction,
   DEFAULT_KEY_BINDINGS,
   DISTRICTS,
   formatKeyCode,
@@ -18,6 +23,7 @@ import {
 } from './game/worldData';
 import { soundEngine } from './game/audio';
 import {
+  AutoShopUpgradeItem,
   ConsumableItem,
   ControlSettings,
   HudSnapshot,
@@ -39,6 +45,7 @@ const DEFAULT_SAVE: SavedProgress = {
   equippedWeapon: null,
   pistolSuppressed: false,
   ownedUpgrades: [],
+  vanSpikesEquipped: false,
 };
 
 const DEFAULT_SETTINGS: ControlSettings = {
@@ -78,6 +85,7 @@ function loadProgress(): SavedProgress {
     for (const [k, v] of Object.entries(rawConsumables)) {
       if (typeof v === 'number' && v > 0) consumables[k] = Math.floor(v);
     }
+    const ownedUpgrades = Array.isArray(parsed.ownedUpgrades) ? parsed.ownedUpgrades : [];
     return {
       cash: typeof parsed.cash === 'number' ? parsed.cash : DEFAULT_SAVE.cash,
       discoveredDistricts: Array.isArray(parsed.discoveredDistricts)
@@ -88,7 +96,11 @@ function loadProgress(): SavedProgress {
       ownedWeapons,
       equippedWeapon,
       pistolSuppressed,
-      ownedUpgrades: Array.isArray(parsed.ownedUpgrades) ? parsed.ownedUpgrades : [],
+      ownedUpgrades,
+      vanSpikesEquipped:
+        typeof parsed.vanSpikesEquipped === 'boolean'
+          ? parsed.vanSpikesEquipped && ownedUpgrades.includes('upgrade-spikes')
+          : ownedUpgrades.includes('upgrade-spikes'),
     };
   } catch {
     return DEFAULT_SAVE;
@@ -134,6 +146,7 @@ export default function App() {
   const [weaponDealerOpen, setWeaponDealerOpen] = useState(false);
   const [tableModalOpen, setTableModalOpen] = useState(false);
   const [craftingTableOpen, setCraftingTableOpen] = useState(false);
+  const [autoShopOpen, setAutoShopOpen] = useState(false);
   const [gasShopState, setGasShopState] = useState<{ open: boolean; title: string }>({
     open: false,
     title: 'Tankstelle',
@@ -142,8 +155,11 @@ export default function App() {
     seq: number;
     item: ConsumableItem;
   } | null>(null);
-  const [tableNpc, setTableNpc] = useState<{ name: string; organs: OrganItem[] } | null>(null);
-  const [removeTableBodyTrigger, setRemoveTableBodyTrigger] = useState(0);
+  const [tableNpc, setTableNpc] = useState<{
+    name: string;
+    organs: OrganItem[];
+    severedLimbs: SeveredLimbMap;
+  } | null>(null);
 
   const [isTouchDevice] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -180,6 +196,7 @@ export default function App() {
     discoveredDistricts: savedProgress.discoveredDistricts,
     isUnderground: false,
     vanUnderground: false,
+    vanInAutoShop: false,
     inVehicle: false,
     inVanInterior: false,
     inGasStationShop: false,
@@ -195,6 +212,8 @@ export default function App() {
     equippedWeapon: savedProgress.equippedWeapon,
     pistolSuppressed: savedProgress.pistolSuppressed,
     ownedUpgrades: savedProgress.ownedUpgrades,
+    vanSpikesEquipped:
+      savedProgress.ownedUpgrades.includes('upgrade-spikes') && savedProgress.vanSpikesEquipped,
     nearbyPrompt: null,
     isCrouching: false,
     isSprinting: false,
@@ -261,6 +280,7 @@ export default function App() {
         setWeaponDealerOpen(false);
         setTableModalOpen(false);
         setCraftingTableOpen(false);
+        setAutoShopOpen(false);
         setGasShopState((prev) => ({ ...prev, open: false }));
         setLargeMapOpen((v) => !v);
       } else if (e.code === 'Escape') {
@@ -268,9 +288,11 @@ export default function App() {
         else if (organBuyerOpen) setOrganBuyerOpen(false);
         else if (weaponDealerOpen) setWeaponDealerOpen(false);
         else if (craftingTableOpen) setCraftingTableOpen(false);
+        else if (autoShopOpen) setAutoShopOpen(false);
         else if (gasShopState.open) setGasShopState((prev) => ({ ...prev, open: false }));
         else if (tableModalOpen) {
           setTableModalOpen(false);
+          if (tableNpc && tableNpc.organs.length === 0) setTableNpc(null);
         } else {
           setSettingsOpen((v) => !v);
         }
@@ -281,6 +303,7 @@ export default function App() {
         !weaponDealerOpen &&
         !tableModalOpen &&
         !craftingTableOpen &&
+        !autoShopOpen &&
         !gasShopState.open &&
         !hud.inVehicle &&
         !hud.inVanInterior
@@ -332,6 +355,7 @@ export default function App() {
     weaponDealerOpen,
     tableModalOpen,
     craftingTableOpen,
+    autoShopOpen,
     gasShopState.open,
     tableNpc,
     settings.keyBindings.map,
@@ -341,9 +365,12 @@ export default function App() {
     hud.carryingNpc,
   ]);
 
-  const handlePlaceNpcOnTable = useCallback((npcName: string, organs: OrganItem[]) => {
-    setTableNpc((prev) => (prev ? prev : { name: npcName, organs }));
-  }, []);
+  const handlePlaceNpcOnTable = useCallback(
+    (npcName: string, organs: OrganItem[], severedLimbs: SeveredLimbMap) => {
+      setTableNpc({ name: npcName, organs, severedLimbs });
+    },
+    [],
+  );
 
   const handleTakeOrgan = useCallback(
     (uid: string) => {
@@ -375,14 +402,16 @@ export default function App() {
 
   const handleCloseTableModal = useCallback(() => {
     setTableModalOpen(false);
-  }, []);
+    if (tableNpc && tableNpc.organs.length === 0) {
+      setTableNpc(null);
+    }
+  }, [tableNpc]);
 
   const handleRemoveTableBody = useCallback(() => {
-    if (!tableNpc || tableNpc.organs.length > 0) return;
+    soundEngine.playDoorLatch();
     setTableModalOpen(false);
     setTableNpc(null);
-    setRemoveTableBodyTrigger((n) => n + 1);
-  }, [tableNpc]);
+  }, []);
 
   const handleSellOrgan = useCallback(
     (uid: string) => {
@@ -512,6 +541,35 @@ export default function App() {
     });
   }, []);
 
+  const handleBuyAutoShopUpgrade = useCallback(
+    (upgrade: AutoShopUpgradeItem) => {
+      if (!hud.vanInAutoShop || hud.vanUnderground) return;
+      setSavedProgress((prev) => {
+        const res = applyAutoShopSpikeAction({
+          cash: prev.cash,
+          ownedUpgrades: prev.ownedUpgrades,
+          vanSpikesEquipped: prev.vanSpikesEquipped,
+          vanInAutoShop: hud.vanInAutoShop,
+          vanUnderground: hud.vanUnderground,
+          upgrade,
+        });
+        if (!res.ok) return prev;
+        if (res.action === 'demounted') {
+          soundEngine.playDoorLatch();
+        } else {
+          soundEngine.playCarUpgrade();
+        }
+        return {
+          ...prev,
+          cash: res.cash,
+          ownedUpgrades: res.ownedUpgrades,
+          vanSpikesEquipped: res.vanSpikesEquipped,
+        };
+      });
+    },
+    [hud.vanInAutoShop, hud.vanUnderground],
+  );
+
   const handleConsumeItem = useCallback((item: ConsumableItem) => {
     setSavedProgress((prev) => {
       const res = consumeConsumable(prev.consumables, item);
@@ -543,6 +601,7 @@ export default function App() {
     weaponDealerOpen ||
     tableModalOpen ||
     craftingTableOpen ||
+    autoShopOpen ||
     gasShopState.open;
   const kb = settings.keyBindings;
 
@@ -561,13 +620,14 @@ export default function App() {
         settings={settings}
         paused={!started || anyModalOpen}
         hasTableNpc={Boolean(tableNpc)}
-        removeTableBodyTrigger={removeTableBodyTrigger}
+        tableSeveredLimbs={tableNpc?.severedLimbs ?? null}
         consumableTrigger={consumableTrigger}
         onOpenOrganBuyer={() => setOrganBuyerOpen(true)}
         onOpenWeaponDealer={() => setWeaponDealerOpen(true)}
         onOpenGasShop={(_shopId, shopLabel) =>
           setGasShopState({ open: true, title: shopLabel })
         }
+        onOpenAutoShop={() => setAutoShopOpen(true)}
         onOpenTableInventory={() => {
           if (tableNpc) setTableModalOpen(true);
         }}
@@ -594,6 +654,9 @@ export default function App() {
           pistolSuppressed={savedProgress.pistolSuppressed}
           gasShopOpen={gasShopState.open}
           gasShopTitle={gasShopState.title}
+          autoShopOpen={autoShopOpen}
+          ownedUpgrades={savedProgress.ownedUpgrades}
+          vanSpikesEquipped={savedProgress.vanSpikesEquipped}
           consumables={savedProgress.consumables}
           onOpenLargeMap={() => setLargeMapOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -615,6 +678,8 @@ export default function App() {
           onSelectWeapon={handleSelectWeapon}
           onCloseGasShop={() => setGasShopState((prev) => ({ ...prev, open: false }))}
           onBuyConsumable={handleBuyConsumable}
+          onCloseAutoShop={() => setAutoShopOpen(false)}
+          onBuyAutoShopUpgrade={handleBuyAutoShopUpgrade}
           onConsumeItem={handleConsumeItem}
           onToggleAim={handleToggleAim}
           onResetSave={handleResetSave}

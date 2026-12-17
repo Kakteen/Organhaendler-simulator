@@ -19,15 +19,21 @@ import {
 } from '../game/character';
 import {
   applyPlayerAttackHit,
+  applySpikedVanImpact,
+  applyVanCollisionRagdoll,
   canAimWeapon,
-  canPlaceNpcInVan,
   createInitialSeveredLimbs,
   createRagdollState,
   findAutoAimHeadTarget,
   getVehicleWheelWorldPositions,
+  isBodyDismembered,
+  isShopWorkerAvailable,
   launchRagdoll,
   resolveVehicleDriveOverAndWheels,
+  type SeveredLimbMap,
+  SHOP_WORKER_RESPAWN_SEC,
   stepRagdollPhysics,
+  stepShopWorkerRespawn,
   supportsAutoAim,
 } from '../game/combatPhysics';
 import {
@@ -43,6 +49,9 @@ import {
   formatKeyCode,
   generateNpcOrgans,
   getDistrictAt,
+  hasActiveVanSpikes,
+  isVanInAutoShopBay,
+  SCHWARZMARKT_VAN_SPAWN,
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
 import { soundEngine } from '../game/audio';
@@ -53,14 +62,15 @@ interface GameCanvasProps {
   settings: ControlSettings;
   paused: boolean;
   hasTableNpc: boolean;
-  removeTableBodyTrigger: number;
+  tableSeveredLimbs: SeveredLimbMap | null;
   consumableTrigger: { seq: number; item: ConsumableItem } | null;
   onOpenOrganBuyer: () => void;
   onOpenWeaponDealer: () => void;
   onOpenGasShop: (shopId: string, shopLabel: string) => void;
+  onOpenAutoShop: () => void;
   onOpenTableInventory: () => void;
   onOpenCraftingTable: () => void;
-  onPlaceNpcOnTable: (npcName: string, organs: OrganItem[]) => void;
+  onPlaceNpcOnTable: (npcName: string, organs: OrganItem[], severedLimbs: SeveredLimbMap) => void;
   onProgressChange: (progress: SavedProgress) => void;
   onHudUpdate: (snapshot: HudSnapshot) => void;
 }
@@ -87,11 +97,12 @@ export function GameCanvas({
   settings,
   paused,
   hasTableNpc,
-  removeTableBodyTrigger,
+  tableSeveredLimbs,
   consumableTrigger,
   onOpenOrganBuyer,
   onOpenWeaponDealer,
   onOpenGasShop,
+  onOpenAutoShop,
   onOpenTableInventory,
   onOpenCraftingTable,
   onPlaceNpcOnTable,
@@ -109,8 +120,9 @@ export function GameCanvas({
   progressRef.current = initialProgress;
   const hasTableNpcRef = useRef(hasTableNpc);
   hasTableNpcRef.current = hasTableNpc;
+  const tableSeveredLimbsRef = useRef<SeveredLimbMap | null>(tableSeveredLimbs);
+  tableSeveredLimbsRef.current = tableSeveredLimbs;
   const pendingConsumableRef = useRef<ConsumableItem | null>(null);
-  const pendingRemoveTableBodyRef = useRef(false);
 
   useEffect(() => {
     if (consumableTrigger) {
@@ -118,18 +130,14 @@ export function GameCanvas({
     }
   }, [consumableTrigger]);
 
-  useEffect(() => {
-    if (removeTableBodyTrigger > 0) {
-      pendingRemoveTableBodyRef.current = true;
-    }
-  }, [removeTableBodyTrigger]);
-
   const onOpenOrganBuyerRef = useRef(onOpenOrganBuyer);
   onOpenOrganBuyerRef.current = onOpenOrganBuyer;
   const onOpenWeaponDealerRef = useRef(onOpenWeaponDealer);
   onOpenWeaponDealerRef.current = onOpenWeaponDealer;
   const onOpenGasShopRef = useRef(onOpenGasShop);
   onOpenGasShopRef.current = onOpenGasShop;
+  const onOpenAutoShopRef = useRef(onOpenAutoShop);
+  onOpenAutoShopRef.current = onOpenAutoShop;
   const onOpenTableInventoryRef = useRef(onOpenTableInventory);
   onOpenTableInventoryRef.current = onOpenTableInventory;
   const onOpenCraftingTableRef = useRef(onOpenCraftingTable);
@@ -333,8 +341,7 @@ export function GameCanvas({
     let vanUnderground = false;
     let inVehicle = false;
     let inVanInterior = false;
-    let carriedPed: WorldPedestrian | WorldPatrol | null = null;
-    let tableNpcPed: WorldPedestrian | WorldPatrol | null = null;
+    let carriedPed: WorldPedestrian | null = null;
     let punchAnimTimer = 0;
     let punchCooldown = 0;
     let tracerTimer = 0;
@@ -759,39 +766,17 @@ export function GameCanvas({
       const curSettings = settingsRef.current;
       const kb = curSettings.keyBindings;
 
-      if (pendingRemoveTableBodyRef.current) {
-        pendingRemoveTableBodyRef.current = false;
-        hasTableNpcRef.current = false;
-        world.tableNpcGroup.visible = false;
-        syncCharacterDismemberment(world.tableNpcRig, createInitialSeveredLimbs(), false);
-        if (tableNpcPed) {
-          tableNpcPed.organs = [];
-          tableNpcPed.state = 'carried';
-          carriedPed = tableNpcPed;
-          tableNpcPed = null;
-        }
-        if (inVanInterior) {
-          const v = world.playerVan;
-          const rearOutX = v.x - Math.sin(v.yaw) * 3.25;
-          const rearOutZ = v.z - Math.cos(v.yaw) * 3.25;
-          setEnvironmentLayer(vanUnderground ? 'underground' : 'surface');
-          playerX = rearOutX;
-          playerZ = rearOutZ;
-          playerY = world.groundHeightAt(playerX, playerZ, vanUnderground);
-          playerYaw = v.yaw + Math.PI;
-          camYaw = playerYaw;
-          camPitch = 0.28;
-          agent47.root.visible = true;
-        }
-        soundEngine.playDoorLatch();
-        showToast('Leeren Körper aus dem Van getragen — lege ihn draußen ab');
-      }
-
-      // Sync table NPC and crafting-table prop visibility with React state
+      // Sync table NPC (torso-only if dismembered!), Van front spikes & crafting-table props
       world.tableNpcGroup.visible = hasTableNpcRef.current;
-      if (!hasTableNpcRef.current) {
-        syncCharacterDismemberment(world.tableNpcRig, createInitialSeveredLimbs(), false);
-      }
+      syncCharacterDismemberment(
+        world.tableNpcRig,
+        tableSeveredLimbsRef.current ?? createInitialSeveredLimbs(),
+        false,
+      );
+      world.playerVan.frontSpikesGroup.visible = hasActiveVanSpikes(
+        progressRef.current.ownedUpgrades,
+        progressRef.current.vanSpikesEquipped,
+      );
       const ownedSet = progressRef.current.ownedWeapons;
       const wbHasPistol = ownedSet.includes('weapon-pistol');
       const wbHasSupp = ownedSet.includes('item-suppressor');
@@ -811,17 +796,19 @@ export function GameCanvas({
       }
       const isAiming = !pausedRef.current && aimEligibleNow && inp.aimActive;
 
-      // Sync gas station cutaway roofs when walking inside a gas station shop
+      // Sync walk-in / drive-in cutaway roofs (gas stations + auto-shop)
       inGasStationShop = false;
-      if (!isUnderground && !inVanInterior && !inVehicle) {
+      if (!isUnderground && !inVanInterior) {
         for (const gs of world.gasStationInteriors) {
+          const checkAllowed = !inVehicle || Boolean(gs.hideInVehicle);
           const inside =
+            checkAllowed &&
             playerX >= gs.minX &&
             playerX <= gs.maxX &&
             playerZ >= gs.minZ &&
             playerZ <= gs.maxZ;
           gs.roofGroup.visible = !inside;
-          if (inside) inGasStationShop = true;
+          if (inside && !inVehicle) inGasStationShop = true;
         }
       } else {
         for (const gs of world.gasStationInteriors) {
@@ -1046,9 +1033,9 @@ export function GameCanvas({
             vanUnderground = true;
             setEnvironmentLayer('underground');
             world.undergroundGroup.add(van.mesh);
-            van.x = 18.5;
-            van.z = -62;
-            van.yaw = -Math.PI / 2;
+            van.x = SCHWARZMARKT_VAN_SPAWN.x;
+            van.z = SCHWARZMARKT_VAN_SPAWN.z;
+            van.yaw = SCHWARZMARKT_VAN_SPAWN.yaw;
             van.speed = 0;
             van.steerAngle = 0;
             vanPhys.vx = 0;
@@ -1441,7 +1428,7 @@ export function GameCanvas({
             isAiming,
           );
 
-          // Update Carried Unconscious/Dismembered NPC over Agent 47's shoulder
+          // Update Carried Unconscious NPC / Torso over Agent 47's shoulder
           if (carriedPed) {
             const sideX = Math.cos(playerYaw) * 0.28;
             const sideZ = -Math.sin(playerYaw) * 0.28;
@@ -1569,7 +1556,84 @@ export function GameCanvas({
           if (Math.abs(npc.x - vx) > halfL + 2.0 && Math.abs(npc.z - vz) > halfL + 2.0) {
             return;
           }
+          if (npc.state === 'done' || npc.state === 'carried') return;
+
+          const hasSpikes =
+            isPlayerVan &&
+            hasActiveVanSpikes(
+              progressRef.current.ownedUpgrades,
+              progressRef.current.vanSpikesEquipped,
+            );
           const gY = world.groundHeightAt(npc.x, npc.z, false);
+
+          // Without Spike-Upgrade: zero damage, zero blood, pure speed-scaled ragdoll launch & full recovery!
+          if (!hasSpikes) {
+            if (Math.abs(vspeed) < 0.85 || npc.vanImpactCooldown > 0) return;
+            const dx = npc.x - vx;
+            const dz = npc.z - vz;
+            const sinY = Math.sin(vyaw);
+            const cosY = Math.cos(vyaw);
+            const lx = dx * cosY - dz * sinY;
+            const lz = dx * sinY + dz * cosY;
+            if (Math.abs(lx) < halfW + 0.32 && Math.abs(lz) < halfL + 0.35) {
+              const hit = applyVanCollisionRagdoll(npc, vx, vz, vvx, vvz, vspeed, Math.random());
+              if (hit) {
+                npc.vanImpactCooldown = 0.5;
+                soundEngine.playPunch(true);
+                if (isPlayerVan && vanBumpSoundCooldown <= 0) {
+                  vanPhys.chassisVelY += 0.16;
+                  soundEngine.playSuspensionBump(0.45);
+                  vanBumpSoundCooldown = 0.24;
+                }
+              }
+            }
+            return;
+          }
+
+          // With Front Bumper Spikes ("Zacken"): high-impact bloody dismemberment & persistent Torso!
+          if (npc.state !== 'dismembered' && Math.abs(vspeed) >= 1.05) {
+            const dx = npc.x - vx;
+            const dz = npc.z - vz;
+            const sinY = Math.sin(vyaw);
+            const cosY = Math.cos(vyaw);
+            const lx = dx * cosY - dz * sinY;
+            const lz = dx * sinY + dz * cosY;
+            if (Math.abs(lx) < halfW + 0.32 && Math.abs(lz) < halfL + 0.45) {
+              const ev = applySpikedVanImpact(npc, vx, vz, vvx, vvz, vspeed, Math.random());
+              syncCharacterDismemberment(npc.rig, npc.severedLimbs, false);
+              for (const limbId of ev.newlySevered) {
+                world.goreSystem.spawnSeveredLimb(
+                  npc.rig.style,
+                  limbId,
+                  maxAnisotropy,
+                  npc.x,
+                  gY + 0.42,
+                  npc.z,
+                  ev.flingDirX,
+                  ev.flingDirZ,
+                  ev.impactSpeed,
+                );
+              }
+              world.goreSystem.spawnBloodBurst(
+                npc.x,
+                gY + 0.35,
+                npc.z,
+                ev.flingDirX,
+                ev.flingDirZ,
+                ev.impactSpeed,
+                34,
+              );
+              world.goreSystem.spawnBloodPool(npc.x, gY, npc.z, 1.45);
+              vanPhys.wheelBloodTimer[0] = 4.5;
+              vanPhys.wheelBloodTimer[1] = 4.5;
+              vanPhys.chassisVelY += 0.24;
+              camShake = Math.max(camShake, 0.24);
+              soundEngine.playDismemberment();
+              showToast(`${npc.name} von den Zacken zerfetzt — Torso bleibt liegen!`);
+              return;
+            }
+          }
+
           const res = resolveVehicleDriveOverAndWheels(
             npc,
             vx,
@@ -1583,6 +1647,7 @@ export function GameCanvas({
             halfL,
             gY,
             Math.random(),
+            true,
           );
           if (res.knockedDownNow) {
             soundEngine.playPunch(true);
@@ -1640,13 +1705,8 @@ export function GameCanvas({
               camShake = Math.max(camShake, 0.22);
             }
             soundEngine.playDismemberment();
-            if (npc.state === 'dismembered') {
-              npc.respawnTimer = 45;
-            }
             if (ev.becameDismembered) {
-              showToast(
-                `${npc.name} zerstückelt — Organe noch verwertbar! [${formatKeyCode(kb.interact)}] zum Aufheben`,
-              );
+              showToast(`${npc.name} von den Zacken zerfetzt — Torso bleibt liegen!`);
             }
           }
         };
@@ -1712,7 +1772,6 @@ export function GameCanvas({
                 p.currentIdx = 1 % p.waypoints.length;
                 p.hits = 0;
                 p.state = 'walking';
-                p.organs = generateNpcOrgans();
                 p.severedLimbs = createInitialSeveredLimbs();
                 syncCharacterDismemberment(p.rig, p.severedLimbs, true);
                 p.rig.root.visible = true;
@@ -1725,47 +1784,16 @@ export function GameCanvas({
             p.rig.root.position.set(p.x, p.y, p.z);
             p.rig.root.rotation.set(p.rotX, p.yaw, p.rotZ);
             applyRagdollPose(p.rig, p.limbs);
-            syncCharacterDismemberment(p.rig, p.severedLimbs, true);
-            if (p.organs.length === 0) {
-              p.respawnTimer -= dt;
-              if (p.respawnTimer <= 0) {
-                const startWp = p.waypoints[0];
-                Object.assign(p, createRagdollState(startWp.x, startWp.y, 0));
-                p.currentIdx = 1 % p.waypoints.length;
-                p.hits = 0;
-                p.state = 'walking';
-                p.organs = generateNpcOrgans();
-                p.severedLimbs = createInitialSeveredLimbs();
-                syncCharacterDismemberment(p.rig, p.severedLimbs, true);
-                p.rig.root.visible = true;
-                p.rig.root.rotation.set(0, 0, 0);
-                applyRagdollPose(p.rig, p.limbs);
-              }
-            }
-          } else if (p.state === 'done') {
             p.respawnTimer -= dt;
             if (p.respawnTimer <= 0) {
-              const startWp = p.waypoints[0];
-              Object.assign(p, createRagdollState(startWp.x, startWp.y, 0));
-              p.currentIdx = 1 % p.waypoints.length;
-              p.hits = 0;
-              p.state = 'walking';
-              p.organs = generateNpcOrgans();
-              p.severedLimbs = createInitialSeveredLimbs();
-              syncCharacterDismemberment(p.rig, p.severedLimbs, true);
-              p.rig.root.visible = true;
-              p.rig.root.rotation.set(0, 0, 0);
-              applyRagdollPose(p.rig, p.limbs);
+              p.state = 'getting_up';
+              p.staysDown = false;
+              p.getUpProgress = 0;
             }
           }
         }
 
-        // Animate Gas Station Clerks behind the counters
-        for (const clerk of world.gasStationClerks) {
-          animateCharacterRig(clerk, dt, 0, false, true, false);
-        }
-
-        // Update Street & Gas Station Customer Pedestrians
+        // Update Street, Gas Station Customer & Shop Worker Pedestrians
         for (let pi = 0; pi < world.pedestrians.length; pi++) {
           const ped = world.pedestrians[pi];
           if (ped.hitFlash > 0) {
@@ -1800,7 +1828,8 @@ export function GameCanvas({
               const dx = wp.x - ped.x;
               const dz = wp.y - ped.z;
               const dist = Math.hypot(dx, dz);
-              if (dist < 0.7) {
+              const wpRadius = ped.isShopWorker ? 0.3 : 0.7;
+              if (dist < wpRadius) {
                 if (ped.pauseAtWaypoints?.includes(ped.currentIdx)) {
                   ped.pauseTimer = 2.4;
                 }
@@ -1808,6 +1837,9 @@ export function GameCanvas({
               } else {
                 movedSpeed = moveNpcSafely(ped, dx / dist, dz / dist, dt);
               }
+            }
+            if (ped.isShopWorker && movedSpeed === 0 && ped.spawnYaw !== undefined) {
+              ped.yaw = dampAngle(ped.yaw, ped.spawnYaw, 8, dt);
             }
             ped.y = world.groundHeightAt(ped.x, ped.z, false);
             ped.rig.root.visible = true;
@@ -1847,45 +1879,14 @@ export function GameCanvas({
               }
             }
 
-            if (ped.state === 'dismembered') {
-              ped.respawnTimer -= dt;
-              if (ped.respawnTimer <= 0) {
-                const startWp = ped.waypoints[0];
-                Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
-                ped.currentIdx = 1 % ped.waypoints.length;
-                ped.hits = 0;
-                ped.state = 'walking';
-                ped.organs = generateNpcOrgans();
-                ped.severedLimbs = createInitialSeveredLimbs();
-                syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
-                ped.rig.root.visible = true;
-                ped.rig.root.rotation.set(0, 0, 0);
-                applyRagdollPose(ped.rig, ped.limbs);
-              }
-            }
+            // Torso of a dismembered pedestrian remains on the ground until picked up & operated on!
           } else if (ped.state === 'knocked_out') {
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);
             ped.rig.root.rotation.set(ped.rotX, ped.yaw, ped.rotZ);
             applyRagdollPose(ped.rig, ped.limbs);
             syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
-            if (ped.organs.length === 0) {
-              ped.respawnTimer -= dt;
-              if (ped.respawnTimer <= 0) {
-                const startWp = ped.waypoints[0];
-                Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
-                ped.currentIdx = 1 % ped.waypoints.length;
-                ped.hits = 0;
-                ped.state = 'walking';
-                ped.organs = generateNpcOrgans();
-                ped.severedLimbs = createInitialSeveredLimbs();
-                syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
-                ped.rig.root.visible = true;
-                ped.rig.root.rotation.set(0, 0, 0);
-                applyRagdollPose(ped.rig, ped.limbs);
-              }
-            }
-          } else if (ped.state === 'done') {
+          } else if (!ped.isShopWorker && ped.state === 'done') {
             ped.respawnTimer -= dt;
             if (ped.respawnTimer <= 0) {
               const startWp = ped.waypoints[0];
@@ -1900,6 +1901,17 @@ export function GameCanvas({
               ped.rig.root.rotation.set(0, 0, 0);
               applyRagdollPose(ped.rig, ped.limbs);
             }
+          }
+
+          // Shop workers (gas station clerks & KFZ-Meister) respawn 1 minute after being killed/KO'd
+          if (ped.isShopWorker && stepShopWorkerRespawn(ped, dt)) {
+            ped.currentIdx = 0;
+            ped.organs = generateNpcOrgans();
+            syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
+            ped.rig.root.visible = true;
+            ped.rig.root.position.set(ped.x, ped.y, ped.z);
+            ped.rig.root.rotation.set(0, ped.yaw, 0);
+            applyRagdollPose(ped.rig, ped.limbs);
           }
         }
 
@@ -2075,7 +2087,7 @@ export function GameCanvas({
             car.angVelY = (car.yaw - prevYaw) / Math.max(dt, 0.008);
           }
 
-          // Moving traffic cars can also run over downed/ragdolling NPCs and dismember them!
+          // Moving traffic cars launch standing/walking NPCs into non-lethal ragdoll physics (no blood, no damage)
           const carSpd = Math.hypot(car.vx, car.vz);
           if (carSpd >= 0.9) {
             const carWheels = getVehicleWheelWorldPositions(
@@ -2086,7 +2098,7 @@ export function GameCanvas({
               CAR_WHEEL_OFFSETS,
             );
             for (const ped of world.pedestrians) {
-              if (ped.state === 'walking' || ped.state === 'getting_up') continue;
+              if (ped.state === 'done' || ped.state === 'carried' || ped.state === 'dismembered') continue;
               applyVehicleToNpc(
                 ped,
                 car.x,
@@ -2309,33 +2321,23 @@ export function GameCanvas({
           }
 
           if (!isUnderground) {
-            // Unconscious or run-over/dismembered NPC pickup candidate (pedestrians & patrols)
+            // Unconscious NPC or dismembered Torso pickup candidate
             if (!carriedPed) {
-              const allHarvestables: (WorldPedestrian | WorldPatrol)[] = [
-                ...world.pedestrians,
-                ...world.patrols,
-              ];
-              for (const npc of allHarvestables) {
-                const settledDown =
-                  npc.state === 'knocked_out' ||
-                  npc.state === 'dismembered' ||
-                  (npc.state === 'ragdoll_ko' && Math.hypot(npc.vx, npc.vz) < 1.2);
-                if (!settledDown || npc.organs.length === 0) continue;
-                const dPed = Math.hypot(playerX - npc.x, playerZ - npc.z);
-                if (dPed <= 2.5 && dPed < closestDist) {
+              for (const ped of world.pedestrians) {
+                if (ped.state !== 'knocked_out' && ped.state !== 'dismembered') continue;
+                const dPed = Math.hypot(playerX - ped.x, playerZ - ped.z);
+                if (dPed <= 2.4 && dPed < closestDist) {
+                  const isTorso = isBodyDismembered(ped.severedLimbs);
                   closest = {
-                    id: npc.id,
+                    id: ped.id,
                     type: 'npc_knocked',
-                    title:
-                      npc.state === 'dismembered'
-                        ? `${npc.name} (überfahren) aufheben`
-                        : `${npc.name} aufheben`,
-                    subtitle: 'Zum Schwarzen Van tragen · Organe verwerten',
+                    title: isTorso ? `${ped.name} (Torso) aufheben` : `${ped.name} aufheben`,
+                    subtitle: 'Zum Schwarzen Van tragen & Organe entnehmen',
                     district: currentDistrict.id,
-                    x: npc.x,
+                    x: ped.x,
                     y: 0,
-                    z: npc.z,
-                    radius: 2.5,
+                    z: ped.z,
+                    radius: 2.4,
                   };
                   closestDist = dPed;
                 }
@@ -2353,16 +2355,12 @@ export function GameCanvas({
             const dCab = Math.hypot(playerX - cabX, playerZ - cabZ);
 
             if (carriedPed && (dRear <= 3.6 || dCab <= 3.6)) {
-              const occupied = hasTableNpcRef.current;
+              const isTorso = isBodyDismembered(carriedPed.severedLimbs);
               closest = {
                 id: 'van-rear',
                 type: 'van_rear',
-                title: occupied
-                  ? 'Operationsliege bereits belegt'
-                  : 'NPC hinten in den Van bringen',
-                subtitle: occupied
-                  ? 'Erst Organe vom aktuellen NPC im Van entnehmen'
-                  : 'Auf die Operationsliege legen',
+                title: isTorso ? 'Torso hinten in den Van bringen' : 'NPC hinten in den Van bringen',
+                subtitle: 'Auf die Operationsliege legen',
                 district: currentDistrict.id,
                 x: rearX,
                 y: isUnderground ? -14 : 0,
@@ -2449,32 +2447,38 @@ export function GameCanvas({
               soundEngine.playDoorLatch();
               showToast('Van-Laderaum verlassen');
             } else if (closest.type === 'van_rear') {
-              if (carriedPed && !canPlaceNpcInVan(true, hasTableNpcRef.current)) {
-                soundEngine.playDoorLatch();
-                showToast('Im Van liegt bereits ein NPC — erst Organe auf der Liege entnehmen!');
-              } else {
-                if (carriedPed) {
-                  syncCharacterDismemberment(world.tableNpcRig, carriedPed.severedLimbs, false);
-                  hasTableNpcRef.current = true;
-                  onPlaceNpcOnTableRef.current(carriedPed.name, carriedPed.organs);
-                  carriedPed.state = 'on_table';
-                  carriedPed.rig.root.visible = false;
-                  tableNpcPed = carriedPed;
-                  carriedPed = null;
-                  world.tableNpcGroup.visible = true;
-                  showToast('NPC auf die Operationsliege gelegt — klicke ihn an');
-                } else {
-                  showToast('Laderaum betreten — klicke auf Liege oder Crafting-Table');
+              if (carriedPed) {
+                const isTorso = isBodyDismembered(carriedPed.severedLimbs);
+                onPlaceNpcOnTableRef.current(carriedPed.name, carriedPed.organs, {
+                  ...carriedPed.severedLimbs,
+                });
+                syncCharacterDismemberment(world.tableNpcRig, carriedPed.severedLimbs, false);
+                carriedPed.state = 'done';
+                if (!carriedPed.isShopWorker) {
+                  carriedPed.respawnTimer = 26;
+                } else if (!carriedPed.respawnActive || carriedPed.respawnTimer <= 0) {
+                  carriedPed.respawnActive = true;
+                  carriedPed.respawnTimer = SHOP_WORKER_RESPAWN_SEC;
                 }
-                setEnvironmentLayer('van_interior');
-                playerX = 0;
-                playerY = -32;
-                playerZ = 1.9;
-                camYaw = Math.PI;
-                camPitch = 0.14;
-                agent47.root.visible = false;
-                soundEngine.playDoorLatch();
+                carriedPed.rig.root.visible = false;
+                carriedPed = null;
+                world.tableNpcGroup.visible = true;
+                showToast(
+                  isTorso
+                    ? 'Torso auf die Operationsliege gelegt — klicke ihn an'
+                    : 'NPC auf die Operationsliege gelegt — klicke ihn an',
+                );
+              } else {
+                showToast('Laderaum betreten — klicke auf Liege oder Crafting-Table');
               }
+              setEnvironmentLayer('van_interior');
+              playerX = 0;
+              playerY = -32;
+              playerZ = 1.9;
+              camYaw = Math.PI;
+              camPitch = 0.14;
+              agent47.root.visible = false;
+              soundEngine.playDoorLatch();
             } else if (closest.type === 'van_cab') {
               inVehicle = true;
               inputRef.current.crouch = false;
@@ -2486,18 +2490,16 @@ export function GameCanvas({
                 `Schwarzer Van gestartet — [${formatKeyCode(kb.interact)}] zum Aussteigen`,
               );
             } else if (closest.type === 'npc_knocked') {
-              const ped =
-                world.pedestrians.find((p) => p.id === closest!.id) ??
-                world.patrols.find((p) => p.id === closest!.id);
+              const ped = world.pedestrians.find((p) => p.id === closest!.id);
               if (ped) {
-                ped.vx = 0;
-                ped.vy = 0;
-                ped.vz = 0;
+                const isTorso = isBodyDismembered(ped.severedLimbs);
                 ped.state = 'carried';
                 carriedPed = ped;
                 soundEngine.playDoorLatch();
                 showToast(
-                  `${ped.name} wird getragen — bringe ihn hinten zum Schwarzen Van`,
+                  isTorso
+                    ? `Torso (${ped.name}) wird getragen — bringe ihn hinten zum Schwarzen Van`
+                    : `${ped.name} wird getragen — bringe ihn hinten zum Schwarzen Van`,
                 );
               }
             } else if (closest.type === 'sewer_enter' && closest.targetSpawn) {
@@ -2530,18 +2532,33 @@ export function GameCanvas({
               onOpenOrganBuyerRef.current();
             } else if (closest.type === 'weapon_dealer') {
               onOpenWeaponDealerRef.current();
-            } else if (closest.type === 'gas_shop') {
-              onOpenGasShopRef.current(closest.id, closest.shopLabel ?? closest.title);
+            } else if (closest.type === 'gas_shop' || closest.type === 'auto_shop') {
+              const shopWorker = closest.workerId
+                ? world.pedestrians.find((p) => p.id === closest!.workerId)
+                : undefined;
+              if (shopWorker && !isShopWorkerAvailable(shopWorker.state)) {
+                const rem = Math.max(
+                  1,
+                  Math.ceil(shopWorker.respawnTimer || SHOP_WORKER_RESPAWN_SEC),
+                );
+                showToast(
+                  shopWorker.state === 'carried'
+                    ? `${shopWorker.name} wird getragen — Respawn nach Ablage in 60s`
+                    : `${shopWorker.name} wurde ausgeschaltet — Respawn in ${rem}s`,
+                );
+              } else if (closest.type === 'gas_shop') {
+                onOpenGasShopRef.current(closest.id, closest.shopLabel ?? closest.title);
+              } else {
+                onOpenAutoShopRef.current();
+              }
             }
-          } else if (carriedPed) {
-            // Drop carried NPC gently on the ground if nowhere near the van
+          } else if (carriedPed && !isUnderground) {
+            // Drop carried NPC / Torso gently on the ground if nowhere near the van
             const dropX = playerX + Math.sin(playerYaw) * 0.9;
             const dropZ = playerZ + Math.cos(playerYaw) * 0.9;
-            const dropY = world.groundHeightAt(dropX, dropZ, isUnderground) + 0.25;
-            const anySevered = Object.values(carriedPed.severedLimbs).some(Boolean);
-            const emptied = carriedPed.organs.length === 0;
+            const isTorso = isBodyDismembered(carriedPed.severedLimbs);
             carriedPed.x = dropX;
-            carriedPed.y = dropY;
+            carriedPed.y = 0.25;
             carriedPed.z = dropZ;
             carriedPed.vx = 0;
             carriedPed.vy = 0;
@@ -2549,14 +2566,12 @@ export function GameCanvas({
             carriedPed.rotX = -Math.PI * 0.48;
             carriedPed.rotZ = 0;
             carriedPed.staysDown = true;
-            carriedPed.state = anySevered ? 'dismembered' : 'knocked_out';
-            if (anySevered || emptied) carriedPed.respawnTimer = 45;
-            carriedPed.rig.root.visible = !isUnderground;
-            carriedPed.rig.root.position.set(dropX, dropY, dropZ);
+            carriedPed.state = isTorso ? 'dismembered' : 'knocked_out';
+            carriedPed.rig.root.position.set(dropX, 0.25, dropZ);
             carriedPed.rig.root.rotation.set(-Math.PI * 0.48, carriedPed.yaw, 0);
-            syncCharacterDismemberment(carriedPed.rig, carriedPed.severedLimbs, !anySevered);
+            syncCharacterDismemberment(carriedPed.rig, carriedPed.severedLimbs, !isTorso);
             carriedPed = null;
-            showToast(emptied ? 'Leeren Körper abgelegt' : 'NPC abgelegt');
+            showToast(isTorso ? 'Torso abgelegt' : 'NPC abgelegt');
           }
         }
 
@@ -2579,11 +2594,13 @@ export function GameCanvas({
 
         if (elapsed - lastHudEmit > 0.07) {
           lastHudEmit = elapsed;
+          const vanInAutoShop = isVanInAutoShopBay(van.x, van.z, vanUnderground);
           onHudRef.current({
             district: currentDistrict,
             discoveredDistricts: progressRef.current.discoveredDistricts,
             isUnderground,
             vanUnderground,
+            vanInAutoShop,
             inVehicle,
             inVanInterior,
             inGasStationShop,
@@ -2606,14 +2623,30 @@ export function GameCanvas({
               progressRef.current.pistolSuppressed &&
               progressRef.current.ownedWeapons.includes('item-suppressor'),
             ownedUpgrades: progressRef.current.ownedUpgrades,
-            nearbyPrompt: closest
-              ? {
-                  id: closest.id,
-                  label: closest.title,
-                  sublabel:
-                    closest.type === 'organ_buyer' && !vanUnderground
-                      ? 'Parke deinen Van zuerst im Schwarzmarkt-Lager (Hafen)'
-                      : closest.subtitle,
+            vanSpikesEquipped: hasActiveVanSpikes(
+              progressRef.current.ownedUpgrades,
+              progressRef.current.vanSpikesEquipped,
+            ),
+            nearbyPrompt: (() => {
+              if (!closest) return null;
+              const closestWorker = closest.workerId
+                ? world.pedestrians.find((p) => p.id === closest!.workerId)
+                : undefined;
+              const workerDown =
+                closestWorker !== undefined && !isShopWorkerAvailable(closestWorker.state);
+              const sublabel = workerDown
+                ? closestWorker.state === 'carried'
+                  ? `${closestWorker.name} wird getragen — kein Verkauf`
+                  : `${closestWorker.name} ausgeschaltet — Respawn in ${Math.max(1, Math.ceil(closestWorker.respawnTimer || SHOP_WORKER_RESPAWN_SEC))}s`
+                : closest.type === 'organ_buyer' && !vanUnderground
+                  ? 'Parke deinen Van zuerst im Schwarzmarkt-Lager (Hafen)'
+                  : closest.type === 'auto_shop' && !vanInAutoShop
+                    ? 'Fahre deinen Van in die Werkstatt-Bucht für Upgrades'
+                    : closest.subtitle;
+              return {
+                id: closest.id,
+                label: closest.title,
+                sublabel,
                   actionType:
                     closest.type === 'van_cab' ||
                     closest.type === 'van_rear' ||
@@ -2627,11 +2660,13 @@ export function GameCanvas({
                             ? 'npc'
                             : closest.type === 'gas_shop'
                               ? 'shop'
-                              : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
-                                ? 'vendor'
-                                : 'sewer',
-                }
-              : null,
+                              : closest.type === 'auto_shop'
+                                ? 'auto_shop'
+                                : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
+                                  ? 'vendor'
+                                  : 'sewer',
+              };
+            })(),
             isCrouching,
             isSprinting,
             isAiming,

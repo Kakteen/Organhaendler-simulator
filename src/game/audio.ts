@@ -484,6 +484,39 @@ class SoundEngine {
     snapOsc.start(now + 0.02);
     snapOsc.stop(now + 0.16);
   }
+
+  playCarUpgrade() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Pneumatic impact wrench bursts + heavy steel lock clank
+    [0, 0.11, 0.22].forEach((offset, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(220 + idx * 55, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(95, now + offset + 0.075);
+      gain.gain.setValueAtTime(0.14, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.08);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.09);
+    });
+
+    const chime = ctx.createOscillator();
+    const chimeGain = ctx.createGain();
+    chime.type = 'triangle';
+    chime.frequency.setValueAtTime(523.25, now + 0.34);
+    chime.frequency.exponentialRampToValueAtTime(784, now + 0.56);
+    chimeGain.gain.setValueAtTime(0.16, now + 0.34);
+    chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    chime.connect(chimeGain);
+    chimeGain.connect(ctx.destination);
+    chime.start(now + 0.34);
+    chime.stop(now + 0.62);
+  }
 }
 
 export const soundEngine = new SoundEngine();

@@ -1,4 +1,11 @@
-import { DistrictInfo, KeyAction, KeyBindings, OrganItem, WeaponItem } from '../types/game';
+import {
+  AutoShopUpgradeItem,
+  DistrictInfo,
+  KeyAction,
+  KeyBindings,
+  OrganItem,
+  WeaponItem,
+} from '../types/game';
 
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   forward: 'KeyW',
@@ -239,3 +246,141 @@ export function getPreviousRequiredWeapon(weaponId: string): WeaponItem | null {
   if (idx <= 0) return null;
   return WEAPON_PROGRESSION[idx - 1];
 }
+
+export const AUTO_SHOP_BAY_BOUNDS = {
+  minX: 93.8,
+  maxX: 103.6,
+  minZ: -43.9,
+  maxZ: -33.2,
+} as const;
+
+export function isVanInAutoShopBay(
+  vanX: number,
+  vanZ: number,
+  vanUnderground: boolean,
+): boolean {
+  if (vanUnderground) return false;
+  return (
+    vanX >= AUTO_SHOP_BAY_BOUNDS.minX &&
+    vanX <= AUTO_SHOP_BAY_BOUNDS.maxX &&
+    vanZ >= AUTO_SHOP_BAY_BOUNDS.minZ &&
+    vanZ <= AUTO_SHOP_BAY_BOUNDS.maxZ
+  );
+}
+
+export const AUTO_SHOP_UPGRADES: AutoShopUpgradeItem[] = [
+  {
+    id: 'upgrade-spikes',
+    name: 'Front-Stoßstangen-Zacken (Spike-Upgrade)',
+    description:
+      'Massive Stahl-Zacken vorne an der Stoßstange deines Schwarzen Vans. Rammt du NPCs, zerfallen sie blutig und hinterlassen ihren Torso für den Laderaum — jederzeit vom Kfz-Meister ab- oder wieder anmontierbar.',
+    price: 2500,
+    effectLabel: 'Zacken an der Stoßstange · Blutiges Zerfallen · Torso bleibt liegen',
+  },
+];
+
+export function hasActiveVanSpikes(
+  ownedUpgrades: string[],
+  vanSpikesEquipped: boolean,
+): boolean {
+  return ownedUpgrades.includes('upgrade-spikes') && vanSpikesEquipped;
+}
+
+export function applyAutoShopSpikeAction(params: {
+  cash: number;
+  ownedUpgrades: string[];
+  vanSpikesEquipped: boolean;
+  vanInAutoShop: boolean;
+  vanUnderground: boolean;
+  upgrade: AutoShopUpgradeItem;
+}): {
+  ok: boolean;
+  cash: number;
+  ownedUpgrades: string[];
+  vanSpikesEquipped: boolean;
+  action: 'bought' | 'mounted' | 'demounted' | 'blocked';
+} {
+  const { cash, ownedUpgrades, vanSpikesEquipped, vanInAutoShop, vanUnderground, upgrade } = params;
+  if (!vanInAutoShop || vanUnderground) {
+    return { ok: false, cash, ownedUpgrades, vanSpikesEquipped, action: 'blocked' };
+  }
+  const alreadyOwned = ownedUpgrades.includes(upgrade.id);
+  if (!alreadyOwned) {
+    if (cash < upgrade.price) {
+      return { ok: false, cash, ownedUpgrades, vanSpikesEquipped, action: 'blocked' };
+    }
+    return {
+      ok: true,
+      cash: cash - upgrade.price,
+      ownedUpgrades: [...ownedUpgrades, upgrade.id],
+      vanSpikesEquipped: true,
+      action: 'bought',
+    };
+  }
+  const nextEquipped = !vanSpikesEquipped;
+  return {
+    ok: true,
+    cash,
+    ownedUpgrades,
+    vanSpikesEquipped: nextEquipped,
+    action: nextEquipped ? 'mounted' : 'demounted',
+  };
+}
+
+export const SCHWARZMARKT_VAN_SPAWN = {
+  x: 19.2,
+  z: -62,
+  yaw: -Math.PI / 2,
+} as const;
+
+/**
+ * Heavy barriers & steel guardrails confining the Van inside the Schwarzmarkt
+ * Auto-Fahrstuhl bay (x: 13.6..26.8, z: -65.6..-58.4), so the Van can only
+ * drive a short piece out of the lift and back while Agent 47 walks through
+ * the two 1.8m pedestrian passages at z = -64.7 and z = -59.3.
+ */
+export const SCHWARZMARKT_VAN_BARRIERS: readonly {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  label: string;
+}[] = [
+  { minX: 13.0, maxX: 26.8, minZ: -66.1, maxZ: -65.6, label: 'Schwarzmarkt Leitplanke Nord' },
+  { minX: 13.0, maxX: 26.8, minZ: -58.4, maxZ: -57.9, label: 'Schwarzmarkt Leitplanke Süd' },
+  { minX: 13.0, maxX: 13.6, minZ: -63.8, maxZ: -60.2, label: 'Schwarzmarkt Fahrbahn-Sperre Mitte' },
+  { minX: 13.0, maxX: 13.6, minZ: -68.0, maxZ: -65.6, label: 'Schwarzmarkt Absperr-Flügel Nord' },
+  { minX: 13.0, maxX: 13.6, minZ: -58.4, maxZ: -56.0, label: 'Schwarzmarkt Absperr-Flügel Süd' },
+];
+
+export function doesVanOverlapSchwarzmarktBarriers(
+  vx: number,
+  vz: number,
+  vyaw: number,
+): boolean {
+  const sinY = Math.sin(vyaw);
+  const cosY = Math.cos(vyaw);
+  const offsets = [-1.45, 0, 1.55];
+  const r = 1.18;
+  for (const off of offsets) {
+    const cx = vx + sinY * off;
+    const cz = vz + cosY * off;
+    for (const c of SCHWARZMARKT_VAN_BARRIERS) {
+      if (cx + r > c.minX && cx - r < c.maxX && cz + r > c.minZ && cz - r < c.maxZ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function doesPlayerOverlapSchwarzmarktBarriers(px: number, pz: number): boolean {
+  const r = 0.42;
+  for (const c of SCHWARZMARKT_VAN_BARRIERS) {
+    if (px + r > c.minX && px - r < c.maxX && pz + r > c.minZ && pz - r < c.maxZ) {
+      return true;
+    }
+  }
+  return false;
+}
+

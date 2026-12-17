@@ -219,7 +219,7 @@ export function getAllOakbridgeBuildingFootprints(): LayoutRect[] {
     getRotatedFootprint('Süd Tankstelle', -24.0, 83.75, 14.6, 12.4, Math.PI),
     getRotatedFootprint('Café Am Fluss', 14.0, 84.2, 11.0, 8.0, Math.PI),
     // Osthafen landmarks & container elevator yard
-    getRotatedFootprint('Werkstatt Ost', 102.0, -39.25, 15.0, 8.6, 0),
+    getRotatedFootprint('Werkstatt Ost', 102.0, -39.25, 16.4, 9.2, 0),
     getRotatedFootprint('Fisch Laden', 102.0, 10.75, 11.0, 10.5, -Math.PI / 2),
     getRotatedFootprint('Container-Aufzug Nord', 104.0, 49.9, 11.8, 3.4, 0),
     getRotatedFootprint('Container-Aufzug Süd', 104.0, 58.1, 11.8, 3.4, 0),

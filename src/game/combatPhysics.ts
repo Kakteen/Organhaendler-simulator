@@ -75,6 +75,66 @@ export function createInitialRagdollLimbs(): RagdollLimbAngles {
   };
 }
 
+export const SEVERED_LIMB_LIFETIME_SEC = 60;
+export const SHOP_WORKER_RESPAWN_SEC = 60;
+
+export function isShopWorkerAvailable(state: PedestrianState): boolean {
+  return state === 'walking' || state === 'ragdoll_recover' || state === 'getting_up';
+}
+
+export interface ShopWorkerTarget extends PedCombatTarget {
+  isShopWorker?: boolean;
+  respawnTimer: number;
+  respawnActive?: boolean;
+  spawnX?: number;
+  spawnY?: number;
+  spawnZ?: number;
+  spawnYaw?: number;
+}
+
+/**
+ * Arms and advances the 60-second respawn countdown for killed/knocked-out/dismembered
+ * shop workers (gas station clerks and KFZ-Meister). Returns true on the frame they respawn.
+ */
+export function stepShopWorkerRespawn(ped: ShopWorkerTarget, dt: number): boolean {
+  if (!ped.isShopWorker) return false;
+
+  if (isShopWorkerAvailable(ped.state)) {
+    ped.respawnActive = false;
+    ped.respawnTimer = 0;
+    return false;
+  }
+
+  if (!ped.respawnActive) {
+    ped.respawnActive = true;
+    ped.respawnTimer = SHOP_WORKER_RESPAWN_SEC;
+  }
+
+  // Pause countdown while actively carried over shoulder so body does not vanish mid-carry
+  if (ped.state === 'carried' || ped.state === 'on_table') {
+    return false;
+  }
+
+  ped.respawnTimer = Math.max(0, ped.respawnTimer - dt);
+  if (ped.respawnTimer > 0) {
+    return false;
+  }
+
+  const sx = ped.spawnX ?? ped.x;
+  const sy = ped.spawnY ?? 0;
+  const sz = ped.spawnZ ?? ped.z;
+  const syaw = ped.spawnYaw ?? 0;
+  Object.assign(ped, createRagdollState(sx, sz, syaw));
+  ped.y = sy;
+  ped.hits = 0;
+  ped.hitFlash = 0;
+  ped.state = 'walking';
+  ped.respawnActive = false;
+  ped.respawnTimer = 0;
+  ped.severedLimbs = createInitialSeveredLimbs();
+  return true;
+}
+
 export function createInitialSeveredLimbs(): SeveredLimbMap {
   return {
     head: false,
@@ -83,6 +143,26 @@ export function createInitialSeveredLimbs(): SeveredLimbMap {
     leftLeg: false,
     rightLeg: false,
   };
+}
+
+export function createTorsoOnlySeveredLimbs(): SeveredLimbMap {
+  return {
+    head: true,
+    leftArm: true,
+    rightArm: true,
+    leftLeg: true,
+    rightLeg: true,
+  };
+}
+
+export function isBodyDismembered(severedLimbs: SeveredLimbMap): boolean {
+  return (
+    severedLimbs.head ||
+    severedLimbs.leftArm ||
+    severedLimbs.rightArm ||
+    severedLimbs.leftLeg ||
+    severedLimbs.rightLeg
+  );
 }
 
 export function createRagdollState(x: number, z: number, yaw: number): RagdollBody {
@@ -134,27 +214,43 @@ export function launchRagdoll(
 
   // Align yaw roughly opposite or perpendicular to impact so fall looks natural
   const spinSign = seed >= 0.5 ? 1 : -1;
-  body.angVelX = (4.2 + horizontalSpeed * 0.45) * spinSign;
-  body.angVelY = (horizontalSpeed * 0.48 + 2.2) * (seed >= 0.35 ? 1 : -1);
-  body.angVelZ = (3.4 + horizontalSpeed * 0.42) * -spinSign;
+  body.angVelX = (4.8 + horizontalSpeed * 0.52) * spinSign;
+  body.angVelY = (horizontalSpeed * 0.55 + 2.4) * (seed >= 0.35 ? 1 : -1);
+  body.angVelZ = (3.8 + horizontalSpeed * 0.48) * -spinSign;
 
   body.staysDown = staysDown;
   body.recoverTimer = staysDown ? 0 : recoverDelay;
   body.getUpProgress = 0;
   body.state = staysDown ? 'ragdoll_ko' : 'ragdoll_recover';
 
-  // Fling limbs immediately on impact
-  const limbKick = Math.min(1.5, 0.45 + horizontalSpeed * 0.08);
-  body.limbs.leftArmX = -limbKick * 1.1;
-  body.limbs.leftArmZ = -0.85 * limbKick;
-  body.limbs.rightArmX = limbKick * 0.85;
-  body.limbs.rightArmZ = 0.9 * limbKick;
-  body.limbs.leftLegX = limbKick * 0.75;
-  body.limbs.leftLegZ = -0.35;
-  body.limbs.rightLegX = -limbKick * 0.7;
-  body.limbs.rightLegZ = 0.35;
-  body.limbs.headX = -0.45 * spinSign;
-  body.limbs.headZ = 0.32 * spinSign;
+  // Fling all joints immediately with real angular velocities on impact
+  const limbKick = Math.min(1.65, 0.55 + horizontalSpeed * 0.085);
+  body.limbs.torsoPitch = 0.28 * spinSign;
+  body.limbs.torsoRoll = -0.22 * spinSign;
+  body.limbs.leftArmX = -limbKick * 1.15;
+  body.limbs.leftArmZ = -0.9 * limbKick;
+  body.limbs.rightArmX = limbKick * 0.9;
+  body.limbs.rightArmZ = 0.95 * limbKick;
+  body.limbs.leftLegX = limbKick * 0.85;
+  body.limbs.leftLegZ = -0.4;
+  body.limbs.rightLegX = -limbKick * 0.8;
+  body.limbs.rightLegZ = 0.4;
+  body.limbs.headX = -0.52 * spinSign;
+  body.limbs.headZ = 0.38 * spinSign;
+
+  const velKick = Math.min(16, 4.5 + horizontalSpeed * 0.65);
+  body.limbVels.torsoPitch = 3.5 * spinSign;
+  body.limbVels.torsoRoll = -3.2 * spinSign;
+  body.limbVels.leftArmX = -velKick * 0.9;
+  body.limbVels.leftArmZ = -velKick * 0.6;
+  body.limbVels.rightArmX = velKick * 0.85;
+  body.limbVels.rightArmZ = velKick * 0.65;
+  body.limbVels.leftLegX = velKick * 0.7;
+  body.limbVels.leftLegZ = -velKick * 0.35;
+  body.limbVels.rightLegX = -velKick * 0.7;
+  body.limbVels.rightLegZ = velKick * 0.35;
+  body.limbVels.headX = -velKick * 0.45 * spinSign;
+  body.limbVels.headZ = velKick * 0.4 * spinSign;
 }
 
 /**
@@ -219,9 +315,10 @@ export function applyPlayerAttackHit(
 }
 
 /**
- * Applies a Van impact to a pedestrian.
- * Deals ZERO damage (`ped.hits` is never incremented), and launches them into ragdoll
- * proportional to the Van's speed.
+ * Applies a non-lethal Vehicle impact to a pedestrian (no Spike-Upgrade).
+ * Deals ZERO damage (`ped.hits` is never incremented), emits NO blood/dismemberment,
+ * and launches them into true ragdoll physics proportional to vehicle speed before
+ * they recover and stand back up uninjured.
  */
 export function applyVanCollisionRagdoll(
   ped: PedCombatTarget,
@@ -233,7 +330,7 @@ export function applyVanCollisionRagdoll(
   seed = 0.5,
 ): boolean {
   const absSpeed = Math.abs(vanSpeed);
-  if (absSpeed < 1.1) return false;
+  if (absSpeed < 0.85) return false;
   if (ped.state === 'carried' || ped.state === 'on_table' || ped.state === 'done') {
     return false;
   }
@@ -249,17 +346,98 @@ export function applyVanCollisionRagdoll(
   const tx = vanLen > 0.01 ? vanVx / vanLen : rx;
   const tz = vanLen > 0.01 ? vanVz / vanLen : rz;
 
-  const pushX = tx * 0.72 + rx * 0.55;
-  const pushZ = tz * 0.72 + rz * 0.55;
+  const pushX = tx * 0.76 + rx * 0.5;
+  const pushZ = tz * 0.76 + rz * 0.5;
 
-  // Faster van => proportionally faster & higher ragdoll flight
-  const launchHoriz = 3.2 + absSpeed * 1.75;
-  const launchVert = 2.4 + absSpeed * 0.52;
-  const keepDown = ped.state === 'knocked_out' || ped.state === 'ragdoll_ko';
+  // Faster car => proportionally farther & higher ragdoll flight
+  const launchHoriz = 2.6 + absSpeed * 1.92;
+  const launchVert = 2.1 + absSpeed * 0.6;
+  const wasDismembered = ped.state === 'dismembered';
+  const keepDown = ped.state === 'knocked_out' || ped.state === 'ragdoll_ko' || wasDismembered;
 
   // Zero damage: explicitly do NOT modify ped.hits
-  launchRagdoll(ped, pushX, pushZ, launchHoriz, launchVert, keepDown, 2.2, seed);
+  launchRagdoll(ped, pushX, pushZ, launchHoriz, launchVert, keepDown, 1.85, seed);
+  if (wasDismembered) {
+    ped.state = 'dismembered';
+    ped.staysDown = true;
+  }
   return true;
+}
+
+/**
+ * Applies a spiked-bumper Van impact (`upgrade-spikes` installed).
+ * Launches the body AND bloodily severs all remaining limbs (head, arms, legs),
+ * leaving only the Torso on the ground ready for pickup and operation.
+ */
+export function applySpikedVanImpact(
+  ped: PedCombatTarget,
+  vanX: number,
+  vanZ: number,
+  vanVx: number,
+  vanVz: number,
+  vanSpeed: number,
+  seed = 0.5,
+): {
+  triggered: boolean;
+  newlySevered: LimbId[];
+  flingDirX: number;
+  flingDirZ: number;
+  impactSpeed: number;
+} {
+  const absSpeed = Math.abs(vanSpeed);
+  if (
+    absSpeed < 1.15 ||
+    ped.state === 'carried' ||
+    ped.state === 'on_table' ||
+    ped.state === 'done'
+  ) {
+    return {
+      triggered: false,
+      newlySevered: [],
+      flingDirX: 0,
+      flingDirZ: 1,
+      impactSpeed: absSpeed,
+    };
+  }
+
+  const awayX = ped.x - vanX;
+  const awayZ = ped.z - vanZ;
+  const awayLen = Math.hypot(awayX, awayZ) || 1;
+  const rx = awayX / awayLen;
+  const rz = awayZ / awayLen;
+
+  const vanLen = Math.hypot(vanVx, vanVz);
+  const tx = vanLen > 0.01 ? vanVx / vanLen : rx;
+  const tz = vanLen > 0.01 ? vanVz / vanLen : rz;
+
+  const fx = tx * 0.72 + rx * 0.55;
+  const fz = tz * 0.72 + rz * 0.55;
+  const fLen = Math.hypot(fx, fz) || 1;
+  const dirX = fx / fLen;
+  const dirZ = fz / fLen;
+
+  const allLimbs: LimbId[] = ['head', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg'];
+  const newlySevered: LimbId[] = [];
+  for (const limb of allLimbs) {
+    if (!ped.severedLimbs[limb]) {
+      ped.severedLimbs[limb] = true;
+      newlySevered.push(limb);
+    }
+  }
+
+  const launchHoriz = 2.8 + absSpeed * 1.35;
+  const launchVert = 1.9 + absSpeed * 0.42;
+  launchRagdoll(ped, dirX, dirZ, launchHoriz, launchVert, true, 0, seed);
+  ped.state = 'dismembered';
+  ped.staysDown = true;
+
+  return {
+    triggered: true,
+    newlySevered,
+    flingDirX: dirX,
+    flingDirZ: dirZ,
+    impactSpeed: absSpeed,
+  };
 }
 
 /**
@@ -314,74 +492,87 @@ export function stepRagdollPhysics(
 
     const airborne = ped.y > groundY + 0.28;
     const targetFallX = -Math.PI * 0.48;
-    const floorRestingY = groundY + (ped.state === 'dismembered' ? 0.2 : 0.25);
+    const floorRestingY = groundY + (ped.state === 'dismembered' ? 0.19 : 0.25);
+
+    const stepJoint = (
+      key: keyof RagdollLimbAngles,
+      target: number,
+      springK: number,
+      springDamp: number,
+      clampRange: number,
+    ) => {
+      const acc = (target - ped.limbs[key]) * springK - ped.limbVels[key] * springDamp;
+      ped.limbVels[key] += acc * dt;
+      ped.limbs[key] = Math.max(
+        -clampRange,
+        Math.min(clampRange, ped.limbs[key] + ped.limbVels[key] * dt),
+      );
+    };
 
     if (airborne) {
-      // Floppy spring-driven limbs in mid-air reacting to velocity & spin
-      const airFlutter = Math.sin((ped.x + ped.z) * 1.4) * 0.5;
-      const springK = 36;
-      const springDamp = 5.5;
-      const stepLimb = (
-        key: keyof RagdollLimbAngles,
-        target: number,
-        clampRange: number,
-      ) => {
-        const acc = (target - ped.limbs[key]) * springK - ped.limbVels[key] * springDamp;
-        ped.limbVels[key] += acc * dt;
-        ped.limbs[key] = Math.max(
-          -clampRange,
-          Math.min(clampRange, ped.limbs[key] + ped.limbVels[key] * dt),
-        );
-      };
-      stepLimb('leftArmX', airFlutter - 0.95, 1.9);
-      stepLimb('rightArmX', -airFlutter - 0.85, 1.9);
-      stepLimb('leftLegX', -airFlutter * 0.85, 1.4);
-      stepLimb('rightLegX', airFlutter * 0.85, 1.4);
-      stepLimb('headX', -ped.angVelX * 0.08, 0.75);
-      stepLimb('headZ', ped.angVelZ * 0.08, 0.75);
+      // Multi-joint floppy ragdoll springs driven by velocity, gravity & centrifugal spin
+      const airFlutter = Math.sin((ped.x + ped.z) * 1.35 + ped.rotX * 0.9) * 0.58;
+      const spinFlail = Math.max(-0.85, Math.min(0.85, ped.angVelY * 0.11));
+      const vertLag = Math.max(-0.9, Math.min(0.9, -ped.vy * 0.08));
+
+      stepJoint('torsoPitch', Math.max(-0.5, Math.min(0.5, ped.angVelX * 0.05)), 24, 4.5, 0.65);
+      stepJoint('torsoRoll', Math.max(-0.5, Math.min(0.5, ped.angVelZ * 0.05)), 24, 4.5, 0.65);
+      stepJoint('leftArmX', airFlutter - 0.95 + vertLag, 34, 4.8, 2.1);
+      stepJoint('leftArmZ', -0.75 - Math.abs(spinFlail) * 0.9, 32, 4.6, 1.9);
+      stepJoint('rightArmX', -airFlutter - 0.85 + vertLag, 34, 4.8, 2.1);
+      stepJoint('rightArmZ', 0.75 + Math.abs(spinFlail) * 0.9, 32, 4.6, 1.9);
+      stepJoint('leftLegX', -airFlutter * 0.85 - vertLag * 0.65, 36, 5.2, 1.5);
+      stepJoint('leftLegZ', -0.28 - spinFlail * 0.35, 32, 5.0, 1.1);
+      stepJoint('rightLegX', airFlutter * 0.85 - vertLag * 0.65, 36, 5.2, 1.5);
+      stepJoint('rightLegZ', 0.28 + spinFlail * 0.35, 32, 5.0, 1.1);
+      stepJoint('headX', -ped.angVelX * 0.09 + vertLag * 0.35, 40, 5.5, 0.85);
+      stepJoint('headZ', ped.angVelZ * 0.09, 40, 5.5, 0.85);
     }
 
     if (ped.y <= floorRestingY) {
       ped.y = floorRestingY;
-      if (prevVy < -2.6) {
-        ped.vy = -prevVy * 0.34;
-        ped.angVelX *= 0.55;
-        ped.angVelZ *= 0.55;
-        // Ground slap impulse into limbs for physical weight
-        ped.limbVels.leftArmZ -= 4.2;
-        ped.limbVels.rightArmZ += 4.2;
-        ped.limbVels.headX += 2.6;
+      if (prevVy < -2.4) {
+        ped.vy = -prevVy * 0.36;
+        ped.angVelX *= 0.56;
+        ped.angVelZ *= 0.56;
+        // Ground slap impulse whips limbs outward on impact bounce
+        ped.limbVels.torsoPitch += 3.0;
+        ped.limbVels.leftArmZ -= 5.0;
+        ped.limbVels.rightArmZ += 5.0;
+        ped.limbVels.leftArmX += (Math.random() - 0.5) * 6.5;
+        ped.limbVels.rightArmX += (Math.random() - 0.5) * 6.5;
+        ped.limbVels.leftLegX += (Math.random() - 0.5) * 4.5;
+        ped.limbVels.rightLegX += (Math.random() - 0.5) * 4.5;
+        ped.limbVels.headX += 3.2;
       } else {
         ped.vy = 0;
       }
 
       // Ground friction & settling flat on the pavement
-      const damp = Math.exp(-7.5 * dt);
+      const damp = Math.exp(-7.2 * dt);
       ped.vx *= damp;
       ped.vz *= damp;
       ped.angVelX *= damp;
       ped.angVelY *= damp;
       ped.angVelZ *= damp;
 
-      const settleRate = Math.min(1, dt * 9);
+      const settleRate = Math.min(1, dt * 8.5);
       ped.rotX += (targetFallX - ped.rotX) * settleRate;
       ped.rotZ += (0 - ped.rotZ) * settleRate;
 
-      // Splay limbs naturally on ground with damped inertia
-      const settleLimb = (key: keyof RagdollLimbAngles, target: number) => {
-        ped.limbVels[key] *= damp;
-        ped.limbs[key] += (target - ped.limbs[key]) * settleRate + ped.limbVels[key] * dt * 0.25;
-      };
-      settleLimb('leftArmX', -0.35);
-      settleLimb('leftArmZ', -0.75);
-      settleLimb('rightArmX', 0.25);
-      settleLimb('rightArmZ', 0.8);
-      settleLimb('leftLegX', 0.12);
-      settleLimb('leftLegZ', -0.18);
-      settleLimb('rightLegX', -0.08);
-      settleLimb('rightLegZ', 0.22);
-      settleLimb('headX', 0.18);
-      settleLimb('headZ', 0.2);
+      // Spring-splay limbs naturally onto ground with damped inertia
+      stepJoint('torsoPitch', 0, 32, 8.5, 0.65);
+      stepJoint('torsoRoll', 0, 32, 8.5, 0.65);
+      stepJoint('leftArmX', -0.35, 34, 8.0, 2.0);
+      stepJoint('leftArmZ', -0.78, 34, 8.0, 1.8);
+      stepJoint('rightArmX', 0.25, 34, 8.0, 2.0);
+      stepJoint('rightArmZ', 0.82, 34, 8.0, 1.8);
+      stepJoint('leftLegX', 0.14, 34, 8.0, 1.4);
+      stepJoint('leftLegZ', -0.2, 34, 8.0, 1.0);
+      stepJoint('rightLegX', -0.1, 34, 8.0, 1.4);
+      stepJoint('rightLegZ', 0.24, 34, 8.0, 1.0);
+      stepJoint('headX', 0.18, 36, 8.2, 0.8);
+      stepJoint('headZ', 0.22, 36, 8.2, 0.8);
     }
 
     const linearSpeed = Math.hypot(ped.vx, ped.vz);
@@ -509,6 +700,7 @@ export function resolveVehicleDriveOverAndWheels(
   halfLength: number,
   groundY: number,
   seed = 0.5,
+  allowDismemberment = false,
 ): {
   underChassis: boolean;
   wheelLiftIndices: number[];
@@ -632,8 +824,8 @@ export function resolveVehicleDriveOverAndWheels(
         wheelLiftIndices.push(w.index);
         suspensionBump = Math.max(suspensionBump, 1 - minDist / 0.72);
 
-        // Spinning wheel contact dismemberment!
-        if (Math.abs(w.spinSpeed) >= 0.75 && !dismemberment) {
+        // Spinning wheel contact dismemberment ONLY when vehicle has spikes enabled
+        if (allowDismemberment && Math.abs(w.spinSpeed) >= 0.75 && !dismemberment) {
           const allLimbs: LimbId[] = ['leftLeg', 'rightLeg', 'leftArm', 'rightArm', 'head'];
           const remaining = allLimbs.filter((l) => !ped.severedLimbs[l]);
           if (remaining.length > 0) {

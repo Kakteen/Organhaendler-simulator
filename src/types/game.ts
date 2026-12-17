@@ -61,6 +61,14 @@ export interface WeaponItem {
   effectLabel: string;
 }
 
+export interface AutoShopUpgradeItem {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  effectLabel: string;
+}
+
 export interface ConsumableItem {
   id: string;
   name: string;
@@ -81,6 +89,7 @@ export interface InteractablePoint {
     | 'organ_buyer'
     | 'weapon_dealer'
     | 'gas_shop'
+    | 'auto_shop'
     | 'van_cab'
     | 'van_rear'
     | 'van_exit'
@@ -95,6 +104,7 @@ export interface InteractablePoint {
   z: number;
   radius: number;
   shopLabel?: string;
+  workerId?: string;
   targetSpawn?: { x: number; y: number; z: number; yaw: number; underground: boolean };
 }
 
@@ -146,6 +156,7 @@ export interface HudSnapshot {
   inVehicle: boolean;
   inVanInterior: boolean;
   inGasStationShop: boolean;
+  vanInAutoShop: boolean;
   carryingNpc: boolean;
   tableHasNpc: boolean;
   vehicleSpeedKmh: number;
@@ -161,11 +172,12 @@ export interface HudSnapshot {
   aimTargetInSight: boolean;
   aimHeadLocked: boolean;
   ownedUpgrades: string[];
+  vanSpikesEquipped: boolean;
   nearbyPrompt: {
     id: string;
     label: string;
     sublabel: string;
-    actionType: 'sewer' | 'vendor' | 'shop' | 'van' | 'npc' | 'table' | 'craft';
+    actionType: 'sewer' | 'vendor' | 'shop' | 'auto_shop' | 'van' | 'npc' | 'table' | 'craft';
   } | null;
   isCrouching: boolean;
   isSprinting: boolean;
@@ -186,4 +198,5 @@ export interface SavedProgress {
   equippedWeapon: string | null;
   pistolSuppressed: boolean;
   ownedUpgrades: string[];
+  vanSpikesEquipped: boolean;
 }

@@ -2,16 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyPlayerAttackHit,
+  applySpikedVanImpact,
   applyVanCollisionRagdoll,
   canAimWeapon,
   canAttachSuppressor,
-  canPlaceNpcInVan,
   craftPistolWithSuppressor,
   createRagdollState,
+  createTorsoOnlySeveredLimbs,
   findAutoAimHeadTarget,
   getVehicleWheelWorldPositions,
+  isBodyDismembered,
+  isShopWorkerAvailable,
   resolveVehicleDriveOverAndWheels,
+  SEVERED_LIMB_LIFETIME_SEC,
+  SHOP_WORKER_RESPAWN_SEC,
+  type ShopWorkerTarget,
   stepRagdollPhysics,
+  stepShopWorkerRespawn,
   supportsAutoAim,
   type PedCombatTarget,
 } from './combatPhysics';
@@ -297,7 +304,26 @@ test('driving onto NPCs knocks them under the vehicle and spinning wheels dismem
   assert.ok(parkRes.suspensionBump > 0.5);
   assert.equal(parkRes.dismemberment, null);
 
-  // 3. Spinning wheel touching the downed NPC severs limbs & triggers dismembered state
+  // 3. Spinning wheel touching the downed NPC does NOT dismember when allowDismemberment is false
+  const noDisRes = resolveVehicleDriveOverAndWheels(
+    ped,
+    0,
+    0,
+    0,
+    0,
+    7.2,
+    7.2,
+    getVehicleWheelWorldPositions(0, 0, 0, 7.2, wheelOffsets),
+    1.32,
+    2.62,
+    0,
+    0.5,
+    false,
+  );
+  assert.equal(noDisRes.dismemberment, null);
+  assert.notEqual(ped.state, 'dismembered');
+
+  // 4. Spinning wheel touching the downed NPC severs limbs when allowDismemberment is true
   const disRes = resolveVehicleDriveOverAndWheels(
     ped,
     0,
@@ -311,6 +337,7 @@ test('driving onto NPCs knocks them under the vehicle and spinning wheels dismem
     2.62,
     0,
     0.5,
+    true,
   );
   assert.ok(disRes.dismemberment);
   assert.ok(disRes.dismemberment.newlySevered.length >= 1);
@@ -319,22 +346,79 @@ test('driving onto NPCs knocks them under the vehicle and spinning wheels dismem
     Object.values(ped.severedLimbs).some(Boolean),
     'At least one limb must be marked severed',
   );
+});
 
-  // 4. Dismembered NPC settles on the ground and stays down so organs can still be harvested
-  for (let i = 0; i < 150; i++) {
-    stepRagdollPhysics(ped, 0.02, 0, () => false);
-  }
+test('spiked Van impact dismembers all limbs, leaves persistent torso, and limbs expire after 60s', () => {
+  assert.equal(SEVERED_LIMB_LIFETIME_SEC, 60);
+
+  const ped = makePed(0, 5);
+  const ev = applySpikedVanImpact(ped, 0, 2.2, 0, 11.0, 11.0, 0.4);
+  assert.equal(ev.newlySevered.length, 5);
   assert.equal(ped.state, 'dismembered');
   assert.equal(ped.staysDown, true);
+  assert.equal(isBodyDismembered(ped.severedLimbs), true);
+  assert.deepEqual(ped.severedLimbs, createTorsoOnlySeveredLimbs());
 });
 
-test('canPlaceNpcInVan blocks placing another NPC when someone is already inside', () => {
-  assert.equal(canPlaceNpcInVan(true, false), true);
-  assert.equal(canPlaceNpcInVan(true, true), false);
-  assert.equal(canPlaceNpcInVan(false, false), false);
-  assert.equal(canPlaceNpcInVan(false, true), false);
+test('shop workers (gas station clerks and KFZ-Meister) can be killed and respawn after 60 seconds', () => {
+  assert.equal(SHOP_WORKER_RESPAWN_SEC, 60);
+
+  const pistol = WEAPON_SHOP_ITEMS.find((w) => w.id === 'weapon-pistol');
+  assert.ok(pistol);
+
+  const worker: ShopWorkerTarget = {
+    ...createRagdollState(106.8, -42.5, 0),
+    y: 0.15,
+    state: 'walking',
+    hits: 0,
+    hitFlash: 0,
+    isShopWorker: true,
+    respawnTimer: 0,
+    respawnActive: false,
+    spawnX: 106.8,
+    spawnY: 0.15,
+    spawnZ: -42.5,
+    spawnYaw: Math.PI / 2,
+  };
+  assert.equal(isShopWorkerAvailable(worker.state), true);
+
+  // Headshot knocks out shop worker immediately
+  const hit = applyPlayerAttackHit(worker, pistol, 0, -1, 0.5, true);
+  assert.equal(hit.knockedOut, true);
+  assert.equal(worker.state, 'ragdoll_ko');
+  assert.equal(isShopWorkerAvailable(worker.state), false);
+
+  // First respawn step arms the 60s countdown
+  assert.equal(stepShopWorkerRespawn(worker, 0.5), false);
+  assert.equal(worker.respawnActive, true);
+  assert.equal(worker.respawnTimer, 59.5);
+
+  // Settle ragdoll onto floor
+  for (let i = 0; i < 120; i++) {
+    stepRagdollPhysics(worker, 0.02, 0.15, () => false);
+  }
+  assert.equal(worker.state, 'knocked_out');
+
+  // Timer pauses while player carries the worker
+  worker.state = 'carried';
+  assert.equal(stepShopWorkerRespawn(worker, 30), false);
+  assert.equal(worker.respawnTimer, 59.5);
+
+  // Placed on operating table -> done -> remaining countdown resumes and respawns at 60s total
+  worker.state = 'done';
+  assert.equal(stepShopWorkerRespawn(worker, 59.4), false);
+  assert.ok(worker.respawnTimer > 0 && worker.respawnTimer <= 0.11);
+
+  // Final step triggers full respawn back at original counter post
+  assert.equal(stepShopWorkerRespawn(worker, 0.2), true);
+  assert.equal(worker.state, 'walking');
+  assert.equal(isShopWorkerAvailable(worker.state), true);
+  assert.equal(worker.hits, 0);
+  assert.equal(worker.respawnActive, false);
+  assert.equal(worker.x, 106.8);
+  assert.equal(worker.y, 0.15);
+  assert.equal(worker.z, -42.5);
+  assert.equal(worker.yaw, Math.PI / 2);
+  assert.equal(isBodyDismembered(worker.severedLimbs), false);
 });
-
-
-
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AABB } from '../types/game';
 import { buildSeveredLimbMesh, NpcStyle } from './character';
-import { LimbId, PedCombatTarget } from './combatPhysics';
+import { LimbId, PedCombatTarget, SEVERED_LIMB_LIFETIME_SEC } from './combatPhysics';
 import { TreeSpatialHash } from './forest';
 
 export const VAN_WHEEL_OFFSETS = [
@@ -817,7 +817,7 @@ export class GoreSystem {
     dirZ: number,
     wheelSpeed: number,
   ) {
-    if (this.limbs.length >= 28) {
+    if (this.limbs.length >= 80) {
       const oldest = this.limbs.shift();
       if (oldest) this.group.remove(oldest.mesh);
     }
@@ -845,7 +845,7 @@ export class GoreSystem {
       angVelX: (Math.random() - 0.5) * 18,
       angVelY: (Math.random() - 0.5) * 14,
       angVelZ: (Math.random() - 0.5) * 18,
-      life: 24,
+      life: SEVERED_LIMB_LIFETIME_SEC,
       settled: false,
     });
   }
@@ -870,7 +870,7 @@ export class GoreSystem {
   }
 
   spawnBloodPool(x: number, y: number, z: number, scale = 1.0) {
-    if (this.bloodPools.length >= 42) {
+    if (this.bloodPools.length >= 64) {
       const oldest = this.bloodPools.shift();
       if (oldest) this.group.remove(oldest.mesh);
     }
@@ -882,8 +882,8 @@ export class GoreSystem {
     this.group.add(mesh);
     this.bloodPools.push({
       mesh,
-      life: 24,
-      maxLife: 24,
+      life: SEVERED_LIMB_LIFETIME_SEC,
+      maxLife: SEVERED_LIMB_LIFETIME_SEC,
       targetScale: scale * (0.85 + Math.random() * 0.55),
     });
   }

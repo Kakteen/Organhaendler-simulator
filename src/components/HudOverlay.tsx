@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AutoShopUpgradeItem,
   ConsumableItem,
   ControlSettings,
   HudSnapshot,
@@ -29,9 +30,14 @@ import {
   OrganItem,
   WeaponItem,
 } from '../types/game';
-import { canAimWeapon } from '../game/combatPhysics';
+import {
+  canAimWeapon,
+  isBodyDismembered,
+  type SeveredLimbMap,
+} from '../game/combatPhysics';
 import { GAS_SHOP_ITEMS, getOwnedHotbarConsumables } from '../game/consumables';
 import {
+  AUTO_SHOP_UPGRADES,
   DEFAULT_KEY_BINDINGS,
   formatKeyCode,
   getPreviousRequiredWeapon,
@@ -47,7 +53,7 @@ interface HudOverlayProps {
   settingsOpen: boolean;
   tableModalOpen: boolean;
   craftingTableOpen: boolean;
-  tableNpc: { name: string; organs: OrganItem[] } | null;
+  tableNpc: { name: string; organs: OrganItem[]; severedLimbs?: SeveredLimbMap } | null;
   organBuyerOpen: boolean;
   playerOrgans: OrganItem[];
   weaponDealerOpen: boolean;
@@ -56,6 +62,9 @@ interface HudOverlayProps {
   pistolSuppressed: boolean;
   gasShopOpen: boolean;
   gasShopTitle: string;
+  autoShopOpen: boolean;
+  ownedUpgrades: string[];
+  vanSpikesEquipped: boolean;
   consumables: Record<string, number>;
   onOpenLargeMap: () => void;
   onOpenSettings: () => void;
@@ -77,6 +86,8 @@ interface HudOverlayProps {
   onSelectWeapon: (weaponId: string | null) => void;
   onCloseGasShop: () => void;
   onBuyConsumable: (item: ConsumableItem) => void;
+  onCloseAutoShop: () => void;
+  onBuyAutoShopUpgrade: (upgrade: AutoShopUpgradeItem) => void;
   onConsumeItem: (item: ConsumableItem) => void;
   onToggleAim: () => void;
   onResetSave: () => void;
@@ -164,6 +175,9 @@ export function HudOverlay({
   pistolSuppressed,
   gasShopOpen,
   gasShopTitle,
+  autoShopOpen,
+  ownedUpgrades,
+  vanSpikesEquipped,
   consumables,
   onOpenLargeMap,
   onOpenSettings,
@@ -185,6 +199,8 @@ export function HudOverlay({
   onSelectWeapon,
   onCloseGasShop,
   onBuyConsumable,
+  onCloseAutoShop,
+  onBuyAutoShopUpgrade,
   onConsumeItem,
   onToggleAim,
   onResetSave,
@@ -199,6 +215,7 @@ export function HudOverlay({
     | 'organBuyer'
     | 'weaponDealer'
     | 'gasShop'
+    | 'autoShop'
     | null = settingsOpen
     ? null
     : craftingTableOpen
@@ -211,7 +228,9 @@ export function HudOverlay({
             ? 'weaponDealer'
             : gasShopOpen
               ? 'gasShop'
-              : null;
+              : autoShopOpen
+                ? 'autoShop'
+                : null;
 
   useEffect(() => {
     setMenuFocusIdx(0);
@@ -268,11 +287,13 @@ export function HudOverlay({
     craftingTableOpen ||
     organBuyerOpen ||
     weaponDealerOpen ||
-    gasShopOpen;
+    gasShopOpen ||
+    autoShopOpen;
 
   const kb = settings.keyBindings;
   const totalOrganInventoryValue = playerOrgans.reduce((sum, o) => sum + o.value, 0);
   const vanParkedInBlackMarket = hud.vanUnderground && !hud.inVehicle;
+  const vanParkedInAutoShop = hud.vanInAutoShop && !hud.vanUnderground && !hud.inVehicle;
   const ownedHotbarItems = getOwnedHotbarConsumables(consumables);
 
   // Build ordered keyboard-selectable actions for whichever gameplay menu is open
@@ -351,6 +372,19 @@ export function HudOverlay({
       });
     }
     menuActions.push({ onTrigger: onCloseGasShop });
+  } else if (activeMenuKey === 'autoShop') {
+    for (const upg of AUTO_SHOP_UPGRADES) {
+      const owned = ownedUpgrades.includes(upg.id);
+      const canAfford = hud.cash >= upg.price;
+      const canTrigger = owned ? vanParkedInAutoShop : vanParkedInAutoShop && canAfford;
+      menuActions.push({
+        disabled: !canTrigger,
+        onTrigger: () => {
+          if (canTrigger) onBuyAutoShopUpgrade(upg);
+        },
+      });
+    }
+    menuActions.push({ onTrigger: onCloseAutoShop });
   }
 
   const clampedMenuFocusIdx =
@@ -1369,6 +1403,9 @@ export function HudOverlay({
                 <div>
                   <h2 className="font-display text-xl font-bold text-white">
                     Operationsliege · {tableNpc.name}
+                    {tableNpc.severedLimbs && isBodyDismembered(tableNpc.severedLimbs)
+                      ? ' (Torso)'
+                      : ''}
                   </h2>
                   <p className="text-xs text-neutral-400">
                     Organe entnehmen und im Schwarzmarkt bei Dr. Kroll verkaufen
@@ -1875,6 +1912,170 @@ export function HudOverlay({
                   }`}
                 >
                   [{closeIdx + 1}] Verlassen
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* WERKSTATT OST - AUTO SHOP UPGRADE MODAL */}
+      {autoShopOpen && (() => {
+        const closeIdx = AUTO_SHOP_UPGRADES.length;
+        const closeFocused = activeMenuKey === 'autoShop' && clampedMenuFocusIdx === closeIdx;
+
+        return (
+          <div
+            data-testid="auto-shop-modal"
+            className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
+          >
+            <div className="w-full max-w-lg rounded-2xl border border-orange-500/45 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <Wrench className="h-5 w-5 text-orange-400" />
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-white">
+                      Werkstatt Ost · Kfz-Meister Karl
+                    </h2>
+                    <p className="text-xs text-neutral-400">
+                      Bargeld:{' '}
+                      <span className="font-mono-num text-emerald-400 font-semibold">
+                        ${hud.cash.toLocaleString('de-DE')}
+                      </span>{' '}
+                      · Schwarzer Van Tuning &amp; Umbauten
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseAutoShop}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 hover:text-white"
+                  aria-label="Schließen"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {vanParkedInAutoShop ? (
+                <div
+                  data-testid="autoshop-van-ready"
+                  className="mt-3 rounded-xl border border-emerald-500/45 bg-emerald-500/12 px-4 py-2.5 text-xs text-emerald-200"
+                >
+                  <span className="font-bold text-emerald-300">Kfz-Meister Karl:</span> „Dein
+                  Schwarzer Van steht perfekt in der Werkstatt-Bucht! Sag mir einfach, was ich dir
+                  an die Stoßstange schweißen soll.“
+                </div>
+              ) : (
+                <div
+                  data-testid="autoshop-van-warning"
+                  className="mt-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-3 text-xs leading-relaxed text-amber-100"
+                >
+                  <span className="font-bold text-amber-300">Kfz-Meister Karl:</span> „Ich seh
+                  deinen Schwarzen Van nicht in der Hebebühnen-Bucht! Fahr ihn zuerst direkt links
+                  nebenan durch das offene Rolltor in die Werkstatt, dann kann ich ihn upgraden.“
+                </div>
+              )}
+
+              <div className="mt-4 space-y-3 overflow-y-auto pr-1">
+                {AUTO_SHOP_UPGRADES.map((upg, idx) => {
+                  const owned = ownedUpgrades.includes(upg.id);
+                  const canAfford = hud.cash >= upg.price;
+                  const canBuy = !owned && vanParkedInAutoShop && canAfford;
+                  const focused = activeMenuKey === 'autoShop' && clampedMenuFocusIdx === idx;
+
+                  return (
+                    <div
+                      key={upg.id}
+                      data-menu-focused={focused ? 'true' : undefined}
+                      onMouseEnter={() => setMenuFocusIdx(idx)}
+                      className={`rounded-xl border p-4 flex items-center justify-between gap-3 transition-colors ${
+                        focused
+                          ? 'border-amber-400 bg-neutral-900 ring-2 ring-amber-400/75'
+                          : 'border-neutral-800 bg-neutral-950/75'
+                      }`}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono-num text-xs text-amber-400">[{idx + 1}]</span>
+                          <span className="text-sm font-semibold text-white">{upg.name}</span>
+                        </div>
+                        <p className="text-xs text-neutral-400 leading-relaxed">{upg.description}</p>
+                        <div className="text-[11px] font-mono-num text-orange-300">
+                          {upg.effectLabel}
+                        </div>
+                      </div>
+
+                      {owned ? (
+                        <div className="shrink-0 flex flex-col items-end gap-1.5">
+                          <span
+                            data-testid="spike-upgrade-owned"
+                            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${
+                              vanSpikesEquipped
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                : 'border-neutral-700 bg-neutral-900 text-neutral-400'
+                            }`}
+                          >
+                            {vanSpikesEquipped && <Check className="h-3 w-3" />}
+                            <span>{vanSpikesEquipped ? 'Montiert' : 'Abmontiert'}</span>
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="toggle-spike-upgrade-btn"
+                            disabled={!vanParkedInAutoShop}
+                            onClick={() => onBuyAutoShopUpgrade(upg)}
+                            className={`rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                              !vanParkedInAutoShop
+                                ? 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                                : vanSpikesEquipped
+                                  ? 'border border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                                  : 'bg-orange-500 text-neutral-950 hover:bg-orange-400'
+                            }`}
+                          >
+                            {!vanParkedInAutoShop
+                              ? 'Van fehlt'
+                              : vanSpikesEquipped
+                                ? 'Abmontieren'
+                                : 'Wieder montieren'}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid="buy-spike-upgrade-btn"
+                          disabled={!canBuy}
+                          onClick={() => onBuyAutoShopUpgrade(upg)}
+                          className={`shrink-0 rounded-lg px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                            canBuy
+                              ? 'bg-orange-500 text-neutral-950 hover:bg-orange-400'
+                              : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {!vanParkedInAutoShop
+                            ? 'Van fehlt'
+                            : canAfford
+                              ? `Anbauen $${upg.price.toLocaleString('de-DE')}`
+                              : `$${upg.price.toLocaleString('de-DE')}`}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
+                <span className="text-[11px] text-neutral-500">
+                  ↑↓ / W S Wählen · Enter Kaufen/Montieren · 1–{closeIdx + 1} · Esc
+                </span>
+                <button
+                  type="button"
+                  data-menu-focused={closeFocused ? 'true' : undefined}
+                  onMouseEnter={() => setMenuFocusIdx(closeIdx)}
+                  onClick={onCloseAutoShop}
+                  className={`rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white ${
+                    closeFocused ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900' : ''
+                  }`}
+                >
+                  [{closeIdx + 1}] Werkstatt verlassen
                 </button>
               </div>
             </div>
