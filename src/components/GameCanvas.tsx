@@ -1009,7 +1009,7 @@ export function GameCanvas({
           sunLight.target.updateMatrixWorld();
           hemiLight.intensity = 0.36;
           rimLight.intensity = 0.56;
-          renderer.toneMappingExposure = 1.04;
+          renderer.toneMappingExposure = 1.6;
           titleNightGroup.visible = true;
           agent47.root.visible = false;
 
@@ -1024,7 +1024,12 @@ export function GameCanvas({
         const sway = Math.sin(elapsed * 0.22) * 1.15;
         camera.position.set(-8.5 + sway, 2.1 + Math.sin(elapsed * 0.3) * 0.1, -34.6);
         camera.lookAt(3.4, 1.25, -23.8);
-        renderer.render(scene, camera);
+
+        // Title uses the post-processing pipeline (bloom + color grading) for cyberpunk neon
+        colorGradePass.uniforms['neonBoost'].value = 1.6;
+        colorGradePass.uniforms['exposure'].value = renderer.toneMappingExposure;
+        bloomPass.strength = 1.5;
+        composer.render(dt);
 
         if (isSoftwareGl) {
           afterDraw(tick);

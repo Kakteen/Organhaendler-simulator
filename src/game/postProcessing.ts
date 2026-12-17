@@ -161,9 +161,9 @@ export const ColorGradingShader = {
   uniforms: {
     tDiffuse: { value: null },
     exposure: { value: 1.12 },
-    contrast: { value: 1.15 },
-    saturation: { value: 1.05 },
-    vibrance: { value: 0.08 },
+    contrast: { value: 1.12 },
+    saturation: { value: 1.45 },
+    vibrance: { value: 0.25 },
     tintShadows: { value: new THREE.Color(0x0f172a) }, // dark teal
     tintHighlights: { value: new THREE.Color(0xfef08a) }, // warm amber
     tintBalance: { value: 0.5 },
@@ -189,53 +189,44 @@ export const ColorGradingShader = {
 
     varying vec2 vUv;
 
-    vec3 rgbToHsl(vec3 c) {
-      vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-      vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
-      vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
-      float d = q.x - min(q.w, q.y);
-      float e = min(0.001, d);
-      float h = abs((q.w - q.y) / (6.0 * d + e));
-      float l = q.z + q.w * 0.5;
-      return vec3(h, d / (l < 0.5 ? 2.0 * l : 2.0 - 2.0 * l) * (1.0 - 1.0 / (1.0 + abs(d))), l);
-    }
-
-    vec3 hslToRgb(vec3 c) {
-      vec3 rgb = clamp(abs(mod(c.x * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
-      rgb = rgb * rgb * (3.0 - 2.0 * rgb);
-      return c.z + mix(vec3(0.0), rgb, c.y);
+    float saturate(float x) {
+      return clamp(x, 0.0, 1.0);
     }
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
+      // Input is linear (before OutputPass tone mapping / sRGB)
       vec3 color = tex.rgb * exposure;
 
-      // Contrast around 0.5
+      // Contrast around 0.5 (pivot in linear space)
       color = (color - 0.5) * contrast + 0.5;
+      color = clamp(color, 0.0, 1.0);
 
-      // Saturation via HSL
-      vec3 hsl = rgbToHsl(color);
-      hsl.y *= saturation;
-      color = hslToRgb(hsl);
-
-      // Vibrance (boosts muted colors) - mix requires vec3 operands
-      float avg = (color.r + color.g + color.b) / 3.0;
-      vec3 avgVec = vec3(avg);
-      vec3 vibrated = mix(color, avgVec, vibrance);
-      color = mix(color, vibrated, 1.0 - vibrance);
-
-      // Shadow/highlight tinting (cyberpunk teal/orange) - using step to avoid mix type issues
-      vec3 tint = mix(tintShadows, tintHighlights, vec3(tintBalance));
+      // Saturation: simple and correct (multiply away from luminance)
       float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      float tintAmount = smoothstep(0.15, 0.85, lum);
-      color = mix(color, color * tint, vec3(tintAmount * 0.35));
+      color = mix(vec3(lum), color, saturation);
 
-      // Neon boost for emissive areas
+      // Vibrance: boost muted colors, protect already-saturated ones
+      float avg = (color.r + color.g + color.b) / 3.0;
+      float vibranceAmount = vibrance * (1.0 - saturate(vibrance * 3.0));
+      vec3 vibrated = mix(color, vec3(avg), vibranceAmount);
+      color = mix(color, vibrated, 1.0 - vibranceAmount);
+
+      // Cyberpunk teal/orange tint: shadows -> teal, highlights -> warm amber
+      vec3 tintShadow = tintShadows;
+      vec3 tintHigh = tintHighlights;
+      vec3 tint = mix(tintShadow, tintHigh, tintBalance);
+      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      float shadowMask = 1.0 - smoothstep(0.0, 0.45, luma);
+      float highMask = smoothstep(0.45, 1.0, luma);
+      color = color * (vec3(1.0) + tint * (shadowMask * 0.35 + highMask * 0.25));
+
+      // Neon boost for emissive/bright areas
       float maxC = max(color.r, max(color.g, color.b));
-      color += smoothstep(0.6, 1.0, maxC) * vec3(0.05, 0.08, 0.12) * neonBoost;
+      color += smoothstep(0.6, 1.0, maxC) * vec3(0.04, 0.06, 0.10) * neonBoost;
 
-      color = pow(color, vec3(1.0 / 2.2));
-      gl_FragColor = vec4(color, tex.a);
+      // NOTE: no gamma here - OutputPass handles ACES tone mapping + sRGB conversion
+      gl_FragColor = vec4(clamp(color, 0.0, 1.0), tex.a);
     }
   `,
 };
