@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { ColorGradingShader } from '../game/postProcessing';
+import { ColorGradingShader, ToonShader, createDepthRenderTarget, createNormalRenderTarget } from '../game/postProcessing';
 import {
   BusinessState,
   CharacterCustomization,
@@ -330,6 +330,10 @@ export function GameCanvas({
     const colorGradePass = new ShaderPass(ColorGradingShader);
     composer.addPass(colorGradePass);
 
+    // Toon/Cel-shading pass: cartoon style with outlines (uniforms set after render targets created)
+    const toonPass = new ShaderPass(ToonShader);
+    composer.addPass(toonPass);
+
     const outputPass = new OutputPass();
     composer.addPass(outputPass);
 
@@ -352,6 +356,30 @@ export function GameCanvas({
 
     // Render scale (render resolution)
     const renderScale = gs.renderScale;
+
+    // Depth & normal render targets for toon outline detection
+    const depthRenderTarget = createDepthRenderTarget(
+      Math.floor((container.clientWidth || window.innerWidth) * renderScale),
+      Math.floor((container.clientHeight || window.innerHeight) * renderScale),
+    );
+    const normalRenderTarget = createNormalRenderTarget(
+      Math.floor((container.clientWidth || window.innerWidth) * renderScale),
+      Math.floor((container.clientHeight || window.innerHeight) * renderScale),
+    );
+    const depthMaterial = new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking,
+    });
+    const normalMaterial = new THREE.MeshNormalMaterial();
+
+    // Initialize toon pass uniforms now that render targets exist
+    toonPass.uniforms['tDepth'].value = depthRenderTarget.texture;
+    toonPass.uniforms['tNormal'].value = normalRenderTarget.texture;
+    toonPass.uniforms['cameraNear'].value = camera.near;
+    toonPass.uniforms['cameraFar'].value = camera.far;
+    toonPass.uniforms['cameraProjectionMatrix'].value = camera.projectionMatrix;
+    toonPass.uniforms['cameraInverseProjectionMatrix'].value = camera.projectionMatrixInverse;
+    toonPass.uniforms['cameraInverseViewMatrix'].value = camera.matrixWorldInverse;
+    toonPass.uniforms['aspect'].value = camera.aspect;
 
     // Rain particle system
     const rainSystem = new RainParticleSystem(gs.rainParticles);
@@ -1031,10 +1059,16 @@ export function GameCanvas({
         camera.position.set(-8.5 + sway, 2.1 + Math.sin(elapsed * 0.3) * 0.1, -34.6);
         camera.lookAt(3.4, 1.25, -23.8);
 
-        // Title uses the post-processing pipeline (bloom + color grading) for cyberpunk neon
-        colorGradePass.uniforms['neonBoost'].value = 1.6;
+        // Title uses the post-processing pipeline (bloom + color grading + toon) for cartoon style
+        colorGradePass.uniforms['neonBoost'].value = 0.4;
         colorGradePass.uniforms['exposure'].value = renderer.toneMappingExposure;
-        bloomPass.strength = 1.5;
+        colorGradePass.uniforms['saturation'].value = 1.1;
+        colorGradePass.uniforms['contrast'].value = 1.1;
+        colorGradePass.uniforms['vibrance'].value = 0.15;
+        colorGradePass.uniforms['tintShadows'].value.set(0x1a2a3a);
+        colorGradePass.uniforms['tintHighlights'].value.set(0xffeeb3);
+        colorGradePass.uniforms['tintBalance'].value = 0.5;
+        bloomPass.strength = 1.0;
         composer.render(dt);
 
         if (isSoftwareGl) {
@@ -3221,15 +3255,42 @@ export function GameCanvas({
         world.skyDome.position.set(camera.position.x, 0, camera.position.z);
       }
 
-      // Color grading: stronger neon boost at night
+      // Color grading: neutral/natural for cartoon style (toon pass handles cel shading)
       colorGradePass.uniforms['neonBoost'].value =
-        weatherInfo.timeOfDay === 'night' || weatherInfo.timeOfDay === 'late_night' ? 1.4 : 1.1;
+        weatherInfo.timeOfDay === 'night' || weatherInfo.timeOfDay === 'late_night' ? 0.6 : 0.3;
       colorGradePass.uniforms['exposure'].value = renderer.toneMappingExposure;
+      colorGradePass.uniforms['saturation'].value = 1.0;
+      colorGradePass.uniforms['contrast'].value = 1.05;
+      colorGradePass.uniforms['vibrance'].value = 0.1;
+      colorGradePass.uniforms['tintShadows'].value.set(0x1a2a3a);
+      colorGradePass.uniforms['tintHighlights'].value.set(0xffeeb3);
+      colorGradePass.uniforms['tintBalance'].value = 0.5;
 
-      // Bloom intensity by weather/time
-      bloomPass.strength = weatherInfo.isRaining ? 1.6 : 1.2;
+      // Bloom intensity by weather/time - reduced for cartoon style
+      bloomPass.strength = weatherInfo.isRaining ? 0.8 : 0.5;
 
-      // Render the post-processing pipeline (Bloom + Color Grading)
+      // Depth & normal passes for toon outline detection
+      const overrideMaterial = scene.overrideMaterial;
+      scene.overrideMaterial = depthMaterial;
+      renderer.setRenderTarget(depthRenderTarget);
+      renderer.render(scene, camera);
+      scene.overrideMaterial = normalMaterial;
+      renderer.setRenderTarget(normalRenderTarget);
+      renderer.render(scene, camera);
+      scene.overrideMaterial = overrideMaterial;
+      renderer.setRenderTarget(null);
+
+      // Toon pass: update uniforms each frame
+      toonPass.uniforms['tDepth'].value = depthRenderTarget.texture;
+      toonPass.uniforms['tNormal'].value = normalRenderTarget.texture;
+      toonPass.uniforms['cameraNear'].value = camera.near;
+      toonPass.uniforms['cameraFar'].value = camera.far;
+      toonPass.uniforms['cameraProjectionMatrix'].value = camera.projectionMatrix;
+      toonPass.uniforms['cameraInverseProjectionMatrix'].value = camera.projectionMatrixInverse;
+      toonPass.uniforms['cameraInverseViewMatrix'].value = camera.matrixWorldInverse;
+      toonPass.uniforms['aspect'].value = camera.aspect;
+
+      // Render the post-processing pipeline (Bloom + Color Grading + Toon)
       composer.render(dt);
 
       if (isSoftwareGl) {
