@@ -9,6 +9,7 @@ import {
   createDirtTexture,
   createLeafTexture,
   createLicensePlateTexture,
+  createNeonSignTexture,
   createPlasterTexture,
   createShingleTexture,
   createSidewalkTexture,
@@ -185,6 +186,11 @@ export interface BuiltWorld {
   surfaceGroup: THREE.Group;
   undergroundGroup: THREE.Group;
   vanInteriorGroup: THREE.Group;
+  streetLampLights: THREE.Group;
+  neonMaterials: THREE.MeshStandardMaterial[];
+  neonPointLights: THREE.PointLight[];
+  asphaltMat: THREE.MeshStandardMaterial;
+  lampBulbInst: THREE.InstancedMesh;
 }
 
 export function buildOakbridgeWorld(
@@ -3433,6 +3439,101 @@ export function buildOakbridgeWorld(
   bulbInst.computeBoundingSphere();
   surfaceGroup.add(poleInst, armInst, headInst, bulbInst);
 
+  // Dynamic PointLights for Streetlamps that illuminate wet streets at night
+  const streetLampLights = new THREE.Group();
+  lampCoords.forEach(([lx, lz]) => {
+    const groundY = groundHeightAt(lx, lz, false);
+    const sl = new THREE.PointLight(0xfef08a, 0, 24, 1.6);
+    sl.position.set(lx + (lx < 0 ? 0.84 : -0.84), groundY + 4.5, lz);
+    streetLampLights.add(sl);
+  });
+  surfaceGroup.add(streetLampLights);
+
+  // Cyberpunk Neon Signs & Localized Volumetric Pools
+  const neonSignsGroup = new THREE.Group();
+  const neonConfigs = [
+    {
+      text: 'CHOP SHOP 24/7',
+      sub: 'MODS & UPGRADES',
+      col: '#f59e0b',
+      glow: '#d97706',
+      pos: [102, 5.2, -34.6],
+      rotY: 0,
+      lightCol: 0xf59e0b,
+    },
+    {
+      text: 'CYBER GAS & MARKET',
+      sub: 'SNACKS · BIER · ZIGS',
+      col: '#06b6d4',
+      glow: '#0891b2',
+      pos: [-76, 5.4, 10.4],
+      rotY: Math.PI / 2,
+      lightCol: 0x06b6d4,
+    },
+    {
+      text: 'SÜD FUEL & COFFEE',
+      sub: 'OAKBRIDGE SOUTH',
+      col: '#ec4899',
+      glow: '#db2777',
+      pos: [-24, 5.4, 83.75],
+      rotY: Math.PI,
+      lightCol: 0xec4899,
+    },
+    {
+      text: 'NOTFALL-KLINIK',
+      sub: '24H EMERGENCY',
+      col: '#ef4444',
+      glow: '#dc2626',
+      pos: [-6, 6.2, -62],
+      rotY: Math.PI / 2,
+      lightCol: 0xef4444,
+    },
+    {
+      text: 'ROSTIGER ANKER',
+      sub: 'NIGHTCLUB & BAR',
+      col: '#a855f7',
+      glow: '#9333ea',
+      pos: [104, 5.8, 16],
+      rotY: 0,
+      lightCol: 0xa855f7,
+    },
+    {
+      text: 'HARBOR TERMINAL 04',
+      sub: 'RESTRICTED FREIGHT',
+      col: '#10b981',
+      glow: '#059669',
+      pos: [129, 6.4, 22],
+      rotY: -Math.PI / 2,
+      lightCol: 0x10b981,
+    },
+  ];
+
+  const neonMaterials: THREE.MeshStandardMaterial[] = [];
+  const neonPointLights: THREE.PointLight[] = [];
+
+  neonConfigs.forEach((cfg) => {
+    const tex = createNeonSignTexture(cfg.text, cfg.sub, cfg.col, cfg.glow, anisotropy);
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex,
+      emissive: new THREE.Color(cfg.col),
+      emissiveIntensity: 1.4,
+      roughness: 0.15,
+      metalness: 0.2,
+    });
+    neonMaterials.push(mat);
+
+    const signMesh = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.4, 0.18), mat);
+    signMesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+    signMesh.rotation.y = cfg.rotY;
+
+    const nLight = new THREE.PointLight(cfg.lightCol, 14, 18, 1.45);
+    nLight.position.set(cfg.pos[0], cfg.pos[1] - 0.2, cfg.pos[2]);
+    neonPointLights.push(nLight);
+
+    neonSignsGroup.add(signMesh, nLight);
+  });
+  surfaceGroup.add(neonSignsGroup);
+
   // =========================================================================
   // SURFACE SEWER ENTRANCES (3 Flush Street Manholes directly on Asphalt Roads)
   // =========================================================================
@@ -4499,6 +4600,42 @@ export function buildOakbridgeWorld(
     targetSpawn: { x: 94.5, y: 0, z: 54, yaw: -Math.PI / 2, underground: false },
   });
 
+  staticInteractables.push({
+    id: 'bm-business-desk',
+    type: 'business',
+    title: 'Schwarzmarkt-Terminal',
+    subtitle: 'Immobilien & Untergrund-Imperium ausbauen',
+    district: 'kanalisation',
+    x: 3.5,
+    y: UY,
+    z: -68.5,
+    radius: 2.8,
+  });
+
+  staticInteractables.push({
+    id: 'bm-contract-board',
+    type: 'contract',
+    title: 'Auftrags-Tafel',
+    subtitle: 'VIP-Verträge & Organ-Kopfgeld annehmen',
+    district: 'kanalisation',
+    x: -3.5,
+    y: UY,
+    z: -68.5,
+    radius: 2.8,
+  });
+
+  staticInteractables.push({
+    id: 'van-wardrobe',
+    type: 'wardrobe',
+    title: 'Garderobe & Verkleidungen',
+    subtitle: 'Outfit wechseln & Fahndung abschütteln',
+    district: 'waldstueck',
+    x: 0.85,
+    y: -32,
+    z: 1.8,
+    radius: 2.2,
+  });
+
   addUndergroundCollider(-10, 10, -14.5, -13);
   addUndergroundCollider(4.4, 15, -50, -14);
   addUndergroundCollider(-15, -4.4, -31, -14);
@@ -4916,5 +5053,10 @@ export function buildOakbridgeWorld(
     surfaceGroup,
     undergroundGroup,
     vanInteriorGroup,
+    streetLampLights,
+    neonMaterials,
+    neonPointLights,
+    asphaltMat,
+    lampBulbInst: bulbInst,
   };
 }

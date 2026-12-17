@@ -32,6 +32,20 @@ interface AmbientAudioNodes {
   tunnelGain: GainNode;
 }
 
+interface RainAudioNodes {
+  rainSrc: AudioBufferSourceNode;
+  rainFilter: BiquadFilterNode;
+  rainGain: GainNode;
+}
+
+interface SirenAudioNodes {
+  sirenOsc: OscillatorNode;
+  sirenLfo: OscillatorNode;
+  sirenLfoGain: GainNode;
+  sirenFilter: BiquadFilterNode;
+  sirenGain: GainNode;
+}
+
 interface ModalPartial {
   freq: number;
   gain: number;
@@ -71,6 +85,8 @@ class SoundEngine {
   private muted = false;
   private vehicleNodes: VehicleAudioNodes | null = null;
   private ambientNodes: AmbientAudioNodes | null = null;
+  private rainNodes: RainAudioNodes | null = null;
+  private sirenNodes: SirenAudioNodes | null = null;
 
   setMuted(m: boolean) {
     this.muted = m;
@@ -80,6 +96,8 @@ class SoundEngine {
     if (m) {
       this.silenceVehicleNodes();
       this.silenceAmbientNodes();
+      this.silenceWeatherNodes();
+      this.silenceSirenNodes();
     }
   }
 
@@ -398,6 +416,18 @@ class SoundEngine {
     this.ambientNodes.tunnelGain.gain.setTargetAtTime(0, now, 0.08);
   }
 
+  private silenceWeatherNodes() {
+    if (!this.ctx || !this.rainNodes) return;
+    const now = this.ctx.currentTime;
+    this.rainNodes.rainGain.gain.setTargetAtTime(0, now, 0.08);
+  }
+
+  private silenceSirenNodes() {
+    if (!this.ctx || !this.sirenNodes) return;
+    const now = this.ctx.currentTime;
+    this.sirenNodes.sirenGain.gain.setTargetAtTime(0, now, 0.08);
+  }
+
   updateAmbientAudio(active: boolean, isUnderground: boolean, paused: boolean) {
     if (this.muted || paused || !active) {
       this.silenceAmbientNodes();
@@ -476,6 +506,127 @@ class SoundEngine {
     const n = this.ambientNodes;
     n.surfaceGain.gain.setTargetAtTime(isUnderground ? 0.0001 : 0.022, now, 0.25);
     n.tunnelGain.gain.setTargetAtTime(isUnderground ? 0.036 : 0.0001, now, 0.25);
+  }
+
+  updateWeatherAudio(
+    isRaining: boolean,
+    wetness: number,
+    isUnderground: boolean,
+    paused: boolean,
+  ) {
+    if (this.muted || paused || !isRaining || isUnderground) {
+      this.silenceWeatherNodes();
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    if (!this.rainNodes) {
+      const now = ctx.currentTime;
+      const rainSrc = ctx.createBufferSource();
+      rainSrc.buffer = this.getNoiseBuffer(ctx, 'pink');
+      rainSrc.loop = true;
+
+      const rainFilter = ctx.createBiquadFilter();
+      rainFilter.type = 'bandpass';
+      rainFilter.frequency.setValueAtTime(1450, now);
+      rainFilter.Q.setValueAtTime(1.1, now);
+
+      const rainGain = ctx.createGain();
+      rainGain.gain.setValueAtTime(0.0001, now);
+
+      rainSrc.connect(rainFilter);
+      rainFilter.connect(rainGain);
+      rainGain.connect(this.output);
+      if (this.streetReverb) {
+        const revSend = ctx.createGain();
+        revSend.gain.setValueAtTime(0.18, now);
+        rainGain.connect(revSend);
+        revSend.connect(this.streetReverb);
+      }
+      rainSrc.start(now);
+
+      this.rainNodes = { rainSrc, rainFilter, rainGain };
+    }
+
+    const now = ctx.currentTime;
+    const targetGain = Math.min(0.065, Math.max(0.005, wetness * 0.055));
+    this.rainNodes.rainGain.gain.setTargetAtTime(targetGain, now, 0.15);
+    this.rainNodes.rainFilter.frequency.setTargetAtTime(1200 + wetness * 600, now, 0.2);
+  }
+
+  playThunder() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Distant explosive thunder crack + long subterranean/street reverb tail
+    this.playFilteredNoise(ctx, now, 0.35, 'lowpass', 450, 75, 1.4, 0.28, 'brown', {
+      attackSec: 0.02,
+      saturate: true,
+      streetSend: 0.65,
+    });
+    this.playDampedBodyPulse(ctx, now + 0.01, 75, 24, 0.42, 0.32, 'sine', 0.45);
+    this.playFilteredNoise(ctx, now + 0.12, 1.8, 'lowpass', 280, 45, 0.8, 0.22, 'brown', {
+      attackSec: 0.15,
+      streetSend: 0.75,
+    });
+  }
+
+  updatePoliceSirens(
+    sirenActive: boolean,
+    wantedLevel: number,
+    isUnderground: boolean,
+    paused: boolean,
+  ) {
+    if (this.muted || paused || !sirenActive || wantedLevel <= 0 || isUnderground) {
+      this.silenceSirenNodes();
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    if (!this.sirenNodes) {
+      const now = ctx.currentTime;
+      const sirenOsc = ctx.createOscillator();
+      sirenOsc.type = 'sawtooth';
+      sirenOsc.frequency.setValueAtTime(680, now);
+
+      const sirenLfo = ctx.createOscillator();
+      sirenLfo.type = 'sine';
+      sirenLfo.frequency.setValueAtTime(0.45, now); // Dual-tone European police siren cycle
+
+      const sirenLfoGain = ctx.createGain();
+      sirenLfoGain.gain.setValueAtTime(260, now);
+      sirenLfo.connect(sirenLfoGain);
+      sirenLfoGain.connect(sirenOsc.frequency);
+
+      const sirenFilter = ctx.createBiquadFilter();
+      sirenFilter.type = 'bandpass';
+      sirenFilter.frequency.setValueAtTime(850, now);
+      sirenFilter.Q.setValueAtTime(2.2, now);
+
+      const sirenGain = ctx.createGain();
+      sirenGain.gain.setValueAtTime(0.0001, now);
+
+      sirenOsc.connect(sirenFilter);
+      sirenFilter.connect(sirenGain);
+      sirenGain.connect(this.output);
+      if (this.streetReverb) {
+        const revSend = ctx.createGain();
+        revSend.gain.setValueAtTime(0.35, now);
+        sirenGain.connect(revSend);
+        revSend.connect(this.streetReverb);
+      }
+      sirenOsc.start(now);
+      sirenLfo.start(now);
+
+      this.sirenNodes = { sirenOsc, sirenLfo, sirenLfoGain, sirenFilter, sirenGain };
+    }
+
+    const now = ctx.currentTime;
+    const vol = Math.min(0.055, 0.015 + wantedLevel * 0.008);
+    this.sirenNodes.sirenGain.gain.setTargetAtTime(vol, now, 0.12);
   }
 
   updateVehicleAudio(
@@ -742,6 +893,33 @@ class SoundEngine {
         a.tunnelGain.disconnect();
       } catch {
         // ignore ambient teardown races
+      }
+    }
+    if (this.rainNodes) {
+      const r = this.rainNodes;
+      this.rainNodes = null;
+      try {
+        r.rainSrc.stop();
+        r.rainSrc.disconnect();
+        r.rainFilter.disconnect();
+        r.rainGain.disconnect();
+      } catch {
+        // ignore teardown race
+      }
+    }
+    if (this.sirenNodes) {
+      const s = this.sirenNodes;
+      this.sirenNodes = null;
+      try {
+        s.sirenOsc.stop();
+        s.sirenLfo.stop();
+        s.sirenOsc.disconnect();
+        s.sirenLfo.disconnect();
+        s.sirenLfoGain.disconnect();
+        s.sirenFilter.disconnect();
+        s.sirenGain.disconnect();
+      } catch {
+        // ignore teardown race
       }
     }
   }

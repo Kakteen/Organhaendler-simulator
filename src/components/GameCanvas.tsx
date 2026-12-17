@@ -1,18 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
+  BusinessState,
+  CharacterCustomization,
   ConsumableItem,
   ControlSettings,
+  DisguiseId,
   HudSnapshot,
   InputState,
   InteractablePoint,
   OrganItem,
   SavedProgress,
+  SpeechBubble,
 } from '../types/game';
 import { getTotalConsumableCount } from '../game/consumables';
 import {
   animateCharacterRig,
+  applyCharacterCustomization,
   applyRagdollPose,
   buildAgent47,
   syncCharacterDismemberment,
@@ -57,6 +66,23 @@ import {
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
 import { soundEngine } from '../game/audio';
+import {
+  createInitialClockState,
+  getLightingForClock,
+  RainParticleSystem,
+  stepWorldClock,
+} from '../game/weather';
+import {
+  createInitialPoliceAlertState,
+  updateSuspicionAndAlerts,
+} from '../game/stealth';
+import {
+  CASUAL_DIALOGS,
+  createSpeechBubble,
+  PANIC_DIALOGS,
+  SUSPICIOUS_DIALOGS,
+  updateSpeechBubbles,
+} from '../game/npcSimulation';
 
 interface GameCanvasProps {
   inputRef: React.MutableRefObject<InputState>;
@@ -67,12 +93,17 @@ interface GameCanvasProps {
   hasTableNpc: boolean;
   tableSeveredLimbs: SeveredLimbMap | null;
   consumableTrigger: { seq: number; item: ConsumableItem } | null;
+  customization?: CharacterCustomization;
+  business?: BusinessState;
   onOpenOrganBuyer: () => void;
   onOpenWeaponDealer: () => void;
   onOpenGasShop: (shopId: string, shopLabel: string) => void;
   onOpenAutoShop: () => void;
   onOpenTableInventory: () => void;
   onOpenCraftingTable: () => void;
+  onOpenWardrobe?: () => void;
+  onOpenBusiness?: () => void;
+  onOpenContracts?: () => void;
   onPlaceNpcOnTable: (npcName: string, organs: OrganItem[], severedLimbs: SeveredLimbMap) => void;
   onProgressChange: (progress: SavedProgress) => void;
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -103,12 +134,17 @@ export function GameCanvas({
   hasTableNpc,
   tableSeveredLimbs,
   consumableTrigger,
+  customization,
+  business,
   onOpenOrganBuyer,
   onOpenWeaponDealer,
   onOpenGasShop,
   onOpenAutoShop,
   onOpenTableInventory,
   onOpenCraftingTable,
+  onOpenWardrobe,
+  onOpenBusiness,
+  onOpenContracts,
   onPlaceNpcOnTable,
   onProgressChange,
   onHudUpdate,
@@ -129,6 +165,10 @@ export function GameCanvas({
   const tableSeveredLimbsRef = useRef<SeveredLimbMap | null>(tableSeveredLimbs);
   tableSeveredLimbsRef.current = tableSeveredLimbs;
   const pendingConsumableRef = useRef<ConsumableItem | null>(null);
+  const customizationRef = useRef<CharacterCustomization | undefined>(customization);
+  customizationRef.current = customization;
+  const businessRef = useRef<BusinessState | undefined>(business);
+  businessRef.current = business;
 
   useEffect(() => {
     if (consumableTrigger) {
@@ -148,6 +188,12 @@ export function GameCanvas({
   onOpenTableInventoryRef.current = onOpenTableInventory;
   const onOpenCraftingTableRef = useRef(onOpenCraftingTable);
   onOpenCraftingTableRef.current = onOpenCraftingTable;
+  const onOpenWardrobeRef = useRef(onOpenWardrobe);
+  onOpenWardrobeRef.current = onOpenWardrobe;
+  const onOpenBusinessRef = useRef(onOpenBusiness);
+  onOpenBusinessRef.current = onOpenBusiness;
+  const onOpenContractsRef = useRef(onOpenContracts);
+  onOpenContractsRef.current = onOpenContracts;
   const onPlaceNpcOnTableRef = useRef(onPlaceNpcOnTable);
   onPlaceNpcOnTableRef.current = onPlaceNpcOnTable;
   const onProgressRef = useRef(onProgressChange);

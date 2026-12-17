@@ -7,6 +7,8 @@ import {
 
 import type { LimbId, RagdollLimbAngles, SeveredLimbMap } from './combatPhysics';
 
+import { CharacterCustomization } from '../types/game';
+
 export interface CharacterRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
@@ -26,6 +28,29 @@ export interface CharacterRig {
   weapons?: Record<string, THREE.Group>;
   pistolSuppressor?: THREE.Object3D;
   walkPhase: number;
+  suitMat?: THREE.MeshStandardMaterial;
+  pantsMat?: THREE.MeshStandardMaterial;
+  tieGroup?: THREE.Group;
+  sunglassesMesh?: THREE.Mesh;
+  maskMesh?: THREE.Mesh;
+  hatMesh?: THREE.Mesh;
+  badgeMesh?: THREE.Mesh;
+}
+
+export function applyCharacterCustomization(
+  rig: CharacterRig,
+  custom: CharacterCustomization,
+) {
+  if (rig.suitMat) rig.suitMat.color.set(custom.jacketColor);
+  if (rig.pantsMat) rig.pantsMat.color.set(custom.pantsColor);
+  if (rig.sunglassesMesh) rig.sunglassesMesh.visible = custom.hasSunglasses;
+  if (rig.maskMesh) rig.maskMesh.visible = custom.hasSurgicalMask;
+  if (rig.hatMesh) rig.hatMesh.visible = custom.hairStyle === 'hat';
+  if (rig.badgeMesh) rig.badgeMesh.visible = custom.disguise === 'disguise-police';
+  if (rig.tieGroup) {
+    rig.tieGroup.visible =
+      custom.disguise === 'disguise-suit' || custom.disguise === 'disguise-doctor';
+  }
 }
 
 export function buildPistolModel(): {
@@ -358,6 +383,7 @@ export function buildAgent47(anisotropy: number): CharacterRig {
   rightLapel.rotation.z = 0.18;
   torsoGroup.add(leftLapel, rightLapel);
 
+  const tieGroup = new THREE.Group();
   const tieKnot = new THREE.Mesh(
     new THREE.BoxGeometry(0.08, 0.08, 0.04),
     tieMat,
@@ -368,7 +394,16 @@ export function buildAgent47(anisotropy: number): CharacterRig {
     tieMat,
   );
   tieBlade.position.set(0, 0.07, 0.187);
-  torsoGroup.add(tieKnot, tieBlade);
+  tieGroup.add(tieKnot, tieBlade);
+  torsoGroup.add(tieGroup);
+
+  const badgeMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.09, 0.1, 0.03),
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.9, roughness: 0.18 }),
+  );
+  badgeMesh.position.set(0.16, 0.16, 0.19);
+  badgeMesh.visible = false;
+  torsoGroup.add(badgeMesh);
 
   const btnGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.02, 8);
   btnGeo.rotateX(Math.PI / 2);
@@ -412,6 +447,31 @@ export function buildAgent47(anisotropy: number): CharacterRig {
   const rightEar = new THREE.Mesh(earGeo, skinMat);
   rightEar.position.set(0.26, 0, -0.02);
   head.add(leftEar, rightEar);
+
+  // Wardrobe accessories on head
+  const sunglassesMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.44, 0.09, 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x09090b, metalness: 0.8, roughness: 0.15 }),
+  );
+  sunglassesMesh.position.set(0, 0.05, 0.25);
+  sunglassesMesh.visible = false;
+  head.add(sunglassesMesh);
+
+  const maskMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.38, 0.14, 0.06),
+    new THREE.MeshStandardMaterial({ color: 0x67e8f9, roughness: 0.65 }),
+  );
+  maskMesh.position.set(0, -0.11, 0.25);
+  maskMesh.visible = false;
+  head.add(maskMesh);
+
+  const hatMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.52, 0.14, 0.54),
+    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.5 }),
+  );
+  hatMesh.position.set(0, 0.28, 0.04);
+  hatMesh.visible = false;
+  head.add(hatMesh);
 
   const createArm = (sideX: number, withBriefcase: boolean) => {
     const armGroup = new THREE.Group();
@@ -560,6 +620,13 @@ export function buildAgent47(anisotropy: number): CharacterRig {
     weapons,
     pistolSuppressor: suppressor,
     walkPhase: 0,
+    suitMat,
+    pantsMat,
+    tieGroup,
+    sunglassesMesh,
+    maskMesh,
+    hatMesh,
+    badgeMesh,
   };
 }
 

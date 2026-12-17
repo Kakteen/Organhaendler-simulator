@@ -95,7 +95,10 @@ export interface InteractablePoint {
     | 'van_exit'
     | 'van_table'
     | 'van_craft'
-    | 'npc_knocked';
+    | 'npc_knocked'
+    | 'business'
+    | 'wardrobe'
+    | 'contract';
   title: string;
   subtitle: string;
   district: DistrictId;
@@ -148,6 +151,141 @@ export interface InputState {
   cameraDeltaPitch: number;
 }
 
+export type TimeOfDay =
+  | 'sunrise'
+  | 'morning'
+  | 'afternoon'
+  | 'sunset'
+  | 'night'
+  | 'late_night';
+
+export type WeatherType =
+  | 'clear'
+  | 'cloudy'
+  | 'rain'
+  | 'heavy_rain'
+  | 'fog'
+  | 'storm';
+
+export interface WorldClockState {
+  timeMinutes: number; // 0..1439 (minutes in day)
+  timeString: string; // "23:45"
+  timeOfDay: TimeOfDay;
+  weather: WeatherType;
+  wetness: number; // 0..1
+  isRaining: boolean;
+  timeScale: number; // multiplier
+}
+
+export type DisguiseId =
+  | 'disguise-suit'
+  | 'disguise-civilian'
+  | 'disguise-doctor'
+  | 'disguise-mechanic'
+  | 'disguise-dockworker'
+  | 'disguise-police';
+
+export interface DisguiseInfo {
+  id: DisguiseId;
+  name: string;
+  category: 'suit' | 'civilian' | 'service' | 'authority';
+  description: string;
+  allowedDistricts: DistrictId[];
+  isTrespassingIn: (district: DistrictId, isUnderground: boolean) => boolean;
+  canCarryOpenWeapons: boolean;
+  colorHex: number;
+}
+
+export interface SpeechBubble {
+  id: string;
+  text: string;
+  x: number;
+  y: number;
+  z: number;
+  speakerName: string;
+  durationSec: number;
+  elapsedSec: number;
+  type: 'dialog' | 'alert' | 'panic';
+}
+
+export interface PoliceAlertState {
+  wantedLevel: number; // 0..5
+  suspicionPercent: number; // 0..100
+  isTrespassing: boolean;
+  isEnforcerNear: boolean;
+  searchTimer: number;
+  witnessCount: number;
+  statusLabel: string;
+}
+
+export interface UndergroundProperty {
+  id: string;
+  name: string;
+  type: 'lab' | 'cold_storage' | 'clinic' | 'dock_smuggle' | 'front_bar';
+  district: DistrictId;
+  price: number;
+  level: number;
+  maxLevel: number;
+  upgradeCost: number;
+  description: string;
+  passiveIncomePerMin: number;
+  organPriceMultiplier: number;
+  operatingCostPerMin: number;
+}
+
+export interface BusinessEmployee {
+  id: string;
+  name: string;
+  role: 'hehler' | 'wundarzt' | 'kurier' | 'informant';
+  title: string;
+  description: string;
+  hired: boolean;
+  salaryPerMin: number;
+  bonusLabel: string;
+}
+
+export interface BusinessState {
+  ownedProperties: string[];
+  propertyLevels: Record<string, number>;
+  hiredEmployees: string[];
+  totalEarnings: number;
+}
+
+export interface ContractMission {
+  id: string;
+  title: string;
+  client: string;
+  description: string;
+  targetDistrict: DistrictId;
+  rewardCash: number;
+  requiredOrganType?: string;
+  requiredOrganCount?: number;
+  targetNpcName?: string;
+  timeLimitMinutes?: number;
+  completed: boolean;
+  stealthBonus: number;
+}
+
+export interface CharacterCustomization {
+  disguise: DisguiseId;
+  jacketColor: string;
+  pantsColor: string;
+  hairStyle: 'bald' | 'short' | 'undercut' | 'hat';
+  hasSunglasses: boolean;
+  hasSurgicalMask: boolean;
+}
+
+export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';
+
+export interface GraphicsSettings {
+  preset: GraphicsPreset;
+  shadows: boolean;
+  bloom: boolean;
+  rainParticles: number;
+  colorGrading: boolean;
+  renderScale: number;
+}
+
 export interface HudSnapshot {
   district: DistrictInfo;
   discoveredDistricts: DistrictId[];
@@ -177,7 +315,18 @@ export interface HudSnapshot {
     id: string;
     label: string;
     sublabel: string;
-    actionType: 'sewer' | 'vendor' | 'shop' | 'auto_shop' | 'van' | 'npc' | 'table' | 'craft';
+    actionType:
+      | 'sewer'
+      | 'vendor'
+      | 'shop'
+      | 'auto_shop'
+      | 'van'
+      | 'npc'
+      | 'table'
+      | 'craft'
+      | 'business'
+      | 'wardrobe'
+      | 'contract';
   } | null;
   isCrouching: boolean;
   isSprinting: boolean;
@@ -187,6 +336,13 @@ export interface HudSnapshot {
   patrols: PatrolState[];
   trafficCars: TrafficCarState[];
   toastMessage: string | null;
+  // Extended Next-Gen simulation fields
+  clock?: WorldClockState;
+  police?: PoliceAlertState;
+  currentDisguise?: DisguiseId;
+  speechBubbles?: SpeechBubble[];
+  business?: BusinessState;
+  activeContractsCount?: number;
 }
 
 export interface SavedProgress {
@@ -199,4 +355,10 @@ export interface SavedProgress {
   pistolSuppressed: boolean;
   ownedUpgrades: string[];
   vanSpikesEquipped: boolean;
+  // Extended save fields
+  business?: BusinessState;
+  customization?: CharacterCustomization;
+  completedContracts?: string[];
+  reputation?: number;
 }
+

@@ -648,6 +648,61 @@ export function createSignTexture(
   return configureTexture(c, anisotropy);
 }
 
+export function createNeonSignTexture(
+  mainText: string,
+  subText: string,
+  neonHex: string,
+  glowHex: string,
+  anisotropy: number,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 160;
+  const ctx = c.getContext('2d')!;
+
+  // Deep matte black acrylic backing
+  ctx.fillStyle = '#05070f';
+  ctx.fillRect(0, 0, 512, 160);
+
+  // Outer neon tube glow
+  ctx.shadowColor = glowHex;
+  ctx.shadowBlur = 18;
+  ctx.strokeStyle = neonHex;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(10, 10, 492, 140);
+
+  // Secondary inner accent stroke
+  ctx.shadowBlur = 8;
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#ffffff';
+  ctx.strokeRect(16, 16, 480, 128);
+
+  // Main neon typography
+  ctx.shadowColor = glowHex;
+  ctx.shadowBlur = 22;
+  ctx.fillStyle = neonHex;
+  ctx.font = 'bold 44px "Chakra Petch", monospace, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(mainText, 256, 62);
+
+  // White inner tube core
+  ctx.shadowBlur = 4;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(mainText, 256, 62);
+
+  // Subtext ticker
+  if (subText) {
+    ctx.shadowColor = glowHex;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = neonHex;
+    ctx.font = 'bold 18px monospace, sans-serif';
+    ctx.fillText(subText.toUpperCase(), 256, 114);
+  }
+
+  return configureTexture(c, anisotropy);
+}
+
 export function createWaterTexture(
   anisotropy: number,
   rx = 2,
