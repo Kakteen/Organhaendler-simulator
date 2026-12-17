@@ -25,6 +25,8 @@ import {
   AutoShopUpgradeItem,
   ConsumableItem,
   ControlSettings,
+  GraphicsPreset,
+  GraphicsSettings,
   HudSnapshot,
   InputState,
   OrganItem,
@@ -57,6 +59,47 @@ const DEFAULT_SETTINGS: ControlSettings = {
   muted: false,
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
+
+const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
+  preset: 'medium',
+  shadows: true,
+  bloom: true,
+  rainParticles: 1200,
+  colorGrading: true,
+  renderScale: 1.0,
+};
+
+function loadGraphicsSettings(): GraphicsSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return DEFAULT_GRAPHICS_SETTINGS;
+    const p = JSON.parse(raw) as Partial<ControlSettings & { graphics?: GraphicsSettings }>;
+    const g = p.graphics;
+    return {
+      preset: g && ['low', 'medium', 'high', 'ultra'].includes(g.preset) ? g.preset : 'medium',
+      shadows: typeof g?.shadows === 'boolean' ? g.shadows : true,
+      bloom: typeof g?.bloom === 'boolean' ? g.bloom : true,
+      rainParticles: typeof g?.rainParticles === 'number' ? g.rainParticles : 1200,
+      colorGrading: typeof g?.colorGrading === 'boolean' ? g.colorGrading : true,
+      renderScale: typeof g?.renderScale === 'number' ? g.renderScale : 1.0,
+    };
+  } catch {
+    return DEFAULT_GRAPHICS_SETTINGS;
+  }
+}
+
+function presetDefaults(preset: GraphicsPreset): GraphicsSettings {
+  switch (preset) {
+    case 'low':
+      return { preset: 'low', shadows: false, bloom: true, rainParticles: 300, colorGrading: true, renderScale: 0.75 };
+    case 'medium':
+      return { preset: 'medium', shadows: true, bloom: true, rainParticles: 800, colorGrading: true, renderScale: 1.0 };
+    case 'high':
+      return { preset: 'high', shadows: true, bloom: true, rainParticles: 1400, colorGrading: true, renderScale: 1.0 };
+    case 'ultra':
+      return { preset: 'ultra', shadows: true, bloom: true, rainParticles: 2400, colorGrading: true, renderScale: 1.25 };
+  }
+}
 
 const REMOVED_WEAPONS = new Set(['weapon-knuckles', 'weapon-knife']);
 
@@ -134,6 +177,9 @@ function loadSettings(): ControlSettings {
 export default function App() {
   const [savedProgress, setSavedProgress] = useState<SavedProgress>(() => loadProgress());
   const [settings, setSettings] = useState<ControlSettings>(() => loadSettings());
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() =>
+    loadGraphicsSettings(),
+  );
   const [started, setStarted] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('autostart') === '1';
@@ -238,11 +284,14 @@ export default function App() {
   useEffect(() => {
     soundEngine.setMuted(settings.muted);
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      localStorage.setItem(
+        SETTINGS_KEY,
+        JSON.stringify({ ...settings, graphics: graphicsSettings }),
+      );
     } catch {
       // Ignore
     }
-  }, [settings]);
+  }, [settings, graphicsSettings]);
 
   // Prevent accidental mobile pull-to-refresh when swiping outside scrollable modal lists
   useEffect(() => {
@@ -617,6 +666,7 @@ export default function App() {
         inputRef={inputRef}
         initialProgress={savedProgress}
         settings={settings}
+        graphicsSettings={graphicsSettings}
         paused={!started || anyModalOpen}
         titleMode={!started}
         hasTableNpc={Boolean(tableNpc)}

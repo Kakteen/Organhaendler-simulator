@@ -5,12 +5,15 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { SSRShader, ColorGradingShader, createQuadMesh, createDepthRenderTarget } from '../game/postProcessing';
 import {
   BusinessState,
   CharacterCustomization,
   ConsumableItem,
   ControlSettings,
   DisguiseId,
+  GraphicsSettings,
   HudSnapshot,
   InputState,
   InteractablePoint,
@@ -72,6 +75,7 @@ import {
   RainParticleSystem,
   stepWorldClock,
 } from '../game/weather';
+import type { WorldClockState } from '../types/game';
 import {
   createInitialPoliceAlertState,
   updateSuspicionAndAlerts,
@@ -88,6 +92,7 @@ interface GameCanvasProps {
   inputRef: React.MutableRefObject<InputState>;
   initialProgress: SavedProgress;
   settings: ControlSettings;
+  graphicsSettings: GraphicsSettings;
   paused: boolean;
   titleMode?: boolean;
   hasTableNpc: boolean;
@@ -129,6 +134,7 @@ export function GameCanvas({
   inputRef,
   initialProgress,
   settings,
+  graphicsSettings,
   paused,
   titleMode = false,
   hasTableNpc,
@@ -154,6 +160,7 @@ export function GameCanvas({
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const pedLodRef = useRef<Map<string, number>>(new Map());
   const titleModeRef = useRef(titleMode);
   titleModeRef.current = titleMode;
   const settingsRef = useRef(settings);
@@ -292,11 +299,173 @@ export function GameCanvas({
       440,
     );
 
+    // =========================================================================
+    // POST-PROCESSING PIPELINE (Bloom + SSR Wet Reflections + Color Grading)
+    // =========================================================================
+    const depthRenderTarget = createDepthRenderTarget(
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
+    );
+    const normalRenderTarget = createDepthRenderTarget(
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
+    );
+
+    const depthMaterial = new THREE.MeshDepthMaterial();
+    depthMaterial.depthPacking = THREE.RGBADepthPacking;
+    depthMaterial.blending = THREE.NoBlending;
+
+    const normalMaterial = new THREE.MeshNormalMaterial();
+    normalMaterial.blending = THREE.NoBlending;
+
+    const composer = new EffectComposer(renderer);
+    composer.setSize(
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
+    );
+
+    const renderPass = new RenderPass(scene, camera);
+    composer.addPass(renderPass);
+
+    // SSR pass: reflects screen-space geometry onto wet surfaces (streets)
+    const ssrPass = new ShaderPass(SSRShader);
+    ssrPass.uniforms['tDiffuse'].value = composer.readBuffer.texture;
+    ssrPass.uniforms['tDepth'].value = depthRenderTarget.texture;
+    ssrPass.uniforms['tNormal'].value = normalRenderTarget.texture;
+    ssrPass.uniforms['cameraNear'].value = camera.near;
+    ssrPass.uniforms['cameraFar'].value = camera.far;
+    ssrPass.uniforms['cameraProjectionMatrix'].value = camera.projectionMatrix;
+    ssrPass.uniforms['cameraInverseProjectionMatrix'].value = camera.projectionMatrixInverse;
+    ssrPass.uniforms['cameraInverseViewMatrix'].value = camera.matrixWorldInverse;
+    ssrPass.uniforms['aspect'].value = camera.aspect;
+    composer.addPass(ssrPass);
+
+    // Bloom pass: neon glow for cyberpunk night aesthetic
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(
+        container.clientWidth || window.innerWidth,
+        container.clientHeight || window.innerHeight,
+      ),
+      1.2, // strength
+      0.4, // radius
+      0.85, // threshold
+    );
+    composer.addPass(bloomPass);
+
+    // Color grading pass: teal/orange cyberpunk filmic look
+    const colorGradePass = new ShaderPass(ColorGradingShader);
+    composer.addPass(colorGradePass);
+
+    const outputPass = new OutputPass();
+    composer.addPass(outputPass);
+
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
     const world = buildOakbridgeWorld(scene, maxAnisotropy);
     const agent47 = buildAgent47(maxAnisotropy);
     scene.add(agent47.root);
+
+    // =========================================================================
+    // GRAPHICS PRESETS (Low/Medium/High/Ultra)
+    // =========================================================================
+    const gs = graphicsSettings;
+
+    // Shadows
+    renderer.shadowMap.enabled = gs.shadows && !isSoftwareGl;
+    sunLight.castShadow = gs.shadows && !isSoftwareGl;
+    sunLight.shadow.mapSize.width = gs.preset === 'low' ? 1024 : gs.preset === 'medium' ? 2048 : 4096;
+    sunLight.shadow.mapSize.height = gs.preset === 'low' ? 1024 : gs.preset === 'medium' ? 2048 : 4096;
+
+    // Render scale (render resolution)
+    const renderScale = gs.renderScale;
+
+    // Rain particle system
+    const rainSystem = new RainParticleSystem(gs.rainParticles);
+    scene.add(rainSystem.mesh);
+
+    // Bloom pass enabled/disabled
+    bloomPass.enabled = gs.bloom;
+
+    // =========================================================================
+    // DYNAMIC WORLD CLOCK & LIGHTING (Day/Night + Weather integration)
+    // =========================================================================
+    const gameClock = createInitialClockState();
+    let lightningTimer = 0;
+
+    // Cache material references for dynamic updates
+    const asphaltMatRef = world.asphaltMat;
+    const skyDomeRef = world.skyDome;
+    const skyDomeMatRef = world.skyDomeMat;
+    const sunLightRef = sunLight;
+    const hemiLightRef = hemiLight;
+    const rimLightRef = rimLight;
+
+    function updateDynamicLighting(clock: WorldClockState, dt: number) {
+      const { lightningFlash, thunderTrigger } = stepWorldClock(clock, dt);
+      if (lightningFlash) {
+        lightningTimer = 0.12;
+      }
+      if (lightningTimer > 0) {
+        lightningTimer = Math.max(0, lightningTimer - dt);
+      }
+
+      const lighting = getLightingForClock(clock, lightningTimer);
+
+      // Sun light
+      sunLightRef.color.copy(lighting.sunColor);
+      sunLightRef.intensity = lighting.sunIntensity;
+      sunLightRef.position.copy(lighting.sunPosition);
+      sunLightRef.target.position.set(0, 0, 0);
+      sunLightRef.target.updateMatrixWorld();
+
+      // Hemisphere light
+      hemiLightRef.color.copy(lighting.hemiSkyColor);
+      // hemiLight ground color isn't directly settable on HemisphereLight; use groundColor via copy
+      (hemiLightRef as any).groundColor.copy(lighting.hemiGroundColor);
+      hemiLightRef.intensity = lighting.hemiIntensity;
+
+      // Rim light - dim at night, brighter at dawn/dusk
+      rimLightRef.intensity = clock.timeOfDay === 'night' || clock.timeOfDay === 'late_night' ? 0.15 : 0.44;
+
+      // Fog
+      if (scene.fog) {
+        scene.fog.color.copy(lighting.fogColor);
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.density = lighting.fogDensity;
+        }
+      }
+
+      // Exposure / tone mapping
+      renderer.toneMappingExposure = lighting.exposure;
+
+      // Sky dome color
+      if (skyDomeRef.visible && scene.background instanceof THREE.Color) {
+        scene.background.copy(lighting.skyDomeColor);
+        skyDomeMatRef.color.copy(lighting.skyDomeColor);
+      }
+
+      // Street lamps
+      for (const sl of world.streetLampLights.children) {
+        const pl = sl as THREE.PointLight;
+        pl.intensity = lighting.streetLampsOn ? 18 : 0;
+      }
+
+      // Neon signs intensity multiplier
+      for (let i = 0; i < world.neonMaterials.length; i++) {
+        const mat = world.neonMaterials[i];
+        mat.emissiveIntensity = 1.4 * lighting.neonIntensityMultiplier;
+      }
+      for (let i = 0; i < world.neonPointLights.length; i++) {
+        const pl = world.neonPointLights[i];
+        pl.intensity = 14 * lighting.neonIntensityMultiplier;
+      }
+
+      // Wetness -> asphalt reflectivity (wet streets reflect neon)
+      const wetRoughness = THREE.MathUtils.lerp(0.84, 0.32, clock.wetness);
+      asphaltMatRef.roughness = wetRoughness;
+
+      return { isRaining: clock.isRaining, wetness: clock.wetness, timeOfDay: clock.timeOfDay };
+    }
 
     // Nighttime lighting accents for the Stadt-Screen (dark city + Black Van)
     const titleNightGroup = new THREE.Group();
@@ -648,9 +817,15 @@ export function GameCanvas({
       const h = container.clientHeight || window.innerHeight;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      const rw = Math.floor(w * renderScale);
+      const rh = Math.floor(h * renderScale);
+      renderer.setSize(rw, rh, false);
+      composer.setSize(rw, rh);
+      depthRenderTarget.setSize(rw, rh);
+      normalRenderTarget.setSize(rw, rh);
     };
     window.addEventListener('resize', onResize);
+    onResize();
 
     const collidesAt = (nx: number, nz: number, py: number, ignoreVan = false): boolean => {
       if (inVanInterior) {
@@ -905,6 +1080,9 @@ export function GameCanvas({
         cameraSnapped = false;
       }
 
+      // Step the dynamic world clock and update lighting/weather each frame
+      const weatherInfo = updateDynamicLighting(gameClock, dt);
+
       const inp = inputRef.current;
       const curSettings = settingsRef.current;
       const kb = curSettings.keyBindings;
@@ -1078,6 +1256,7 @@ export function GameCanvas({
         soundEngine.updateAmbientAudio(false, isUnderground, true);
       } else {
         soundEngine.updateAmbientAudio(true, isUnderground && !inVanInterior, false);
+        rainSystem.update(camera.position, weatherInfo.isRaining, weatherInfo.wetness, dt);
         let kbX = 0;
         let kbY = 0;
         if (keys[kb.forward] || keys['ArrowUp']) kbY += 1;
@@ -2011,8 +2190,21 @@ export function GameCanvas({
         }
 
         // Update Street, Gas Station Customer & Shop Worker Pedestrians
+        const playerPx = inVanInterior ? van.x : playerX;
+        const playerPz = inVanInterior ? van.z : playerZ;
         for (let pi = 0; pi < world.pedestrians.length; pi++) {
           const ped = world.pedestrians[pi];
+
+          // --- NPC Simulation LOD: distance-based update frequency ---
+          const dist = Math.hypot(ped.x - playerPx, ped.z - playerPz);
+          const lodInterval =
+            dist < 22 ? 0 : dist < 48 ? 0.15 : 0.35; // seconds between sim updates
+          let lodAcc = pedLodRef.current.get(ped.id) ?? 0;
+          lodAcc += dt;
+          const simUpdate = lodAcc >= lodInterval;
+          if (simUpdate) lodAcc = 0;
+          pedLodRef.current.set(ped.id, lodAcc);
+
           if (ped.hitFlash > 0) {
             ped.hitFlash = Math.max(0, ped.hitFlash - dt);
           }
@@ -2048,21 +2240,23 @@ export function GameCanvas({
               ped.vx *= damp;
               ped.vz *= damp;
               movedSpeed = Math.hypot(ped.vx, ped.vz);
-            } else if (ped.pauseTimer > 0) {
-              ped.pauseTimer = Math.max(0, ped.pauseTimer - dt);
-            } else {
-              const wp = ped.waypoints[ped.currentIdx];
-              const dx = wp.x - ped.x;
-              const dz = wp.y - ped.z;
-              const dist = Math.hypot(dx, dz);
-              const wpRadius = ped.isShopWorker ? 0.3 : 0.7;
-              if (dist < wpRadius) {
-                if (ped.pauseAtWaypoints?.includes(ped.currentIdx)) {
-                  ped.pauseTimer = 2.4;
-                }
-                ped.currentIdx = (ped.currentIdx + 1) % ped.waypoints.length;
+            } else if (simUpdate) {
+              if (ped.pauseTimer > 0) {
+                ped.pauseTimer = Math.max(0, ped.pauseTimer - dt);
               } else {
-                movedSpeed = moveNpcSafely(ped, dx / dist, dz / dist, dt);
+                const wp = ped.waypoints[ped.currentIdx];
+                const dx = wp.x - ped.x;
+                const dz = wp.y - ped.z;
+                const dist = Math.hypot(dx, dz);
+                const wpRadius = ped.isShopWorker ? 0.3 : 0.7;
+                if (dist < wpRadius) {
+                  if (ped.pauseAtWaypoints?.includes(ped.currentIdx)) {
+                    ped.pauseTimer = 2.4;
+                  }
+                  ped.currentIdx = (ped.currentIdx + 1) % ped.waypoints.length;
+                } else {
+                  movedSpeed = moveNpcSafely(ped, dx / dist, dz / dist, dt);
+                }
               }
             }
             if (ped.isShopWorker && movedSpeed === 0 && ped.spawnYaw !== undefined) {
@@ -2939,6 +3133,7 @@ export function GameCanvas({
             isAiming,
             aimTargetInSight,
             aimHeadLocked,
+            clock: gameClock,
             playerX: inVanInterior ? van.x : playerX,
             playerZ: inVanInterior ? van.z : playerZ,
             playerYaw,
@@ -3043,7 +3238,43 @@ export function GameCanvas({
         world.skyDome.position.set(camera.position.x, 0, camera.position.z);
       }
 
+      // =========================================================================
+      // DEPTH & NORMAL PASSES (for SSR wet-street reflections)
+      // =========================================================================
+      const overrideMaterial = scene.overrideMaterial;
+      scene.overrideMaterial = depthMaterial;
+      renderer.setRenderTarget(depthRenderTarget);
       renderer.render(scene, camera);
+      scene.overrideMaterial = normalMaterial;
+      renderer.setRenderTarget(normalRenderTarget);
+      renderer.render(scene, camera);
+      scene.overrideMaterial = overrideMaterial;
+      renderer.setRenderTarget(null);
+
+      // Update SSR pass uniforms (camera matrices change each frame)
+      ssrPass.uniforms['tDiffuse'].value = composer.readBuffer.texture;
+      ssrPass.uniforms['tDepth'].value = depthRenderTarget.texture;
+      ssrPass.uniforms['tNormal'].value = normalRenderTarget.texture;
+      ssrPass.uniforms['cameraNear'].value = camera.near;
+      ssrPass.uniforms['cameraFar'].value = camera.far;
+      ssrPass.uniforms['cameraProjectionMatrix'].value = camera.projectionMatrix;
+      ssrPass.uniforms['cameraInverseProjectionMatrix'].value = camera.projectionMatrixInverse;
+      ssrPass.uniforms['cameraInverseViewMatrix'].value = camera.matrixWorldInverse;
+      ssrPass.uniforms['aspect'].value = camera.aspect;
+
+      // Adjust SSR intensity based on wetness (more reflections when raining)
+      ssrPass.uniforms['intensity'].value = 0.5 + weatherInfo.wetness * 0.6;
+
+      // Color grading: stronger neon boost at night
+      colorGradePass.uniforms['neonBoost'].value =
+        weatherInfo.timeOfDay === 'night' || weatherInfo.timeOfDay === 'late_night' ? 1.4 : 1.1;
+      colorGradePass.uniforms['exposure'].value = renderer.toneMappingExposure;
+
+      // Bloom intensity by weather/time
+      bloomPass.strength = weatherInfo.isRaining ? 1.6 : 1.2;
+
+      // Render the full post-processing pipeline
+      composer.render(dt);
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -3074,6 +3305,13 @@ export function GameCanvas({
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+
+      // Dispose post-processing resources
+      composer.dispose();
+      depthRenderTarget.dispose();
+      normalRenderTarget.dispose();
+      depthMaterial.dispose();
+      normalMaterial.dispose();
 
       envTex.dispose();
       renderer.dispose();

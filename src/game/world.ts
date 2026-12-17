@@ -183,6 +183,7 @@ export interface BuiltWorld {
   groundHeightAt: (x: number, z: number, underground: boolean, vanInterior?: boolean) => number;
   staticInteractables: InteractablePoint[];
   skyDome: THREE.Mesh;
+  skyDomeMat: THREE.MeshBasicMaterial;
   surfaceGroup: THREE.Group;
   undergroundGroup: THREE.Group;
   vanInteriorGroup: THREE.Group;
@@ -493,7 +494,7 @@ export function buildOakbridgeWorld(
   };
 
   // --- PROCEDURAL ATMOSPHERIC SKY DOME (camera-centered, inside camera.far=440) ---
-  const skyDome = (() => {
+  const skyDomeResult = (() => {
     const skyR = 350;
     const skyGeo = new THREE.SphereGeometry(skyR, 36, 20);
     const skyPos = skyGeo.attributes.position;
@@ -524,17 +525,16 @@ export function buildOakbridgeWorld(
       skyCols[i * 3 + 2] = tmpCol.b;
     }
     skyGeo.setAttribute('color', new THREE.BufferAttribute(skyCols, 3));
-    const mesh = new THREE.Mesh(
-      skyGeo,
-      new THREE.MeshBasicMaterial({
-        vertexColors: true,
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-      }),
-    );
+    const skyMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x3a77b5),
+      vertexColors: true,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    const mesh = new THREE.Mesh(skyGeo, skyMat);
     surfaceGroup.add(mesh);
-    return mesh;
+    return { mesh, mat: skyMat };
   })();
 
   // --- TRUE 3D DISPLACED HEIGHTFIELD TERRAIN WITH ELEVATION & BANK VERTEX COLORING ---
@@ -5049,7 +5049,8 @@ export function buildOakbridgeWorld(
     waterTextures: [riverWaterTex, bayWaterTex],
     groundHeightAt,
     staticInteractables,
-    skyDome,
+    skyDome: skyDomeResult.mesh,
+    skyDomeMat: skyDomeResult.mat,
     surfaceGroup,
     undergroundGroup,
     vanInteriorGroup,

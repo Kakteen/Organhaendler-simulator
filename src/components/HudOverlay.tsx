@@ -477,7 +477,7 @@ export function HudOverlay({
             </div>
           )}
 
-          <div className="min-w-0 max-w-[190px] sm:max-w-none rounded-xl border border-neutral-700/80 bg-neutral-950/90 px-2.5 py-2 sm:px-3.5 sm:py-2.5 shadow-lg">
+          <div className="min-w-0 max-w-[190px] sm:max-w-none rounded-xl border border-neon-cyan/30 bg-neutral-950/90 px-2.5 py-2 sm:px-3.5 sm:py-2.5 shadow-lg shadow-neon-cyan">
             <div className="flex items-center gap-1.5 sm:gap-2">
               <MapPin
                 className="h-4 w-4 shrink-0"
@@ -494,6 +494,21 @@ export function HudOverlay({
             </p>
             <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-neutral-400 font-mono-num">
               <span>{hud.discoveredDistricts.length}/7 Bereiche</span>
+              {hud.clock && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-cyan-300 font-semibold">
+                    {hud.clock.timeString}
+                    <span className="text-xs opacity-70">{hud.clock.timeOfDay.replace('_', ' ')}</span>
+                  </span>
+                  {hud.clock.isRaining && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-blue-300 font-semibold">☁ Regen</span>
+                    </>
+                  )}
+                </>
+              )}
               {hud.carryingNpc && (
                 <>
                   <span aria-hidden="true">·</span>
