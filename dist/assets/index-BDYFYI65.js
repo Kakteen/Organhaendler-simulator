@@ -4463,17 +4463,31 @@ void main() {
 
     varying vec2 vUv;
 
+    float unpackRGBAToLinear(const in vec4 v) {
+      const vec4 bitShift = vec4(
+        1.0 / (256.0 * 256.0 * 256.0),
+        1.0 / (256.0 * 256.0),
+        1.0 / 256.0,
+        1.0
+      );
+      return dot(bitShift, v);
+    }
+
     float getDepth(const in vec2 uv) {
-      return texture2D(tDepth, uv).r;
+      return unpackRGBAToLinear(texture2D(tDepth, uv));
     }
 
     vec3 getNormal(const in vec2 uv) {
       return texture2D(tNormal, uv).rgb * 2.0 - 1.0;
     }
 
-    vec3 getWorldPosition(const in vec2 uv, const in float depth) {
+    vec3 getWorldPosition(const in vec2 uv, const in float depthLinear) {
       vec2 ndc = uv * 2.0 - 1.0;
       ndc.y *= -1.0;
+      // Convert linear [0,1] depth to NDC [-1,1] for perspective projection
+      float zEye = depthLinear * (cameraFar - cameraNear) + cameraNear;
+      float depth = ((cameraFar + cameraNear) * zEye - 2.0 * cameraFar * cameraNear) /
+                    ((cameraFar - cameraNear) * zEye);
       vec4 clip = vec4(ndc, depth, 1.0);
       vec4 view = cameraInverseProjectionMatrix * clip;
       view /= view.w;
@@ -4525,14 +4539,13 @@ void main() {
 
         lastDepth = getDepth(currUv);
 
-        // Convert currPos depth to NDC depth for comparison
-        float currDepthNDC = currNDC.z; // already in [-1, 1] after perspective divide
-        // Convert to [0,1] depth
-        float currDepthLinear = (currNDC.z * 0.5 + 0.5);
-
-        // Depth test: if ray went behind surface, we hit something
+        // Depth test: convert currNDC.z (NDC [-1,1]) to linear depth [0,1]
+        // for proper comparison with texture depth (both linear [0,1])
+        float zEye = (2.0 * cameraFar * cameraNear) /
+                     ((cameraFar + cameraNear) - currNDC.z * (cameraFar - cameraNear));
+        float currDepthLinear = (zEye - cameraNear) / (cameraFar - cameraNear);
         if (currDepthLinear > lastDepth + 0.001) {
-          // Interpolate hit point
+          // Interpolate hit point using linear depths
           float t = thickness / (thickness + abs(currDepthLinear - lastDepth));
           vec3 hitPos = rayOrigin + reflectDir * (currentStep + stepSize * t);
           reflection = intensity * (1.0 - currentStep / float(maxSteps)) * fade;
