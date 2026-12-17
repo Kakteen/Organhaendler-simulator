@@ -61,6 +61,7 @@ interface GameCanvasProps {
   initialProgress: SavedProgress;
   settings: ControlSettings;
   paused: boolean;
+  titleMode?: boolean;
   hasTableNpc: boolean;
   tableSeveredLimbs: SeveredLimbMap | null;
   consumableTrigger: { seq: number; item: ConsumableItem } | null;
@@ -96,6 +97,7 @@ export function GameCanvas({
   initialProgress,
   settings,
   paused,
+  titleMode = false,
   hasTableNpc,
   tableSeveredLimbs,
   consumableTrigger,
@@ -114,6 +116,8 @@ export function GameCanvas({
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const titleModeRef = useRef(titleMode);
+  titleModeRef.current = titleMode;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const progressRef = useRef<SavedProgress>(initialProgress);
@@ -193,10 +197,12 @@ export function GameCanvas({
 
     const scene = new THREE.Scene();
     const surfaceSkyColor = new THREE.Color(0x9fcbe5);
+    const nightSkyColor = new THREE.Color(0x050812);
     const sewerBgColor = new THREE.Color(0x0c120e);
     const vanBgColor = new THREE.Color(0x111317);
     scene.background = surfaceSkyColor.clone();
     const surfaceFog = new THREE.FogExp2(0xa8cfe6, 0.0038);
+    const nightFog = new THREE.FogExp2(0x060a14, 0.0145);
     const sewerFog = new THREE.FogExp2(0x0c120e, 0.032);
     scene.fog = surfaceFog;
 
@@ -243,6 +249,33 @@ export function GameCanvas({
     const world = buildOakbridgeWorld(scene, maxAnisotropy);
     const agent47 = buildAgent47(maxAnisotropy);
     scene.add(agent47.root);
+
+    // Nighttime lighting accents for the Stadt-Screen (dark city + Black Van)
+    const titleNightGroup = new THREE.Group();
+    titleNightGroup.visible = false;
+    const titleVanHeadlight = new THREE.SpotLight(0xfef3c7, 36, 32, Math.PI * 0.24, 0.55, 1.3);
+    titleVanHeadlight.position.set(-2.9, 1.05, -28.3);
+    titleVanHeadlight.target.position.set(-8.5, 0, -33.2);
+    titleNightGroup.add(titleVanHeadlight, titleVanHeadlight.target);
+
+    const titleVanRim = new THREE.PointLight(0x60a5fa, 9, 14, 1.4);
+    titleVanRim.position.set(1.8, 3.2, -23.5);
+    titleNightGroup.add(titleVanRim);
+
+    const titleLampCoords: [number, number, number][] = [
+      [-21, -33, 0xfbbf24],
+      [27, -33, 0xfbbf24],
+      [-21, 19, 0xfbbf24],
+      [27, 19, 0xfbbf24],
+      [-10, -14.2, 0x3b82f6],
+    ];
+    for (const [lx, lz, col] of titleLampCoords) {
+      const pl = new THREE.PointLight(col, 14, 24, 1.5);
+      pl.position.set(lx, 4.3, lz);
+      titleNightGroup.add(pl);
+    }
+    scene.add(titleNightGroup);
+    let wasTitleMode = false;
 
     // Pre-allocated bullet tracer, starburst muzzle flash, shock ring, smoke puffs & impact spark
     const tracerPositions = new Float32Array(6);
@@ -761,6 +794,61 @@ export function GameCanvas({
       const rawDt = clock.getDelta();
       const dt = Math.min(rawDt, 0.06);
       const elapsed = clock.elapsedTime;
+
+      if (titleModeRef.current) {
+        if (!wasTitleMode) {
+          wasTitleMode = true;
+          scene.background = nightSkyColor.clone();
+          scene.fog = nightFog;
+          sunLight.color.setHex(0x93c5fd);
+          sunLight.intensity = 0.28;
+          sunLight.position.set(-40, 55, -60);
+          sunLight.target.position.set(2, 0, -24);
+          sunLight.target.updateMatrixWorld();
+          hemiLight.intensity = 0.26;
+          rimLight.intensity = 0.48;
+          renderer.toneMappingExposure = 0.94;
+          titleNightGroup.visible = true;
+          agent47.root.visible = false;
+
+          world.playerVan.x = -1.2;
+          world.playerVan.z = -26.8;
+          world.playerVan.yaw = -Math.PI * 0.72;
+          world.playerVan.mesh.position.set(-1.2, 0, -26.8);
+          world.playerVan.mesh.rotation.y = -Math.PI * 0.72;
+          setVanHeadlights(true);
+        }
+
+        const sway = Math.sin(elapsed * 0.22) * 1.15;
+        camera.position.set(-8.5 + sway, 2.1 + Math.sin(elapsed * 0.3) * 0.1, -34.6);
+        camera.lookAt(3.4, 1.25, -23.8);
+        renderer.render(scene, camera);
+
+        if (isSoftwareGl) {
+          afterDraw(tick);
+        } else {
+          frameId = requestAnimationFrame(tick);
+        }
+        return;
+      } else if (wasTitleMode) {
+        wasTitleMode = false;
+        titleNightGroup.visible = false;
+        const spawnY = world.groundHeightAt(-124, 72, false);
+        world.playerVan.x = -124;
+        world.playerVan.z = 72;
+        world.playerVan.yaw = Math.PI * 0.45;
+        world.playerVan.speed = 0;
+        world.playerVan.steerAngle = 0;
+        world.playerVan.mesh.position.set(-124, spawnY, 72);
+        world.playerVan.mesh.rotation.y = Math.PI * 0.45;
+        vanPhys.chassisY = spawnY;
+        setVanHeadlights(false);
+        sunLight.color.setHex(0xfff0d4);
+        renderer.toneMappingExposure = 1.12;
+        setEnvironmentLayer('surface');
+        agent47.root.visible = true;
+        cameraSnapped = false;
+      }
 
       const inp = inputRef.current;
       const curSettings = settingsRef.current;

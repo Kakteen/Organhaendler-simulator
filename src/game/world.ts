@@ -2305,10 +2305,9 @@ export function buildOakbridgeWorld(
   // Two Police Cruisers parked beside Oakbridge Polizei-Station
   addParkedCar(-18.5, -17.0, 0.04, 0x1e3a8a, true);
   addParkedCar(-18.5, -10.5, -0.04, 0x1e3a8a, true);
-  // Parked cars near Motel, West-Tankstelle, Süd-Tankstelle, Fisch Laden & Werkstatt
+  // Parked cars near Motel, Süd-Tankstelle, Fisch Laden & Werkstatt
   addParkedCar(2.0, -104.5, 0.08, 0xdc2626);
   addParkedCar(22.0, -104.5, -0.1, 0x2563eb);
-  addParkedCar(-65.5, 10.4, 0.12, 0x16a34a);
   addParkedCar(-35.2, 86.0, Math.PI / 2, 0xeab308);
   addParkedCar(112.4, -39.2, 0.05, 0xf8fafc);
   addParkedCar(111.0, 11.0, Math.PI / 2, 0x0ea5e9);

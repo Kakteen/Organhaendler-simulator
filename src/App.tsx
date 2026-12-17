@@ -18,7 +18,6 @@ import {
   applyAutoShopSpikeAction,
   DEFAULT_KEY_BINDINGS,
   DISTRICTS,
-  formatKeyCode,
   getPreviousRequiredWeapon,
 } from './game/worldData';
 import { soundEngine } from './game/audio';
@@ -261,6 +260,7 @@ export default function App() {
     if (!started) {
       const onStartKey = (e: KeyboardEvent) => {
         if (e.repeat) return;
+        if (document.activeElement?.tagName === 'A') return;
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           if (document.activeElement instanceof HTMLElement) {
@@ -603,7 +603,6 @@ export default function App() {
     craftingTableOpen ||
     autoShopOpen ||
     gasShopState.open;
-  const kb = settings.keyBindings;
 
   useEffect(() => {
     document.body.dataset.state = !started ? 'title' : anyModalOpen ? 'paused' : 'playing';
@@ -619,6 +618,7 @@ export default function App() {
         initialProgress={savedProgress}
         settings={settings}
         paused={!started || anyModalOpen}
+        titleMode={!started}
         hasTableNpc={Boolean(tableNpc)}
         tableSeveredLimbs={tableNpc?.severedLimbs ?? null}
         consumableTrigger={consumableTrigger}
@@ -728,40 +728,20 @@ export default function App() {
       )}
 
       {!started && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/65 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-neutral-700/80 bg-neutral-950/95 p-6 shadow-2xl">
-            <p className="text-xs font-medium text-amber-400">
-              Third-Person Kleinstadt · Van-Laderaum &amp; Schwarzmarkt
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-start bg-gradient-to-t sm:bg-gradient-to-r from-neutral-950/92 via-neutral-950/55 to-transparent p-6 sm:p-12">
+          <div className="w-full max-w-sm rounded-2xl border border-neutral-800/90 bg-neutral-950/80 backdrop-blur-md p-6 sm:p-7 shadow-2xl">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-400">
+              Oakbridge bei Nacht
             </p>
-            <h1 className="font-display mt-1 text-3xl font-bold tracking-tight text-white">
+            <h1 className="font-display mt-1.5 text-4xl font-bold tracking-tight text-white">
               Oakbridge
             </h1>
             <p className="mt-2.5 text-sm leading-relaxed text-neutral-300">
-              Du startest im West-Waldstück neben deinem Schwarzen Van. Schalte Straßen-NPCs aus,
-              bringe sie hinten in deinen Van auf die Operationsliege, entnimm Organe und handle
-              im unterirdischen Schwarzmarkt mit Dr. Kroll und Waffenhändler Viktor.
+              Die Stadt schläft, doch dein Schwarzer Van steht bereit. Erkunde Oakbridge und erledige
+              diskrete Aufträge im Schatten der Straßen.
             </p>
 
-            <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/70 p-3 text-xs text-neutral-300">
-              <div>
-                <div className="font-semibold text-white">Desktop</div>
-                <div className="mt-1 text-neutral-400">
-                  {formatKeyCode(kb.forward)}
-                  {formatKeyCode(kb.left)}
-                  {formatKeyCode(kb.backward)}
-                  {formatKeyCode(kb.right)} · {formatKeyCode(kb.punch)} Schlagen ·{' '}
-                  {formatKeyCode(kb.interact)} Aktion/Van
-                </div>
-              </div>
-              <div>
-                <div className="font-semibold text-white">Touch</div>
-                <div className="mt-1 text-neutral-400">
-                  Joystick links · Kamera rechts · Schlagen- &amp; Aktionstaste
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-5 flex items-center gap-3">
+            <div className="mt-6 flex flex-col gap-2.5">
               <button
                 type="button"
                 data-start="true"
@@ -769,10 +749,21 @@ export default function App() {
                   e.currentTarget.blur();
                   setStarted(true);
                 }}
-                className="flex-1 rounded-xl bg-amber-500 px-5 py-3 text-sm font-bold text-neutral-950 shadow-lg hover:bg-amber-400 transition-colors"
+                className="w-full rounded-xl bg-amber-500 px-5 py-3.5 text-sm font-bold tracking-wide text-neutral-950 shadow-lg hover:bg-amber-400 active:bg-amber-300 transition-colors cursor-pointer"
               >
-                Spiel starten
+                Start
               </button>
+
+              <a
+                href="https://kakteen.github.io/Kakteen-Lobby/"
+                className="flex w-full items-center justify-center rounded-xl border border-neutral-700/90 bg-neutral-900/90 px-5 py-3 text-sm font-semibold text-neutral-200 hover:border-neutral-500 hover:bg-neutral-800 hover:text-white transition-colors"
+              >
+                Zurück zur Lobby
+              </a>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between border-t border-neutral-800/80 pt-3.5">
+              <span className="text-xs text-neutral-400">Steuerungsmodus</span>
               <button
                 type="button"
                 onClick={(e) => {
@@ -782,7 +773,7 @@ export default function App() {
                     touchMode: touchEnabled ? 'off' : 'on',
                   }));
                 }}
-                className={`rounded-xl border px-3.5 py-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   touchEnabled
                     ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
                     : 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white'
