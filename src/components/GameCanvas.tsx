@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { SSRShader, ColorGradingShader, createDepthRenderTarget } from '../game/postProcessing';
+import { ColorGradingShader } from '../game/postProcessing';
 import {
   BusinessState,
   CharacterCustomization,
@@ -300,24 +300,9 @@ export function GameCanvas({
     );
 
     // =========================================================================
-    // POST-PROCESSING PIPELINE (Bloom + SSR Wet Reflections + Color Grading)
+    // POST-PROCESSING PIPELINE (Bloom + Color Grading)
+    // SSR disabled - depth texture packing causing black screen
     // =========================================================================
-    const depthRenderTarget = createDepthRenderTarget(
-      container.clientWidth || window.innerWidth,
-      container.clientHeight || window.innerHeight,
-    );
-    const normalRenderTarget = createDepthRenderTarget(
-      container.clientWidth || window.innerWidth,
-      container.clientHeight || window.innerHeight,
-    );
-
-    const depthMaterial = new THREE.MeshDepthMaterial();
-    depthMaterial.depthPacking = THREE.RGBADepthPacking;
-    depthMaterial.blending = THREE.NoBlending;
-
-    const normalMaterial = new THREE.MeshNormalMaterial();
-    normalMaterial.blending = THREE.NoBlending;
-
     const composer = new EffectComposer(renderer);
     composer.setSize(
       container.clientWidth || window.innerWidth,
@@ -326,19 +311,6 @@ export function GameCanvas({
 
     const renderPass = new RenderPass(scene, camera);
     composer.addPass(renderPass);
-
-    // SSR pass: reflects screen-space geometry onto wet surfaces (streets)
-    const ssrPass = new ShaderPass(SSRShader);
-    ssrPass.uniforms['tDiffuse'].value = composer.readBuffer.texture;
-    ssrPass.uniforms['tDepth'].value = depthRenderTarget.texture;
-    ssrPass.uniforms['tNormal'].value = normalRenderTarget.texture;
-    ssrPass.uniforms['cameraNear'].value = camera.near;
-    ssrPass.uniforms['cameraFar'].value = camera.far;
-    ssrPass.uniforms['cameraProjectionMatrix'].value = camera.projectionMatrix;
-    ssrPass.uniforms['cameraInverseProjectionMatrix'].value = camera.projectionMatrixInverse;
-    ssrPass.uniforms['cameraInverseViewMatrix'].value = camera.matrixWorldInverse;
-    ssrPass.uniforms['aspect'].value = camera.aspect;
-    composer.addPass(ssrPass);
 
     // Bloom pass: neon glow for cyberpunk night aesthetic
     const bloomPass = new UnrealBloomPass(
@@ -823,8 +795,6 @@ export function GameCanvas({
       const rh = Math.floor(h * renderScale);
       renderer.setSize(rw, rh, false);
       composer.setSize(rw, rh);
-      depthRenderTarget.setSize(rw, rh);
-      normalRenderTarget.setSize(rw, rh);
     };
     window.addEventListener('resize', onResize);
     onResize();
@@ -3240,33 +3210,6 @@ export function GameCanvas({
         world.skyDome.position.set(camera.position.x, 0, camera.position.z);
       }
 
-      // =========================================================================
-      // DEPTH & NORMAL PASSES (for SSR wet-street reflections)
-      // =========================================================================
-      const overrideMaterial = scene.overrideMaterial;
-      scene.overrideMaterial = depthMaterial;
-      renderer.setRenderTarget(depthRenderTarget);
-      renderer.render(scene, camera);
-      scene.overrideMaterial = normalMaterial;
-      renderer.setRenderTarget(normalRenderTarget);
-      renderer.render(scene, camera);
-      scene.overrideMaterial = overrideMaterial;
-      renderer.setRenderTarget(null);
-
-      // Update SSR pass uniforms (camera matrices change each frame)
-      ssrPass.uniforms['tDiffuse'].value = composer.readBuffer.texture;
-      ssrPass.uniforms['tDepth'].value = depthRenderTarget.texture;
-      ssrPass.uniforms['tNormal'].value = normalRenderTarget.texture;
-      ssrPass.uniforms['cameraNear'].value = camera.near;
-      ssrPass.uniforms['cameraFar'].value = camera.far;
-      ssrPass.uniforms['cameraProjectionMatrix'].value = camera.projectionMatrix;
-      ssrPass.uniforms['cameraInverseProjectionMatrix'].value = camera.projectionMatrixInverse;
-      ssrPass.uniforms['cameraInverseViewMatrix'].value = camera.matrixWorldInverse;
-      ssrPass.uniforms['aspect'].value = camera.aspect;
-
-      // Adjust SSR intensity based on wetness (more reflections when raining)
-      ssrPass.uniforms['intensity'].value = 0.5 + weatherInfo.wetness * 0.6;
-
       // Color grading: stronger neon boost at night
       colorGradePass.uniforms['neonBoost'].value =
         weatherInfo.timeOfDay === 'night' || weatherInfo.timeOfDay === 'late_night' ? 1.4 : 1.1;
@@ -3275,7 +3218,7 @@ export function GameCanvas({
       // Bloom intensity by weather/time
       bloomPass.strength = weatherInfo.isRaining ? 1.6 : 1.2;
 
-      // Render the full post-processing pipeline
+      // Render the post-processing pipeline (Bloom + Color Grading)
       composer.render(dt);
 
       if (isSoftwareGl) {
@@ -3310,10 +3253,6 @@ export function GameCanvas({
 
       // Dispose post-processing resources
       composer.dispose();
-      depthRenderTarget.dispose();
-      normalRenderTarget.dispose();
-      depthMaterial.dispose();
-      normalMaterial.dispose();
 
       envTex.dispose();
       renderer.dispose();

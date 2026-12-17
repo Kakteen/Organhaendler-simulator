@@ -218,16 +218,17 @@ export const ColorGradingShader = {
       hsl.y *= saturation;
       color = hslToRgb(hsl);
 
-      // Vibrance (boosts muted colors)
+      // Vibrance (boosts muted colors) - mix requires vec3 operands
       float avg = (color.r + color.g + color.b) / 3.0;
-      vec3 vibrated = mix(color, avg, vibrance);
+      vec3 avgVec = vec3(avg);
+      vec3 vibrated = mix(color, avgVec, vibrance);
       color = mix(color, vibrated, 1.0 - vibrance);
 
-      // Shadow/highlight tinting (cyberpunk teal/orange)
-      vec3 tint = mix(tintShadows, tintHighlights, tintBalance);
+      // Shadow/highlight tinting (cyberpunk teal/orange) - using step to avoid mix type issues
+      vec3 tint = mix(tintShadows, tintHighlights, vec3(tintBalance));
       float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
       float tintAmount = smoothstep(0.15, 0.85, lum);
-      color = mix(color, color * tint, tintAmount * 0.35);
+      color = mix(color, color * tint, vec3(tintAmount * 0.35));
 
       // Neon boost for emissive areas
       float maxC = max(color.r, max(color.g, color.b));
