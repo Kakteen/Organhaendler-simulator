@@ -52,6 +52,7 @@ export interface WorldPatrol extends RagdollBody {
   hitFlash: number;
   respawnTimer: number;
   vanImpactCooldown: number;
+  organs: OrganItem[];
 }
 
 export interface WorldPedestrian extends RagdollBody {
@@ -151,6 +152,7 @@ export interface BuiltWorld {
   goreSystem: GoreSystem;
   playerVan: PlayerVanRig;
   tableNpcGroup: THREE.Group;
+  tableNpcRig: CharacterRig;
   workbenchPistolGroup: THREE.Group;
   workbenchSuppressorMounted: THREE.Object3D;
   workbenchSuppressorLoose: THREE.Object3D;
@@ -2222,6 +2224,7 @@ export function buildOakbridgeWorld(
       hitFlash: 0,
       respawnTimer: 0,
       vanImpactCooldown: 0,
+      organs: generateNpcOrgans(),
     });
   });
 
@@ -3419,6 +3422,7 @@ export function buildOakbridgeWorld(
     goreSystem,
     playerVan,
     tableNpcGroup,
+    tableNpcRig: tableNpcDummy,
     workbenchPistolGroup: wbPistol,
     workbenchSuppressorMounted: wbSuppMounted,
     workbenchSuppressorLoose: wbSuppLoose,

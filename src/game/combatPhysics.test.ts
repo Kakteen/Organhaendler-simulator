@@ -318,6 +318,13 @@ test('driving onto NPCs knocks them under the vehicle and spinning wheels dismem
     Object.values(ped.severedLimbs).some(Boolean),
     'At least one limb must be marked severed',
   );
+
+  // 4. Dismembered NPC settles on the ground and stays down so organs can still be harvested
+  for (let i = 0; i < 150; i++) {
+    stepRagdollPhysics(ped, 0.02, 0, () => false);
+  }
+  assert.equal(ped.state, 'dismembered');
+  assert.equal(ped.staysDown, true);
 });
 
 

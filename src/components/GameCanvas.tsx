@@ -323,7 +323,7 @@ export function GameCanvas({
     let vanUnderground = false;
     let inVehicle = false;
     let inVanInterior = false;
-    let carriedPed: WorldPedestrian | null = null;
+    let carriedPed: WorldPedestrian | WorldPatrol | null = null;
     let punchAnimTimer = 0;
     let punchCooldown = 0;
     let tracerTimer = 0;
@@ -750,6 +750,9 @@ export function GameCanvas({
 
       // Sync table NPC and crafting-table prop visibility with React state
       world.tableNpcGroup.visible = hasTableNpcRef.current;
+      if (!hasTableNpcRef.current) {
+        syncCharacterDismemberment(world.tableNpcRig, createInitialSeveredLimbs(), false);
+      }
       const ownedSet = progressRef.current.ownedWeapons;
       const wbHasPistol = ownedSet.includes('weapon-pistol');
       const wbHasSupp = ownedSet.includes('item-suppressor');
@@ -1399,7 +1402,7 @@ export function GameCanvas({
             isAiming,
           );
 
-          // Update Carried Unconscious NPC over Agent 47's shoulder
+          // Update Carried Unconscious/Dismembered NPC over Agent 47's shoulder
           if (carriedPed) {
             const sideX = Math.cos(playerYaw) * 0.28;
             const sideZ = -Math.sin(playerYaw) * 0.28;
@@ -1410,6 +1413,7 @@ export function GameCanvas({
             carriedPed.rig.root.visible = !isUnderground;
             carriedPed.rig.root.position.set(carriedPed.x, playerY + 1.38, carriedPed.z);
             carriedPed.rig.root.rotation.set(-Math.PI / 2, playerYaw + Math.PI / 2, 0);
+            syncCharacterDismemberment(carriedPed.rig, carriedPed.severedLimbs, false);
           }
         }
 
@@ -1597,9 +1601,13 @@ export function GameCanvas({
               camShake = Math.max(camShake, 0.22);
             }
             soundEngine.playDismemberment();
+            if (npc.state === 'dismembered') {
+              npc.respawnTimer = 45;
+            }
             if (ev.becameDismembered) {
-              npc.respawnTimer = 18;
-              showToast(`${npc.name} von den Rädern zerstückelt!`);
+              showToast(
+                `${npc.name} zerstückelt — Organe noch verwertbar! [${formatKeyCode(kb.interact)}] zum Aufheben`,
+              );
             }
           }
         };
@@ -1665,6 +1673,7 @@ export function GameCanvas({
                 p.currentIdx = 1 % p.waypoints.length;
                 p.hits = 0;
                 p.state = 'walking';
+                p.organs = generateNpcOrgans();
                 p.severedLimbs = createInitialSeveredLimbs();
                 syncCharacterDismemberment(p.rig, p.severedLimbs, true);
                 p.rig.root.visible = true;
@@ -1677,11 +1686,21 @@ export function GameCanvas({
             p.rig.root.position.set(p.x, p.y, p.z);
             p.rig.root.rotation.set(p.rotX, p.yaw, p.rotZ);
             applyRagdollPose(p.rig, p.limbs);
+            syncCharacterDismemberment(p.rig, p.severedLimbs, true);
+          } else if (p.state === 'done') {
             p.respawnTimer -= dt;
             if (p.respawnTimer <= 0) {
-              p.state = 'getting_up';
-              p.staysDown = false;
-              p.getUpProgress = 0;
+              const startWp = p.waypoints[0];
+              Object.assign(p, createRagdollState(startWp.x, startWp.y, 0));
+              p.currentIdx = 1 % p.waypoints.length;
+              p.hits = 0;
+              p.state = 'walking';
+              p.organs = generateNpcOrgans();
+              p.severedLimbs = createInitialSeveredLimbs();
+              syncCharacterDismemberment(p.rig, p.severedLimbs, true);
+              p.rig.root.visible = true;
+              p.rig.root.rotation.set(0, 0, 0);
+              applyRagdollPose(p.rig, p.limbs);
             }
           }
         }
@@ -2219,22 +2238,33 @@ export function GameCanvas({
           }
 
           if (!isUnderground) {
-            // Unconscious NPC pickup candidate
+            // Unconscious or run-over/dismembered NPC pickup candidate (pedestrians & patrols)
             if (!carriedPed) {
-              for (const ped of world.pedestrians) {
-                if (ped.state !== 'knocked_out') continue;
-                const dPed = Math.hypot(playerX - ped.x, playerZ - ped.z);
-                if (dPed <= 2.4 && dPed < closestDist) {
+              const allHarvestables: (WorldPedestrian | WorldPatrol)[] = [
+                ...world.pedestrians,
+                ...world.patrols,
+              ];
+              for (const npc of allHarvestables) {
+                const settledDown =
+                  npc.state === 'knocked_out' ||
+                  npc.state === 'dismembered' ||
+                  (npc.state === 'ragdoll_ko' && Math.hypot(npc.vx, npc.vz) < 1.2);
+                if (!settledDown || npc.organs.length === 0) continue;
+                const dPed = Math.hypot(playerX - npc.x, playerZ - npc.z);
+                if (dPed <= 2.5 && dPed < closestDist) {
                   closest = {
-                    id: ped.id,
+                    id: npc.id,
                     type: 'npc_knocked',
-                    title: `${ped.name} aufheben`,
-                    subtitle: 'Zum Schwarzen Van tragen',
+                    title:
+                      npc.state === 'dismembered'
+                        ? `${npc.name} (überfahren) aufheben`
+                        : `${npc.name} aufheben`,
+                    subtitle: 'Zum Schwarzen Van tragen · Organe verwerten',
                     district: currentDistrict.id,
-                    x: ped.x,
+                    x: npc.x,
                     y: 0,
-                    z: ped.z,
-                    radius: 2.4,
+                    z: npc.z,
+                    radius: 2.5,
                   };
                   closestDist = dPed;
                 }
@@ -2344,6 +2374,7 @@ export function GameCanvas({
               showToast('Van-Laderaum verlassen');
             } else if (closest.type === 'van_rear') {
               if (carriedPed) {
+                syncCharacterDismemberment(world.tableNpcRig, carriedPed.severedLimbs, false);
                 onPlaceNpcOnTableRef.current(carriedPed.name, carriedPed.organs);
                 carriedPed.state = 'done';
                 carriedPed.respawnTimer = 26;
@@ -2373,8 +2404,13 @@ export function GameCanvas({
                 `Schwarzer Van gestartet — [${formatKeyCode(kb.interact)}] zum Aussteigen`,
               );
             } else if (closest.type === 'npc_knocked') {
-              const ped = world.pedestrians.find((p) => p.id === closest!.id);
+              const ped =
+                world.pedestrians.find((p) => p.id === closest!.id) ??
+                world.patrols.find((p) => p.id === closest!.id);
               if (ped) {
+                ped.vx = 0;
+                ped.vy = 0;
+                ped.vz = 0;
                 ped.state = 'carried';
                 carriedPed = ped;
                 soundEngine.playDoorLatch();
@@ -2419,8 +2455,10 @@ export function GameCanvas({
             // Drop carried NPC gently on the ground if nowhere near the van
             const dropX = playerX + Math.sin(playerYaw) * 0.9;
             const dropZ = playerZ + Math.cos(playerYaw) * 0.9;
+            const dropY = world.groundHeightAt(dropX, dropZ, false) + 0.25;
+            const anySevered = Object.values(carriedPed.severedLimbs).some(Boolean);
             carriedPed.x = dropX;
-            carriedPed.y = 0.25;
+            carriedPed.y = dropY;
             carriedPed.z = dropZ;
             carriedPed.vx = 0;
             carriedPed.vy = 0;
@@ -2428,9 +2466,11 @@ export function GameCanvas({
             carriedPed.rotX = -Math.PI * 0.48;
             carriedPed.rotZ = 0;
             carriedPed.staysDown = true;
-            carriedPed.state = 'knocked_out';
-            carriedPed.rig.root.position.set(dropX, 0.25, dropZ);
+            carriedPed.state = anySevered ? 'dismembered' : 'knocked_out';
+            if (anySevered) carriedPed.respawnTimer = 45;
+            carriedPed.rig.root.position.set(dropX, dropY, dropZ);
             carriedPed.rig.root.rotation.set(-Math.PI * 0.48, carriedPed.yaw, 0);
+            syncCharacterDismemberment(carriedPed.rig, carriedPed.severedLimbs, !anySevered);
             carriedPed = null;
             showToast('NPC abgelegt');
           }
