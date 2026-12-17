@@ -198,41 +198,84 @@ export function createNpcFaceTexture(
 
 export function createAsphaltTexture(anisotropy: number, rx = 1, ry = 1): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = 512;
+  c.height = 512;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#343942';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#25282e';
+  ctx.fillRect(0, 0, 512, 512);
 
-  // Stylized indie speckles & subtle wear
-  for (let i = 0; i < 1200; i++) {
-    const x = Math.random() * 256;
-    const y = Math.random() * 256;
-    const shade = 44 + Math.floor(Math.random() * 26);
-    ctx.fillStyle = `rgb(${shade},${shade + 3},${shade + 7})`;
-    ctx.fillRect(x, y, 3, 3);
+  // Subtle worn tire track bands
+  const trackGrad = ctx.createLinearGradient(0, 0, 512, 0);
+  trackGrad.addColorStop(0, 'rgba(18, 20, 24, 0.16)');
+  trackGrad.addColorStop(0.24, 'rgba(42, 46, 54, 0.14)');
+  trackGrad.addColorStop(0.5, 'rgba(20, 22, 26, 0.18)');
+  trackGrad.addColorStop(0.76, 'rgba(42, 46, 54, 0.14)');
+  trackGrad.addColorStop(1, 'rgba(18, 20, 24, 0.16)');
+  ctx.fillStyle = trackGrad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Multi-scale mineral aggregate grain
+  for (let i = 0; i < 6500; i++) {
+    const x = (i * 97 + (i % 7) * 13) % 512;
+    const y = (i * 151 + (i % 11) * 19) % 512;
+    const shade = 28 + ((i * 37) % 34);
+    ctx.fillStyle = `rgb(${shade},${shade + 2},${shade + 5})`;
+    ctx.fillRect(x, y, i % 5 === 0 ? 2 : 1, i % 4 === 0 ? 2 : 1);
   }
+
+  // Fine hairline tar/wear seams
+  ctx.strokeStyle = 'rgba(12, 13, 16, 0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(64, 0);
+  ctx.bezierCurveTo(92, 140, 48, 320, 74, 512);
+  ctx.moveTo(356, 0);
+  ctx.bezierCurveTo(332, 170, 384, 340, 350, 512);
+  ctx.stroke();
+
   return configureTexture(c, anisotropy, rx, ry);
 }
 
 export function createSidewalkTexture(anisotropy: number, rx = 8, ry = 8): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = 512;
+  c.height = 512;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#c8c3b8';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#aba79e';
+  ctx.fillRect(0, 0, 512, 512);
 
-  ctx.strokeStyle = '#9b968c';
-  ctx.lineWidth = 4;
-  for (let i = 0; i <= 256; i += 64) {
+  const tiles = 4;
+  const step = 512 / tiles;
+  for (let ty = 0; ty < tiles; ty++) {
+    for (let tx = 0; tx < tiles; tx++) {
+      const tone = 166 + ((tx * 7 + ty * 13) % 16) - 8;
+      ctx.fillStyle = `rgb(${tone},${tone - 3},${tone - 9})`;
+      ctx.fillRect(tx * step + 2, ty * step + 2, step - 4, step - 4);
+      // Subtle top-left bevel highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(tx * step + 2, ty * step + 2, step - 4, 3);
+      ctx.fillRect(tx * step + 2, ty * step + 2, 3, step - 4);
+    }
+  }
+
+  // Fine aggregate concrete speckle
+  for (let i = 0; i < 3200; i++) {
+    const x = (i * 113) % 512;
+    const y = (i * 197) % 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(60,58,54,0.16)' : 'rgba(235,232,224,0.14)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  ctx.strokeStyle = 'rgba(72, 70, 64, 0.72)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i <= 512; i += step) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
-    ctx.lineTo(i, 256);
+    ctx.lineTo(i, 512);
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(0, i);
-    ctx.lineTo(256, i);
+    ctx.lineTo(512, i);
     ctx.stroke();
   }
   return configureTexture(c, anisotropy, rx, ry);
@@ -240,21 +283,33 @@ export function createSidewalkTexture(anisotropy: number, rx = 8, ry = 8): THREE
 
 export function createCobbleTexture(anisotropy: number, rx = 4, ry = 4): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = 512;
+  c.height = 512;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#6f6960';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#4a4640';
+  ctx.fillRect(0, 0, 512, 512);
 
-  const tones = ['#928b80', '#a39b8f', '#827b71', '#b0a89b'];
-  for (let row = 0; row < 8; row++) {
-    const offset = (row % 2) * 16;
-    for (let col = -1; col < 9; col++) {
-      ctx.fillStyle = tones[(row * 5 + col * 3 + 16) % tones.length];
+  const tones = ['#7c766d', '#8a8379', '#6b655d', '#938c82', '#736d65'];
+  for (let row = 0; row < 12; row++) {
+    const offset = (row % 2) * 21;
+    const rowH = 512 / 12;
+    for (let col = -1; col < 13; col++) {
+      const stoneW = 42;
+      const sx = col * stoneW + offset + 2.5;
+      const sy = row * rowH + 2.5;
+      ctx.fillStyle = tones[(row * 7 + col * 5 + 48) % tones.length];
       ctx.beginPath();
-      ctx.roundRect(col * 32 + offset + 2, row * 32 + 2, 28, 28, 5);
+      ctx.roundRect(sx, sy, stoneW - 5, rowH - 5, 6);
       ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(sx + 4, sy + 2, stoneW - 13, 3);
     }
+  }
+  for (let i = 0; i < 2000; i++) {
+    const x = (i * 89) % 512;
+    const y = (i * 173) % 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(20,18,16,0.16)' : 'rgba(240,236,228,0.10)';
+    ctx.fillRect(x, y, 2, 2);
   }
   return configureTexture(c, anisotropy, rx, ry);
 }
@@ -267,39 +322,234 @@ export function createBrickTexture(
   ry = 2,
 ): THREE.CanvasTexture {
   const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = mortarHex;
+  ctx.fillRect(0, 0, 512, 512);
+
+  const col = new THREE.Color(baseHex);
+  const rows = 14;
+  const cols = 7;
+  const brickW = 512 / cols;
+  const brickH = 512 / rows;
+
+  for (let row = 0; row < rows; row++) {
+    const offset = (row % 2) * (brickW * 0.5);
+    for (let colIdx = -1; colIdx <= cols; colIdx++) {
+      const hash = ((row * 31 + colIdx * 17 + 99) % 19) - 9;
+      const jitter = hash * 0.009;
+      const c2 = col.clone().offsetHSL(0, 0, jitter);
+      const bx = colIdx * brickW + offset + 3;
+      const by = row * brickH + 3;
+      ctx.fillStyle = `#${c2.getHexString()}`;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, brickW - 6, brickH - 6, 2);
+      ctx.fill();
+
+      // Subtle top highlight & bottom shadow edge per brick
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(bx + 2, by + 1, brickW - 10, 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.14)';
+      ctx.fillRect(bx + 2, by + brickH - 9, brickW - 10, 2);
+    }
+  }
+
+  for (let i = 0; i < 2600; i++) {
+    const x = (i * 127) % 512;
+    const y = (i * 211) % 512;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.05)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  return configureTexture(c, anisotropy, rx, ry);
+}
+
+export function createPlasterTexture(
+  baseHex: string,
+  anisotropy: number,
+  rx = 2,
+  ry = 2,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = mortarHex;
+  ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 256, 256);
 
+  // Subtle horizontal clapboard / mineral stucco variation
+  for (let y = 0; y < 256; y += 16) {
+    ctx.fillStyle = 'rgba(0,0,0,0.05)';
+    ctx.fillRect(0, y + 14, 256, 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    ctx.fillRect(0, y, 256, 2);
+  }
+
+  for (let i = 0; i < 2200; i++) {
+    const x = (i * 73) % 256;
+    const y = (i * 139) % 256;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.055)' : 'rgba(255,255,255,0.045)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  return configureTexture(c, anisotropy, rx, ry);
+}
+
+export function createShingleTexture(
+  baseHex: string,
+  anisotropy: number,
+  rx = 4,
+  ry = 4,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
   const col = new THREE.Color(baseHex);
-  for (let row = 0; row < 8; row++) {
-    const offset = (row % 2) * 28;
-    for (let colIdx = -1; colIdx < 6; colIdx++) {
-      const jitter = (Math.random() - 0.5) * 0.08;
-      const c2 = col.clone().offsetHSL(0, 0, jitter);
-      ctx.fillStyle = `#${c2.getHexString()}`;
-      ctx.beginPath();
-      ctx.roundRect(colIdx * 56 + offset + 3, row * 32 + 3, 50, 26, 3);
-      ctx.fill();
+  ctx.fillStyle = `#${col.getHexString()}`;
+  ctx.fillRect(0, 0, 256, 256);
+
+  const rows = 10;
+  const cols = 8;
+  const sw = 256 / cols;
+  const sh = 256 / rows;
+
+  for (let r = 0; r < rows; r++) {
+    const offset = (r % 2) * (sw * 0.5);
+    for (let k = -1; k <= cols; k++) {
+      const shade = (((r * 13 + k * 7 + 40) % 11) - 5) * 0.012;
+      const tileCol = col.clone().offsetHSL(0, 0, shade);
+      const sx = k * sw + offset;
+      const sy = r * sh;
+      ctx.fillStyle = `#${tileCol.getHexString()}`;
+      ctx.fillRect(sx + 1, sy + 1, sw - 2, sh - 3);
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(sx, sy + sh - 3, sw, 3);
+      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      ctx.fillRect(sx, sy, 1.5, sh);
     }
   }
   return configureTexture(c, anisotropy, rx, ry);
 }
 
-export function createGrassTexture(anisotropy: number, rx = 12, ry = 12): THREE.CanvasTexture {
+export function createWoodTexture(
+  baseHex: string,
+  anisotropy: number,
+  rx = 2,
+  ry = 2,
+): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  // Vibrant Schedule-I stylized sunlit grass palette
-  ctx.fillStyle = '#5c9446';
+  const col = new THREE.Color(baseHex);
+  ctx.fillStyle = `#${col.getHexString()}`;
   ctx.fillRect(0, 0, 256, 256);
 
-  for (let i = 0; i < 650; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#6ca652' : '#4e803b';
-    ctx.fillRect(Math.random() * 256, Math.random() * 256, 6, 6);
+  const planks = 6;
+  const ph = 256 / planks;
+  for (let p = 0; p < planks; p++) {
+    const shade = ((p * 17) % 9 - 4) * 0.012;
+    const pc = col.clone().offsetHSL(0, 0, shade);
+    ctx.fillStyle = `#${pc.getHexString()}`;
+    ctx.fillRect(0, p * ph + 1, 256, ph - 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(0, (p + 1) * ph - 2, 256, 2);
+
+    // Subtle wood grain fibers
+    ctx.strokeStyle = 'rgba(20,10,4,0.14)';
+    ctx.lineWidth = 1;
+    for (let g = 0; g < 5; g++) {
+      const gy = p * ph + 5 + g * ((ph - 8) / 5);
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.bezierCurveTo(85, gy + ((p + g) % 3 - 1) * 2, 170, gy - ((p + g) % 3 - 1) * 2, 256, gy);
+      ctx.stroke();
+    }
+  }
+  return configureTexture(c, anisotropy, rx, ry);
+}
+
+export function createLicensePlateTexture(
+  plateText: string,
+  anisotropy: number,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 256, 64);
+
+  // Left blue EU/state stripe
+  ctx.fillStyle = '#1d4ed8';
+  ctx.fillRect(4, 4, 28, 56);
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.arc(18, 22, 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 252, 60);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 34px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(plateText, 144, 34);
+
+  return configureTexture(c, anisotropy);
+}
+
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+  grad.addColorStop(0.65, 'rgba(0, 0, 0, 0.36)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createGrassTexture(anisotropy: number, rx = 12, ry = 12): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  // Natural sunlit meadow turf
+  ctx.fillStyle = '#4c773b';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Soft soil & clover mottling
+  for (let i = 0; i < 65; i++) {
+    const x = (i * 83) % 512;
+    const y = (i * 149) % 512;
+    const r = 18 + (i % 5) * 8;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(62, 92, 46, 0.25)' : 'rgba(90, 130, 62, 0.22)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < 4200; i++) {
+    const x = (i * 101 + (i % 13) * 7) % 512;
+    const y = (i * 179 + (i % 9) * 11) % 512;
+    ctx.fillStyle =
+      i % 4 === 0
+        ? '#5b8a45'
+        : i % 4 === 1
+          ? '#3e6430'
+          : i % 4 === 2
+            ? '#648f4b'
+            : '#496e39';
+    ctx.fillRect(x, y, 2, 4);
   }
   return configureTexture(c, anisotropy, rx, ry);
 }
@@ -343,36 +593,37 @@ export function createWaterTexture(
   const ctx = c.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 256, 0);
-  grad.addColorStop(0, '#0369a1');
-  grad.addColorStop(0.25, '#0891b2');
-  grad.addColorStop(0.5, '#0284c7');
-  grad.addColorStop(0.75, '#0891b2');
-  grad.addColorStop(1, '#0369a1');
+  grad.addColorStop(0, '#0f4c5c');
+  grad.addColorStop(0.25, '#155e75');
+  grad.addColorStop(0.5, '#1b6f86');
+  grad.addColorStop(0.75, '#155e75');
+  grad.addColorStop(1, '#0f4c5c');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Flowing water ripples & specular highlights
-  for (let i = 0; i < 42; i++) {
+  // Realistic subtle wave ripples & specular glints
+  for (let i = 0; i < 48; i++) {
     const x = (i * 47) % 256;
     const y = (i * 83) % 256;
-    const w = 18 + (i % 4) * 10;
-    const h = 5 + (i % 3) * 3;
-    ctx.fillStyle = i % 5 === 0 ? 'rgba(224, 242, 254, 0.34)' : 'rgba(56, 189, 248, 0.28)';
+    const w = 16 + (i % 4) * 9;
+    const h = 3 + (i % 3) * 2;
+    ctx.fillStyle = i % 5 === 0 ? 'rgba(224, 242, 254, 0.24)' : 'rgba(103, 232, 249, 0.16)';
     ctx.beginPath();
     ctx.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Subtle darker depth streaks
-  for (let i = 0; i < 24; i++) {
+  // Deep current streaks
+  for (let i = 0; i < 28; i++) {
     const x = (i * 61 + 19) % 256;
     const y = (i * 97 + 11) % 256;
-    ctx.fillStyle = 'rgba(12, 74, 110, 0.24)';
+    ctx.fillStyle = 'rgba(8, 47, 73, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(x, y, 22, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y, 24, 5, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
   return configureTexture(c, anisotropy, rx, ry);
 }
+
 

@@ -184,11 +184,11 @@ export function GameCanvas({
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const scene = new THREE.Scene();
-    const surfaceSkyColor = new THREE.Color(0xa6d4ee);
+    const surfaceSkyColor = new THREE.Color(0x9fcbe5);
     const sewerBgColor = new THREE.Color(0x0c120e);
     const vanBgColor = new THREE.Color(0x111317);
     scene.background = surfaceSkyColor.clone();
-    const surfaceFog = new THREE.FogExp2(0xa6d4ee, 0.0046);
+    const surfaceFog = new THREE.FogExp2(0xa8cfe6, 0.0038);
     const sewerFog = new THREE.FogExp2(0x0c120e, 0.032);
     scene.fog = surfaceFog;
 
@@ -197,11 +197,11 @@ export function GameCanvas({
     scene.environment = envTex;
     pmremGenerator.dispose();
 
-    const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x57534e, 0.78);
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x4b5344, 0.72);
     hemiLight.position.set(0, 60, 0);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xffe9c2, 1.65);
+    const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.82);
     sunLight.position.set(-70, 72, 145);
     sunLight.castShadow = !isSoftwareGl;
     sunLight.shadow.mapSize.width = 2048;
@@ -218,7 +218,7 @@ export function GameCanvas({
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.48);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.44);
     rimLight.position.set(-40, 28, -45);
     scene.add(rimLight);
 

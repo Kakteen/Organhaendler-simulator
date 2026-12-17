@@ -4,10 +4,15 @@ import {
   createAsphaltTexture,
   createBrickTexture,
   createCobbleTexture,
+  createContactShadowTexture,
   createGrassTexture,
+  createLicensePlateTexture,
+  createPlasterTexture,
+  createShingleTexture,
   createSidewalkTexture,
   createSignTexture,
   createWaterTexture,
+  createWoodTexture,
 } from './textures';
 import { buildNPC, buildPistolModel, CharacterRig } from './character';
 import {
@@ -229,41 +234,51 @@ export function buildOakbridgeWorld(
     undergroundColliders.push({ minX, maxX, minZ, maxZ, maxY, minY: -16 });
   };
 
-  // --- TEXTURES & SCHEDULE-I STYLIZED MATERIALS ---
+  // --- REALISTIC PROCEDURAL TEXTURES & PBR MATERIALS ---
   const grassTex = createGrassTexture(anisotropy, 56, 56);
   const asphaltTex = createAsphaltTexture(anisotropy, 4, 4);
   const sidewalkTex = createSidewalkTexture(anisotropy, 18, 18);
   const cobbleTex = createCobbleTexture(anisotropy, 10, 10);
-  const brickRedTex = createBrickTexture('#a44838', '#dcd1c0', anisotropy, 3, 2);
-  const brickTanTex = createBrickTexture('#cca172', '#e6dccb', anisotropy, 3, 2);
-  const brickGrayTex = createBrickTexture('#606873', '#9aa1ab', anisotropy, 4, 2);
+  const brickRedTex = createBrickTexture('#964232', '#cfc5b4', anisotropy, 3, 2);
+  const brickTanTex = createBrickTexture('#ba8f64', '#dad0be', anisotropy, 3, 2);
+  const brickGrayTex = createBrickTexture('#58606b', '#8d959f', anisotropy, 4, 2);
   const sewerBrickTex = createBrickTexture('#3c4a40', '#1f2922', anisotropy, 4, 2);
+  const woodPlankTex = createWoodTexture('#7c5539', anisotropy, 3, 3);
+  const concreteTex = createPlasterTexture('#8e9195', anisotropy, 4, 4);
+  const contactShadowTex = createContactShadowTexture();
 
-  const grassMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.92 });
-  const dirtMat = new THREE.MeshStandardMaterial({ color: 0x7c5b3e, roughness: 0.95 });
-  const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.85 });
-  const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 0.86 });
-  const cobbleMat = new THREE.MeshStandardMaterial({ map: cobbleTex, roughness: 0.88 });
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x919396, roughness: 0.85 });
-  const woodDeckMat = new THREE.MeshStandardMaterial({ color: 0x855c3c, roughness: 0.84 });
+  const grassMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.94, metalness: 0.0 });
+  const dirtMat = new THREE.MeshStandardMaterial({
+    map: createPlasterTexture('#6d5139', anisotropy, 6, 6),
+    roughness: 0.96,
+  });
+  const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.82, metalness: 0.04 });
+  const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 0.88, metalness: 0.02 });
+  const cobbleMat = new THREE.MeshStandardMaterial({ map: cobbleTex, roughness: 0.88, metalness: 0.04 });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: concreteTex, roughness: 0.86, metalness: 0.04 });
+  const woodDeckMat = new THREE.MeshStandardMaterial({ map: woodPlankTex, roughness: 0.85, metalness: 0.02 });
   const darkTrimMat = new THREE.MeshStandardMaterial({
-    color: 0x1e222a,
-    roughness: 0.55,
-    metalness: 0.18,
-  });
-  const windowGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    roughness: 0.14,
-    metalness: 0.72,
-    emissive: 0x0c4a6e,
-    emissiveIntensity: 0.28,
-  });
-  const warmWindowMat = new THREE.MeshStandardMaterial({
-    color: 0xfef08a,
-    roughness: 0.22,
+    color: 0x1b1f26,
+    roughness: 0.52,
     metalness: 0.25,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 0.42,
+  });
+  const windowGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1d3b58,
+    roughness: 0.08,
+    metalness: 0.65,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    emissive: 0x071d30,
+    emissiveIntensity: 0.22,
+  });
+  const warmWindowMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfde68a,
+    roughness: 0.14,
+    metalness: 0.2,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.28,
   });
 
   // --- GROUND HEIGHT FUNCTION (5 Bridges + Underground + Van Interior) ---
@@ -306,26 +321,47 @@ export function buildOakbridgeWorld(
     return 0;
   };
 
-  // --- EXPANDED TERRAIN & ROLLING HILLS ---
+  // --- ATMOSPHERIC SKY DOME, EXPANDED TERRAIN & ROLLING HILLS ---
+  const skyCanvas = document.createElement('canvas');
+  skyCanvas.width = 64;
+  skyCanvas.height = 256;
+  const skyCtx = skyCanvas.getContext('2d')!;
+  const skyGrad = skyCtx.createLinearGradient(0, 0, 0, 256);
+  skyGrad.addColorStop(0.0, '#4a85b5');
+  skyGrad.addColorStop(0.32, '#7db4d8');
+  skyGrad.addColorStop(0.52, '#b4d6eb');
+  skyGrad.addColorStop(0.66, '#d9e8f2');
+  skyGrad.addColorStop(1.0, '#96b8cb');
+  skyCtx.fillStyle = skyGrad;
+  skyCtx.fillRect(0, 0, 64, 256);
+  const skyTex = new THREE.CanvasTexture(skyCanvas);
+  skyTex.colorSpace = THREE.SRGBColorSpace;
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(320, 24, 16),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }),
+  );
+  surfaceGroup.add(skyDome);
+
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(540, 540), grassMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   surfaceGroup.add(ground);
 
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x4f843d, roughness: 0.94 });
+  const hillMat = new THREE.MeshStandardMaterial({ color: 0x456b35, roughness: 0.95 });
   const hillCoords: [number, number, number, number][] = [
-    [-195, -175, 55, 22],
-    [0, -195, 65, 24],
-    [195, -175, 55, 22],
-    [-205, 0, 50, 20],
-    [205, 0, 50, 20],
-    [-195, 185, 58, 22],
-    [195, 185, 58, 22],
-    [0, 200, 68, 20],
+    [-195, -175, 58, 22],
+    [0, -195, 68, 24],
+    [195, -175, 58, 22],
+    [-205, 0, 54, 20],
+    [205, 0, 54, 20],
+    [-195, 185, 60, 22],
+    [195, 185, 60, 22],
+    [0, 200, 70, 20],
   ];
   hillCoords.forEach(([hx, hz, rad, h]) => {
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 9), hillMat);
-    hill.position.set(hx, h * 0.45 - 1, hz);
+    const hill = new THREE.Mesh(new THREE.SphereGeometry(rad, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), hillMat);
+    hill.scale.set(1, h / rad, 1);
+    hill.position.set(hx, -2, hz);
     hill.receiveShadow = true;
     surfaceGroup.add(hill);
   });
@@ -334,32 +370,34 @@ export function buildOakbridgeWorld(
   const riverWaterTex = createWaterTexture(anisotropy, 2, 34);
   const bayWaterTex = createWaterTexture(anisotropy, 12, 28);
   const riverBedMat = new THREE.MeshStandardMaterial({
-    color: 0x0c3d52,
-    roughness: 0.92,
+    color: 0x0b2c3b,
+    roughness: 0.94,
     side: THREE.DoubleSide,
   });
   const waterMat = new THREE.MeshPhysicalMaterial({
     map: riverWaterTex,
-    color: 0x38bdf8,
-    emissive: 0x0369a1,
-    emissiveIntensity: 0.24,
-    roughness: 0.14,
-    metalness: 0.12,
-    clearcoat: 0.85,
+    color: 0x1b6d85,
+    emissive: 0x083344,
+    emissiveIntensity: 0.16,
+    roughness: 0.08,
+    metalness: 0.18,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.08,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
     side: THREE.DoubleSide,
   });
   const bayWaterMat = new THREE.MeshPhysicalMaterial({
     map: bayWaterTex,
-    color: 0x38bdf8,
-    emissive: 0x0369a1,
-    emissiveIntensity: 0.24,
-    roughness: 0.14,
-    metalness: 0.12,
-    clearcoat: 0.85,
+    color: 0x1b6d85,
+    emissive: 0x083344,
+    emissiveIntensity: 0.16,
+    roughness: 0.08,
+    metalness: 0.18,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.08,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
     side: THREE.DoubleSide,
   });
 
@@ -485,12 +523,12 @@ export function buildOakbridgeWorld(
       surfaceGroup.add(road);
 
       if (!isDirt) {
-        const dashMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
+        const dashMat = new THREE.MeshStandardMaterial({ color: 0xe2b73b, roughness: 0.72 });
         const count = Math.floor(len / 5.8);
         for (let i = 0; i < count; i++) {
           const offset = -len / 2 + 2.9 + i * 5.8;
           const dash = new THREE.Mesh(
-            new THREE.BoxGeometry(vertical ? 0.22 : 2.4, 0.015, vertical ? 2.4 : 0.22),
+            new THREE.BoxGeometry(vertical ? 0.18 : 2.3, 0.014, vertical ? 2.3 : 0.18),
             dashMat,
           );
           dash.position.set(vertical ? cx : cx + offset, 0.102, vertical ? cz + offset : cz);
@@ -521,26 +559,46 @@ export function buildOakbridgeWorld(
     addRoadSegment(r.x1, r.z1, r.x2, r.z2, r.width, Boolean(r.isDirt));
   });
 
-  // Two Road Roundabouts (Matching Map)
+  // Two Road Roundabouts (Granite Curb + Manicured Hedge + Ornamental Center Tree)
   const buildRoundabout = (rx: number, rz: number) => {
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.2, 0.06, 24), asphaltMat);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.2, 0.06, 28), asphaltMat);
     pad.position.set(rx, 0.073, rz);
     pad.receiveShadow = true;
-    const island = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.3, 0.32, 18), cobbleMat);
-    island.position.set(rx, 0.16, rz);
-    const shrub = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(1.1, 1),
-      new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.85 }),
+    const curb = new THREE.Mesh(new THREE.CylinderGeometry(2.45, 2.55, 0.2, 24), concreteMat);
+    curb.position.set(rx, 0.14, rz);
+    curb.receiveShadow = true;
+    const island = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.2, 0.34, 22), cobbleMat);
+    island.position.set(rx, 0.21, rz);
+    const soilBed = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.55, 1.65, 0.14, 18),
+      new THREE.MeshStandardMaterial({ color: 0x3b2f24, roughness: 0.96 }),
     );
-    shrub.position.set(rx, 0.72, rz);
-    surfaceGroup.add(pad, island, shrub);
+    soilBed.position.set(rx, 0.39, rz);
+    const hedgeRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.2, 0.34, 8, 18),
+      new THREE.MeshStandardMaterial({ color: 0x2d5a27, roughness: 0.9 }),
+    );
+    hedgeRing.rotation.x = Math.PI / 2;
+    hedgeRing.position.set(rx, 0.56, rz);
+    const centerTrunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.2, 1.25, 8),
+      new THREE.MeshStandardMaterial({ color: 0x4b3320, roughness: 0.92 }),
+    );
+    centerTrunk.position.set(rx, 1.0, rz);
+    const centerCrown = new THREE.Mesh(
+      new THREE.ConeGeometry(0.95, 2.0, 10),
+      new THREE.MeshStandardMaterial({ color: 0x2b5e28, roughness: 0.86 }),
+    );
+    centerCrown.position.set(rx, 2.25, rz);
+    centerCrown.castShadow = true;
+    surfaceGroup.add(pad, curb, island, soilBed, hedgeRing, centerTrunk, centerCrown);
     addSurfaceCollider(rx, rz, 3.6, 3.6, 1.5, 'Kreisverkehr');
     exclusionCircles.push({ x: rx, z: rz, radius: 9.2 });
   };
   OAKBRIDGE_ROUNDABOUTS.forEach(([rx, rz]) => buildRoundabout(rx, rz));
 
   // Zebra Crosswalks
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.74 });
   const addCrosswalk = (cx: number, cz: number, vertical: boolean) => {
     for (let i = -3; i <= 3; i++) {
       const s = new THREE.Mesh(
@@ -560,7 +618,7 @@ export function buildOakbridgeWorld(
   addCrosswalk(84, 16, true);
   addCrosswalk(84, -20, true);
 
-  // --- FIVE BRIDGES ACROSS OAK RIVER ---
+  // --- FIVE BRIDGES ACROSS OAK RIVER (With Stone Abutments, River Piers & Post Guardrails) ---
   const buildBridge = (
     bx: number,
     bz: number,
@@ -571,13 +629,15 @@ export function buildOakbridgeWorld(
     isMain: boolean,
   ) => {
     const bridgeGroup = new THREE.Group();
-    const segs = 12;
+    const segs = 14;
+    const railMat = isMain ? concreteMat : woodDeckMat;
     for (let i = 0; i < segs; i++) {
       const t = (i + 0.5) / segs;
       const offset = -span / 2 + t * span;
       const yLift = Math.sin(t * Math.PI) * peak + 0.16;
-      const deckW = orientation === 'ns' ? width : span / segs + 0.18;
-      const deckD = orientation === 'ns' ? span / segs + 0.18 : width;
+      const segLen = span / segs + 0.16;
+      const deckW = orientation === 'ns' ? width : segLen;
+      const deckD = orientation === 'ns' ? segLen : width;
       const deck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.24, deckD), asphaltMat);
       deck.position.set(
         orientation === 'ns' ? bx : bx + offset,
@@ -588,24 +648,63 @@ export function buildOakbridgeWorld(
       deck.castShadow = true;
       bridgeGroup.add(deck);
 
-      [-width / 2 + 0.25, width / 2 - 0.25].forEach((rOff) => {
-        const rail = new THREE.Mesh(
+      // Raised concrete curb along both sides of bridge deck
+      [-width / 2 + 0.35, width / 2 - 0.35].forEach((rOff) => {
+        const curb = new THREE.Mesh(
           new THREE.BoxGeometry(
-            orientation === 'ns' ? 0.42 : span / segs + 0.06,
-            0.85,
-            orientation === 'ns' ? span / segs + 0.06 : 0.42,
+            orientation === 'ns' ? 0.65 : segLen,
+            0.28,
+            orientation === 'ns' ? segLen : 0.65,
           ),
-          isMain ? concreteMat : darkTrimMat,
+          concreteMat,
         );
-        rail.position.set(
+        curb.position.set(
           orientation === 'ns' ? bx + rOff : bx + offset,
-          yLift + 0.35,
+          yLift + 0.04,
           orientation === 'ns' ? bz + offset : bz + rOff,
         );
-        rail.castShadow = true;
-        bridgeGroup.add(rail);
+        bridgeGroup.add(curb);
+
+        // Top rail + vertical balustrade post
+        const topRail = new THREE.Mesh(
+          new THREE.BoxGeometry(
+            orientation === 'ns' ? 0.24 : segLen,
+            0.16,
+            orientation === 'ns' ? segLen : 0.24,
+          ),
+          railMat,
+        );
+        topRail.position.set(
+          orientation === 'ns' ? bx + rOff : bx + offset,
+          yLift + 0.78,
+          orientation === 'ns' ? bz + offset : bz + rOff,
+        );
+        topRail.castShadow = true;
+
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.68, 0.28), railMat);
+        post.position.set(
+          orientation === 'ns' ? bx + rOff : bx + offset,
+          yLift + 0.44,
+          orientation === 'ns' ? bz + offset : bz + rOff,
+        );
+        post.castShadow = true;
+        bridgeGroup.add(topRail, post);
       });
     }
+
+    // River concrete support piers & end abutments
+    [-span * 0.26, span * 0.26].forEach((pierOff) => {
+      [-width * 0.32, width * 0.32].forEach((sideOff) => {
+        const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.58, 1.35, 10), concreteMat);
+        pier.position.set(
+          orientation === 'ns' ? bx + sideOff : bx + pierOff,
+          -0.05,
+          orientation === 'ns' ? bz + pierOff : bz + sideOff,
+        );
+        bridgeGroup.add(pier);
+      });
+    });
+
     if (orientation === 'ns') {
       addSurfaceCollider(bx - width / 2 + 0.2, bz, 0.55, span, 2.5, 'Brückengeländer');
       addSurfaceCollider(bx + width / 2 - 0.2, bz, 0.55, span, 2.5, 'Brückengeländer');
@@ -713,49 +812,90 @@ export function buildOakbridgeWorld(
     hvac.castShadow = true;
     g.add(hvac);
 
-    const faceZ = opts.signFace === 'north' ? -opts.d / 2 - 0.05 : opts.d / 2 + 0.05;
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.35, 0.16), darkTrimMat);
-    door.position.set(0, 1.38, faceZ);
-    g.add(door);
+    const faceSign = opts.signFace === 'north' ? -1 : 1;
+    const faceZ = faceSign * (opts.d / 2 + 0.05);
+
+    // Glazed double storefront entrance doors + concrete step + transom
+    const step = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 0.65), concreteMat);
+    step.position.set(0, 0.09, faceZ + faceSign * 0.24);
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.55, 0.18), darkTrimMat);
+    doorFrame.position.set(0, 1.48, faceZ);
+    const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(1.66, 2.2, 0.2), windowGlassMat);
+    doorGlass.position.set(0, 1.48, faceZ);
+    const doorDivider = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.28, 0.22), darkTrimMat);
+    doorDivider.position.set(0, 1.48, faceZ);
+    const handleMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.9, roughness: 0.18 });
+    [-0.14, 0.14].forEach((hx) => {
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.36, 0.08), handleMat);
+      handle.position.set(hx, 1.32, faceZ + faceSign * 0.12);
+      g.add(handle);
+    });
+    g.add(step, doorFrame, doorGlass, doorDivider);
+
+    // Corner rainwater downspouts
+    [
+      [-opts.w / 2 - 0.06, opts.d / 2 - 0.25],
+      [opts.w / 2 + 0.06, opts.d / 2 - 0.25],
+    ].forEach(([dx, dz]) => {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, opts.h, 8), darkTrimMat);
+      pipe.position.set(dx, 0.38 + opts.h / 2, dz);
+      g.add(pipe);
+    });
 
     const stories = opts.stories ?? 1;
     for (let s = 0; s < stories; s++) {
-      const wy = 2.05 + s * 3.1;
+      const wy = 2.08 + s * 3.05;
       [-opts.w * 0.3, opts.w * 0.3].forEach((wx) => {
-        const frame = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.55, 0.14), darkTrimMat);
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.58, 0.15), darkTrimMat);
         frame.position.set(wx, wy, faceZ);
+        const sill = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.14, 0.24), concreteMat);
+        sill.position.set(wx, wy - 0.82, faceZ + faceSign * 0.04);
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.16, 0.22), concreteMat);
+        lintel.position.set(wx, wy + 0.82, faceZ + faceSign * 0.03);
         const win = new THREE.Mesh(
-          new THREE.BoxGeometry(1.7, 1.28, 0.18),
+          new THREE.BoxGeometry(1.74, 1.28, 0.18),
           s === 0 ? warmWindowMat : windowGlassMat,
         );
         win.position.set(wx, wy, faceZ);
-        g.add(frame, win);
+        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.32, 0.2), darkTrimMat);
+        mullion.position.set(wx, wy, faceZ);
+        g.add(frame, sill, lintel, win, mullion);
       });
       if (opts.d >= 8) {
         [-opts.w / 2 - 0.04, opts.w / 2 + 0.04].forEach((sx) => {
           [-opts.d * 0.24, opts.d * 0.24].forEach((sz) => {
-            const sFrame = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.45, 1.85), darkTrimMat);
+            const sFrame = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.48, 1.88), darkTrimMat);
             sFrame.position.set(sx, wy, sz);
+            const sSill = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 2.02), concreteMat);
+            sSill.position.set(sx, wy - 0.76, sz);
             const sWin = new THREE.Mesh(
-              new THREE.BoxGeometry(0.18, 1.2, 1.55),
+              new THREE.BoxGeometry(0.18, 1.22, 1.58),
               s === 0 ? warmWindowMat : windowGlassMat,
             );
             sWin.position.set(sx, wy, sz);
-            g.add(sFrame, sWin);
+            const sMull = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.24, 0.07), darkTrimMat);
+            sMull.position.set(sx, wy, sz);
+            g.add(sFrame, sSill, sWin, sMull);
           });
         });
       }
     }
 
     if (opts.awningColor !== undefined) {
-      const awning = new THREE.Mesh(
-        new THREE.BoxGeometry(opts.w * 0.72, 0.28, 1.6),
-        new THREE.MeshStandardMaterial({ color: opts.awningColor, roughness: 0.72 }),
-      );
-      awning.position.set(0, 2.95, faceZ + (opts.signFace === 'north' ? -0.75 : 0.75));
-      awning.rotation.x = opts.signFace === 'north' ? -0.22 : 0.22;
+      const awningMat = new THREE.MeshStandardMaterial({ color: opts.awningColor, roughness: 0.78 });
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(opts.w * 0.72, 0.24, 1.65), awningMat);
+      awning.position.set(0, 2.98, faceZ + faceSign * 0.78);
+      awning.rotation.x = faceSign * 0.22;
       awning.castShadow = true;
-      g.add(awning);
+      const valance = new THREE.Mesh(new THREE.BoxGeometry(opts.w * 0.72, 0.26, 0.08), awningMat);
+      valance.position.set(0, 2.74, faceZ + faceSign * 1.54);
+      g.add(awning, valance);
+      [-opts.w * 0.31, opts.w * 0.31].forEach((ax) => {
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.4, 6), darkTrimMat);
+        rod.rotation.x = Math.PI / 2 - faceSign * 0.4;
+        rod.position.set(ax, 3.2, faceZ + faceSign * 0.6);
+        g.add(rod);
+      });
     }
 
     if (opts.signTitle) {
@@ -797,70 +937,257 @@ export function buildOakbridgeWorld(
     const hGroup = new THREE.Group();
     hGroup.position.set(hx, 0, hz);
     hGroup.rotation.y = rotY;
-    const wallMat = new THREE.MeshStandardMaterial({ color: wallHex, roughness: 0.8 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.76 });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
+
+    // Tone residential palettes slightly toward authentic plaster & slate/terracotta architectural colors
+    const tonedWall = new THREE.Color(wallHex).lerp(new THREE.Color(0xe6dfd3), 0.38);
+    const tonedRoof = new THREE.Color(roofHex).lerp(new THREE.Color(0x36322f), 0.32);
+    const wallTex = createPlasterTexture(`#${tonedWall.getHexString()}`, anisotropy, 2, 2);
+    const shingleTex = createShingleTexture(`#${tonedRoof.getHexString()}`, anisotropy, 4, 3);
+
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.88 });
+    const roofMat = new THREE.MeshStandardMaterial({ map: shingleTex, roughness: 0.82 });
+    const trimWhiteMat = new THREE.MeshStandardMaterial({ color: 0xeae6df, roughness: 0.65 });
+    const shutterMat = new THREE.MeshStandardMaterial({
+      color: tonedRoof.clone().multiplyScalar(0.95),
+      roughness: 0.72,
+    });
+    const doorWoodMat = new THREE.MeshStandardMaterial({
+      map: createWoodTexture('#5c3824', anisotropy, 1, 2),
+      roughness: 0.76,
+    });
 
     const hw = 10.6 * scale;
-    const hh = 5.8 * scale;
+    const hh = 5.6 * scale;
     const hd = 8.6 * scale;
 
+    // Stone foundation plinth
     const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(hw + 0.35, 0.36, hd + 0.35),
-      darkTrimMat,
+      new THREE.BoxGeometry(hw + 0.36, 0.44, hd + 0.36),
+      cobbleMat,
     );
-    plinth.position.y = 0.18;
+    plinth.position.y = 0.22;
+    plinth.receiveShadow = true;
 
+    // Main exterior stucco/clapboard walls
     const base = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, hd), wallMat);
-    base.position.y = 0.36 + hh / 2;
+    base.position.y = 0.44 + hh / 2;
     base.castShadow = true;
     base.receiveShadow = true;
 
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(7.9 * scale, 3.2 * scale, 4), roofMat);
-    roof.position.y = 0.36 + hh + 1.55 * scale;
-    roof.rotation.y = Math.PI / 4;
-    roof.castShadow = true;
+    // True architectural pitched gable roof with overhanging eaves
+    const gableShape = new THREE.Shape();
+    const halfSpan = (hd + 0.9 * scale) / 2;
+    const ridgeH = 2.65 * scale;
+    gableShape.moveTo(-halfSpan, 0);
+    gableShape.lineTo(0, ridgeH);
+    gableShape.lineTo(halfSpan, 0);
+    gableShape.closePath();
 
-    const chimney = new THREE.Mesh(
-      new THREE.BoxGeometry(1.0 * scale, 2.8 * scale, 1.0 * scale),
-      new THREE.MeshStandardMaterial({ map: brickRedTex, roughness: 0.85 }),
-    );
-    chimney.position.set(2.6 * scale, 0.36 + hh + 1.8 * scale, -1.7 * scale);
+    const roofLen = hw + 0.95 * scale;
+    const gableGeo = new THREE.ExtrudeGeometry(gableShape, {
+      depth: roofLen,
+      bevelEnabled: false,
+    });
+    gableGeo.rotateY(Math.PI / 2);
+    gableGeo.translate(-roofLen / 2, 0.44 + hh - 0.08, 0);
+    const roofMesh = new THREE.Mesh(gableGeo, roofMat);
+    roofMesh.castShadow = true;
+    roofMesh.receiveShadow = true;
 
-    const porch = new THREE.Mesh(
-      new THREE.BoxGeometry(4.4 * scale, 0.32, 1.6 * scale),
-      woodDeckMat,
-    );
-    porch.position.set(0, 0.16, hd / 2 + 0.8 * scale);
-    const porchRoof = new THREE.Mesh(
-      new THREE.BoxGeometry(4.7 * scale, 0.22, 1.8 * scale),
-      roofMat,
-    );
-    porchRoof.position.set(0, 3.0 * scale, hd / 2 + 0.8 * scale);
-
-    const door = new THREE.Mesh(
-      new THREE.BoxGeometry(1.35 * scale, 2.35 * scale, 0.16),
+    // Roof ridge beam & front/back fascia eaves + gutters
+    const ridgeCap = new THREE.Mesh(
+      new THREE.BoxGeometry(roofLen + 0.14, 0.18 * scale, 0.3 * scale),
       darkTrimMat,
     );
-    door.position.set(0, 0.36 + 1.18 * scale, hd / 2 + 0.05);
-
-    [-3.1 * scale, 3.1 * scale].forEach((wx) => {
-      [2.0 * scale, 4.4 * scale].forEach((wy, floorIdx) => {
-        const frame = new THREE.Mesh(
-          new THREE.BoxGeometry(1.85 * scale, 1.45 * scale, 0.16),
-          whiteMat,
-        );
-        frame.position.set(wx, wy, hd / 2 + 0.05);
-        const win = new THREE.Mesh(
-          new THREE.BoxGeometry(1.55 * scale, 1.2 * scale, 0.2),
-          floorIdx === 0 ? warmWindowMat : windowGlassMat,
-        );
-        win.position.set(wx, wy, hd / 2 + 0.05);
-        hGroup.add(frame, win);
-      });
+    ridgeCap.position.set(0, 0.44 + hh + ridgeH - 0.04, 0);
+    [-hd / 2 - 0.35 * scale, hd / 2 + 0.35 * scale].forEach((gz) => {
+      const gutter = new THREE.Mesh(
+        new THREE.BoxGeometry(roofLen + 0.1, 0.14 * scale, 0.16 * scale),
+        darkTrimMat,
+      );
+      gutter.position.set(0, 0.44 + hh - 0.06, gz);
+      hGroup.add(gutter);
+    });
+    // Rainwater downspouts at front corners
+    [-hw / 2 - 0.05, hw / 2 + 0.05].forEach((dx) => {
+      const spout = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055 * scale, 0.055 * scale, hh, 8),
+        darkTrimMat,
+      );
+      spout.position.set(dx, 0.44 + hh / 2, hd / 2 - 0.18 * scale);
+      hGroup.add(spout);
     });
 
-    hGroup.add(plinth, base, roof, chimney, porch, porchRoof, door);
+    // Brick chimney with concrete coping cap & flue pot
+    const chimney = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95 * scale, 2.75 * scale, 0.95 * scale),
+      new THREE.MeshStandardMaterial({ map: brickRedTex, roughness: 0.88 }),
+    );
+    chimney.position.set(2.8 * scale, 0.44 + hh + 1.6 * scale, -1.3 * scale);
+    chimney.castShadow = true;
+    const chimneyCap = new THREE.Mesh(
+      new THREE.BoxGeometry(1.12 * scale, 0.16 * scale, 1.12 * scale),
+      concreteMat,
+    );
+    chimneyCap.position.set(2.8 * scale, 0.44 + hh + 3.0 * scale, -1.3 * scale);
+
+    // Front Porch: timber deck, entry steps, roof canopy, columns, balustrade railings & sconce light
+    const porchW = 4.6 * scale;
+    const porchD = 1.65 * scale;
+    const porchZ = hd / 2 + porchD / 2;
+    const porch = new THREE.Mesh(new THREE.BoxGeometry(porchW, 0.34, porchD), woodDeckMat);
+    porch.position.set(0, 0.17, porchZ);
+    porch.receiveShadow = true;
+
+    const step1 = new THREE.Mesh(
+      new THREE.BoxGeometry(1.8 * scale, 0.16, 0.42 * scale),
+      concreteMat,
+    );
+    step1.position.set(0, 0.08, hd / 2 + porchD + 0.18 * scale);
+    const porchRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(porchW + 0.35 * scale, 0.2 * scale, porchD + 0.35 * scale),
+      roofMat,
+    );
+    porchRoof.position.set(0, 3.05 * scale, porchZ);
+    porchRoof.rotation.x = 0.08;
+    porchRoof.castShadow = true;
+
+    [-porchW / 2 + 0.18 * scale, -0.95 * scale, 0.95 * scale, porchW / 2 - 0.18 * scale].forEach(
+      (px) => {
+        const post = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16 * scale, 2.72 * scale, 0.16 * scale),
+          trimWhiteMat,
+        );
+        post.position.set(px, 1.64 * scale, hd / 2 + porchD - 0.16 * scale);
+        post.castShadow = true;
+        hGroup.add(post);
+      },
+    );
+    [-1.62 * scale, 1.62 * scale].forEach((rx) => {
+      const railTop = new THREE.Mesh(
+        new THREE.BoxGeometry(1.25 * scale, 0.1 * scale, 0.1 * scale),
+        trimWhiteMat,
+      );
+      railTop.position.set(rx, 1.05 * scale, hd / 2 + porchD - 0.16 * scale);
+      const railLow = new THREE.Mesh(
+        new THREE.BoxGeometry(1.25 * scale, 0.56 * scale, 0.06 * scale),
+        trimWhiteMat,
+      );
+      railLow.position.set(rx, 0.66 * scale, hd / 2 + porchD - 0.16 * scale);
+      hGroup.add(railTop, railLow);
+    });
+
+    // Paneled Front Door + Brass Handle + Porch Lantern
+    const doorFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(1.45 * scale, 2.4 * scale, 0.16),
+      trimWhiteMat,
+    );
+    doorFrame.position.set(0, 0.44 + 1.18 * scale, hd / 2 + 0.04);
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(1.22 * scale, 2.24 * scale, 0.2),
+      doorWoodMat,
+    );
+    door.position.set(0, 0.44 + 1.14 * scale, hd / 2 + 0.05);
+    const porchLight = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18 * scale, 0.26 * scale, 0.18 * scale),
+      warmWindowMat,
+    );
+    porchLight.position.set(0.9 * scale, 2.25 * scale, hd / 2 + 0.12);
+
+    // Helper for realistic framed windows with sill & cross-mullion
+    const addHouseWindow = (
+      wx: number,
+      wy: number,
+      wz: number,
+      sideFace: boolean,
+      isGround: boolean,
+      withShutters: boolean,
+    ) => {
+      const fW = sideFace ? 0.16 : 1.72 * scale;
+      const fD = sideFace ? 1.68 * scale : 0.16;
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(fW, 1.42 * scale, fD), trimWhiteMat);
+      frame.position.set(wx, wy, wz);
+      const sill = new THREE.Mesh(
+        new THREE.BoxGeometry(sideFace ? 0.24 : 1.88 * scale, 0.12 * scale, sideFace ? 1.84 * scale : 0.24),
+        concreteMat,
+      );
+      sill.position.set(wx, wy - 0.74 * scale, wz);
+      const glass = new THREE.Mesh(
+        new THREE.BoxGeometry(sideFace ? 0.2 : 1.44 * scale, 1.16 * scale, sideFace ? 1.4 * scale : 0.2),
+        isGround ? warmWindowMat : windowGlassMat,
+      );
+      glass.position.set(wx, wy, wz);
+      const vBar = new THREE.Mesh(
+        new THREE.BoxGeometry(sideFace ? 0.22 : 0.06 * scale, 1.18 * scale, sideFace ? 0.06 * scale : 0.22),
+        trimWhiteMat,
+      );
+      vBar.position.set(wx, wy, wz);
+      const hBar = new THREE.Mesh(
+        new THREE.BoxGeometry(sideFace ? 0.22 : 1.46 * scale, 0.06 * scale, sideFace ? 1.42 * scale : 0.22),
+        trimWhiteMat,
+      );
+      hBar.position.set(wx, wy, wz);
+      hGroup.add(frame, sill, glass, vBar, hBar);
+
+      if (withShutters && !sideFace) {
+        [-1.08 * scale, 1.08 * scale].forEach((shOff) => {
+          const shutter = new THREE.Mesh(
+            new THREE.BoxGeometry(0.38 * scale, 1.38 * scale, 0.1),
+            shutterMat,
+          );
+          shutter.position.set(wx + shOff, wy, wz + (wz > 0 ? 0.04 : -0.04));
+          hGroup.add(shutter);
+        });
+      }
+    };
+
+    // Front & Rear Windows (2 floors)
+    [-3.3 * scale, 3.3 * scale].forEach((wx) => {
+      [1.95 * scale, 4.35 * scale].forEach((wy, floorIdx) => {
+        addHouseWindow(wx, wy, hd / 2 + 0.04, false, floorIdx === 0, true);
+        addHouseWindow(wx, wy, -hd / 2 - 0.04, false, false, false);
+      });
+      // Window flower planter box under front ground-floor windows
+      const planter = new THREE.Mesh(
+        new THREE.BoxGeometry(1.65 * scale, 0.26 * scale, 0.32 * scale),
+        woodDeckMat,
+      );
+      planter.position.set(wx, 1.1 * scale, hd / 2 + 0.18 * scale);
+      const blooms = new THREE.Mesh(
+        new THREE.BoxGeometry(1.52 * scale, 0.2 * scale, 0.24 * scale),
+        new THREE.MeshStandardMaterial({ color: 0x3b7a36, roughness: 0.9 }),
+      );
+      blooms.position.set(wx, 1.28 * scale, hd / 2 + 0.18 * scale);
+      hGroup.add(planter, blooms);
+    });
+
+    // Side Windows (Left & Right walls) + Side AC Condenser Unit
+    [-hw / 2 - 0.04, hw / 2 + 0.04].forEach((sx) => {
+      [-1.95 * scale, 1.95 * scale].forEach((sz) => {
+        addHouseWindow(sx, 2.05 * scale, sz, true, true, false);
+      });
+    });
+    const acUnit = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45 * scale, 0.65 * scale, 0.78 * scale),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.48, metalness: 0.42 }),
+    );
+    acUnit.position.set(-hw / 2 - 0.24 * scale, 0.76 * scale, -2.2 * scale);
+
+    hGroup.add(
+      plinth,
+      base,
+      roofMesh,
+      ridgeCap,
+      chimney,
+      chimneyCap,
+      porch,
+      step1,
+      porchRoof,
+      doorFrame,
+      door,
+      porchLight,
+      acUnit,
+    );
     surfaceGroup.add(hGroup);
     const cw = Math.abs(Math.cos(rotY)) * (hw + 0.4) + Math.abs(Math.sin(rotY)) * (hd + 1.8);
     const cd = Math.abs(Math.sin(rotY)) * (hw + 0.4) + Math.abs(Math.cos(rotY)) * (hd + 1.8);
@@ -1687,26 +2014,43 @@ export function buildOakbridgeWorld(
 
   const boatMesh = new THREE.Group();
   boatMesh.position.set(140, 0.05, 24);
-  const hull = new THREE.Mesh(
-    new THREE.BoxGeometry(3.8, 1.3, 10.5),
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55, metalness: 0.15 }),
+  const boatHullMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf1f5f9,
+    roughness: 0.35,
+    metalness: 0.1,
+    clearcoat: 0.7,
+  });
+  const hullBody = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.15, 7.6), boatHullMat);
+  hullBody.position.set(0, 0.52, -1.1);
+  hullBody.castShadow = true;
+  const hullBow = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.6, 4), boatHullMat);
+  hullBow.rotation.x = Math.PI / 2;
+  hullBow.rotation.y = Math.PI / 4;
+  hullBow.scale.set(1.2, 1.0, 0.42);
+  hullBow.position.set(0, 0.52, 4.4);
+  const hullStripe = new THREE.Mesh(
+    new THREE.BoxGeometry(3.66, 0.18, 7.5),
+    new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.4 }),
   );
-  hull.position.y = 0.55;
-  hull.castShadow = true;
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.25, 9.6), woodDeckMat);
-  deck.position.y = 1.2;
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 9.5, 8), darkTrimMat);
-  mast.position.set(0, 5.8, -0.5);
+  hullStripe.position.set(0, 0.96, -1.1);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.22, 7.2), woodDeckMat);
+  deck.position.set(0, 1.15, -1.1);
+  const wheelhouse = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.35, 2.4), boatHullMat);
+  wheelhouse.position.set(0, 1.88, -2.0);
+  const cabinGlass = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.58, 1.9), windowGlassMat);
+  cabinGlass.position.set(0, 2.02, -1.9);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 9.2, 8), darkTrimMat);
+  mast.position.set(0, 5.7, 0.2);
   const sail = new THREE.Mesh(
-    new THREE.BoxGeometry(0.12, 6.2, 4.2),
-    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.8 }),
+    new THREE.BoxGeometry(0.08, 6.0, 3.8),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 }),
   );
-  sail.position.set(0, 5.5, 1.5);
-  boatMesh.add(hull, deck, mast, sail);
+  sail.position.set(0, 5.5, 2.1);
+  boatMesh.add(hullBody, hullBow, hullStripe, deck, wheelhouse, cabinGlass, mast, sail);
   surfaceGroup.add(boatMesh);
 
   // --- WEST-WALDSTÜCK (Black Van Forest Track Clearing at x: -136..-112, z: 62..86) ---
-  const clearingPad = new THREE.Mesh(new THREE.CircleGeometry(11, 16), dirtMat);
+  const clearingPad = new THREE.Mesh(new THREE.CircleGeometry(11, 18), dirtMat);
   clearingPad.rotation.x = -Math.PI / 2;
   clearingPad.position.set(-124, 0.03, 72);
   clearingPad.receiveShadow = true;
@@ -1715,18 +2059,58 @@ export function buildOakbridgeWorld(
 
   const shedGroup = new THREE.Group();
   shedGroup.position.set(-134, 0, 85);
-  const shedBody = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.8, 3.8), woodDeckMat);
-  shedBody.position.y = 1.4;
+  const shedBody = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.7, 3.8), woodDeckMat);
+  shedBody.position.y = 1.35;
   shedBody.castShadow = true;
+  shedBody.receiveShadow = true;
+  const shedRoofShape = new THREE.Shape();
+  shedRoofShape.moveTo(-2.2, 0);
+  shedRoofShape.lineTo(0, 1.45);
+  shedRoofShape.lineTo(2.2, 0);
+  shedRoofShape.closePath();
+  const shedRoofGeo = new THREE.ExtrudeGeometry(shedRoofShape, { depth: 5.2, bevelEnabled: false });
+  shedRoofGeo.rotateY(Math.PI / 2);
+  shedRoofGeo.translate(-2.6, 2.65, 0);
   const shedRoof = new THREE.Mesh(
-    new THREE.ConeGeometry(3.6, 1.6, 4),
-    new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.85 }),
+    shedRoofGeo,
+    new THREE.MeshStandardMaterial({
+      map: createShingleTexture('#36412d', anisotropy, 3, 2),
+      roughness: 0.88,
+    }),
   );
-  shedRoof.position.y = 3.6;
-  shedRoof.rotation.y = Math.PI / 4;
-  shedGroup.add(shedBody, shedRoof);
+  shedRoof.castShadow = true;
+  const shedDoor = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.1, 0.14), darkTrimMat);
+  shedDoor.position.set(0, 1.05, 1.92);
+  const shedWin = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 0.14), warmWindowMat);
+  shedWin.position.set(1.4, 1.5, 1.92);
+  shedGroup.add(shedBody, shedRoof, shedDoor, shedWin);
   surfaceGroup.add(shedGroup);
   addSurfaceCollider(-134, 85, 5.0, 4.0, 4.5, 'Waldhütte');
+
+  // Shared realistic wheel & contact-shadow helpers for Van & Cars
+  const carContactShadowMat = new THREE.MeshBasicMaterial({
+    map: contactShadowTex,
+    transparent: true,
+    opacity: 0.56,
+    depthWrite: false,
+  });
+  const carRubberMat = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.88, metalness: 0.05 });
+  const carAlloyMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.22, metalness: 0.88 });
+  const carBrakeMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.42, metalness: 0.72 });
+  const carChromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.16, metalness: 0.92 });
+  const carGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0f1c2b,
+    roughness: 0.06,
+    metalness: 0.45,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+  });
+  const amberLampMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.35,
+    roughness: 0.22,
+  });
 
   // =========================================================================
   // PLAYER'S OWN DRIVEABLE BLACK VAN ("Schwarzer Van")
@@ -1736,81 +2120,141 @@ export function buildOakbridgeWorld(
     van.position.set(vx, 0, vz);
     van.rotation.y = vyaw;
 
+    const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 5.9), carContactShadowMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.set(0, 0.03, 0.12);
+    van.add(contactShadow);
+
     const bodyPivot = new THREE.Group();
     van.add(bodyPivot);
 
     const vanPaint = new THREE.MeshPhysicalMaterial({
-      color: 0x101216,
-      roughness: 0.28,
-      metalness: 0.42,
-      clearcoat: 0.68,
-      clearcoatRoughness: 0.22,
+      color: 0x111419,
+      roughness: 0.22,
+      metalness: 0.52,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.14,
     });
-    const bumperMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.5, metalness: 0.35 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.2, metalness: 0.9 });
-    const tintGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.1,
-      metalness: 0.8,
-    });
+    const bumperMat = new THREE.MeshStandardMaterial({ color: 0x1f2329, roughness: 0.62, metalness: 0.25 });
 
-    // Main cargo van body
-    const rearCargo = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.58, 3.35), vanPaint);
+    // Sculpted Cargo Body + Lower Rocker Skirt + Front Cab + Sloped Nose Hood
+    const rearCargo = new THREE.Mesh(new THREE.BoxGeometry(2.18, 1.54, 3.38), vanPaint);
     rearCargo.position.set(0, 1.32, -0.62);
     rearCargo.castShadow = true;
     rearCargo.receiveShadow = true;
 
-    const frontCab = new THREE.Mesh(new THREE.BoxGeometry(2.14, 1.32, 1.45), vanPaint);
-    frontCab.position.set(0, 1.18, 1.65);
+    const cargoRoofCrown = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.12, 3.22), vanPaint);
+    cargoRoofCrown.position.set(0, 2.13, -0.62);
+
+    const lowerSkirt = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.26, 4.72), bumperMat);
+    lowerSkirt.position.set(0, 0.48, 0.14);
+
+    const frontCab = new THREE.Mesh(new THREE.BoxGeometry(2.14, 1.3, 1.42), vanPaint);
+    frontCab.position.set(0, 1.2, 1.62);
     frontCab.castShadow = true;
 
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.72, 0.85), vanPaint);
-    hood.position.set(0, 0.88, 2.25);
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(2.06, 0.62, 0.92), vanPaint);
+    hood.position.set(0, 0.88, 2.26);
+    hood.rotation.x = 0.12;
     hood.castShadow = true;
 
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.62, 0.12), tintGlassMat);
+    // Angled Windshield + Side Cab Windows + Wiper Blades + Side Mirrors
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.66, 0.1), carGlassMat);
     windshield.position.set(0, 1.48, 2.02);
-    windshield.rotation.x = -0.35;
+    windshield.rotation.x = -0.38;
 
-    // Front & Rear bumpers + roof rack
-    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.28, 0.22), bumperMat);
-    frontBumper.position.set(0, 0.46, 2.66);
-    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.28, 0.22), bumperMat);
-    rearBumper.position.set(0, 0.46, -2.35);
+    [-1.08, 1.08].forEach((sx) => {
+      const sideCabGlass = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 0.95), carGlassMat);
+      sideCabGlass.position.set(sx, 1.46, 1.6);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.14), bumperMat);
+      mirror.position.set(sx * 1.12, 1.28, 1.98);
+      const trackRail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 1.85), darkTrimMat);
+      trackRail.position.set(sx * 1.01, 1.14, -0.25);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.22), carChromeMat);
+      handle.position.set(sx * 1.02, 1.08, 1.3);
+      bodyPivot.add(sideCabGlass, mirror, trackRail, handle);
+    });
 
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.32, 0.08), chromeMat);
-    grille.position.set(0, 0.78, 2.68);
+    // Rear Double Cargo Doors (vertical center seam + hinges + handle + license plate)
+    const rearSeam = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.44, 0.06), darkTrimMat);
+    rearSeam.position.set(0, 1.3, -2.32);
+    [-0.22, 0.22].forEach((hx) => {
+      const rearHandle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.07), carChromeMat);
+      rearHandle.position.set(hx, 1.12, -2.34);
+      bodyPivot.add(rearHandle);
+    });
 
-    const rackL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 2.9), bumperMat);
-    rackL.position.set(-0.85, 2.16, -0.6);
-    const rackR = rackL.clone();
-    rackR.position.x = 0.85;
+    // Front & Rear Bumpers, Slatted Grille, Exhaust & License Plates
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.3, 0.24), bumperMat);
+    frontBumper.position.set(0, 0.45, 2.66);
+    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.28, 0.24), bumperMat);
+    rearBumper.position.set(0, 0.45, -2.36);
 
-    // Headlights & Taillights
+    const grilleFrame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.34, 0.1), darkTrimMat);
+    grilleFrame.position.set(0, 0.78, 2.68);
+    [-0.08, 0.0, 0.08].forEach((gy) => {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.035, 0.12), carChromeMat);
+      slat.position.set(0, 0.78 + gy, 2.69);
+      bodyPivot.add(slat);
+    });
+
+    const vanPlateTex = createLicensePlateTexture('OAK 047', anisotropy);
+    const plateMat = new THREE.MeshStandardMaterial({ map: vanPlateTex, roughness: 0.4 });
+    const fPlate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.15, 0.04), plateMat);
+    fPlate.position.set(0, 0.46, 2.79);
+    const rPlate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.15, 0.04), plateMat);
+    rPlate.position.set(0, 0.72, -2.34);
+    rPlate.rotation.y = Math.PI;
+
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.26, 8), carChromeMat);
+    exhaust.rotation.x = Math.PI / 2;
+    exhaust.position.set(-0.68, 0.32, -2.42);
+
+    // Roof Utility Rack with 3 Crossbars
+    [-0.86, 0.86].forEach((rx) => {
+      const rackRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 2.9), bumperMat);
+      rackRail.position.set(rx, 2.22, -0.6);
+      bodyPivot.add(rackRail);
+    });
+    [-1.7, -0.6, 0.5].forEach((rz) => {
+      const crossbar = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.06, 0.09), bumperMat);
+      crossbar.position.set(0, 2.25, rz);
+      bodyPivot.add(crossbar);
+    });
+
+    // Multi-Element Headlights, Amber Turn Signals & Taillights
     const headlights: THREE.Mesh[] = [];
     const hlMat = new THREE.MeshStandardMaterial({
       color: 0xfef9c3,
       emissive: 0xfef08a,
-      emissiveIntensity: 0.3,
+      emissiveIntensity: 0.35,
+      roughness: 0.12,
     });
     const tlMat = new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0xdc2626,
-      emissiveIntensity: 0.6,
+      color: 0xdc2626,
+      emissive: 0xb91c1c,
+      emissiveIntensity: 0.65,
+      roughness: 0.2,
     });
-    [-0.78, 0.78].forEach((lx) => {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.08), hlMat);
+    [-0.8, 0.8].forEach((lx) => {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.09), hlMat);
       hl.position.set(lx, 0.82, 2.67);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.08), tlMat);
-      tl.position.set(lx, 0.96, -2.31);
-      bodyPivot.add(hl, tl);
+      const ind = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.09), amberLampMat);
+      ind.position.set(lx + (lx < 0 ? -0.22 : 0.22), 0.82, 2.66);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 0.08), tlMat);
+      tl.position.set(lx * 1.12, 1.0, -2.31);
+      bodyPivot.add(hl, ind, tl);
       headlights.push(hl);
     });
 
-    // Wheels (front 2 inside steer pivots, all 4 on root for independent suspension travel!)
-    const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 14);
+    // Multi-Part Alloy Wheels with Tire Sidewalls & Brake Discs
+    const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 18);
     wheelGeo.rotateZ(Math.PI / 2);
-    const hubGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.34, 10);
+    const rimGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.335, 14);
+    rimGeo.rotateZ(Math.PI / 2);
+    const brakeGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.345, 12);
+    brakeGeo.rotateZ(Math.PI / 2);
+    const hubGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.36, 10);
     hubGeo.rotateZ(Math.PI / 2);
 
     const frontWheels: THREE.Group[] = [];
@@ -1819,10 +2263,12 @@ export function buildOakbridgeWorld(
     const makeWheel = (wx: number, wz: number, isFront: boolean) => {
       const pivot = new THREE.Group();
       pivot.position.set(wx, 0.42, wz);
-      const tire = new THREE.Mesh(wheelGeo, darkTrimMat);
+      const tire = new THREE.Mesh(wheelGeo, carRubberMat);
       tire.castShadow = true;
-      const hub = new THREE.Mesh(hubGeo, chromeMat);
-      tire.add(hub);
+      const rim = new THREE.Mesh(rimGeo, carAlloyMat);
+      const brake = new THREE.Mesh(brakeGeo, carBrakeMat);
+      const hub = new THREE.Mesh(hubGeo, carChromeMat);
+      tire.add(rim, brake, hub);
       pivot.add(tire);
       van.add(pivot);
       allWheelPivots.push(pivot);
@@ -1836,14 +2282,18 @@ export function buildOakbridgeWorld(
 
     bodyPivot.add(
       rearCargo,
+      cargoRoofCrown,
+      lowerSkirt,
       frontCab,
       hood,
       windshield,
+      rearSeam,
       frontBumper,
       rearBumper,
-      grille,
-      rackL,
-      rackR,
+      grilleFrame,
+      fPlate,
+      rPlate,
+      exhaust,
     );
     surfaceGroup.add(van);
 
@@ -1865,78 +2315,204 @@ export function buildOakbridgeWorld(
   const playerVan = buildPlayerBlackVan(-124, 72, Math.PI * 0.45);
 
   // =========================================================================
-  // TRAFFIC VEHICLES (8 Cars driving cleanly on expanded streets & bridges!)
+  // TRAFFIC & PARKED VEHICLES (Realistic Multi-Part Sedans & Police Cruisers)
   // =========================================================================
+  let plateSeq = 101;
   const buildCarMesh = (colorHex: number, isPolice = false) => {
     const car = new THREE.Group();
+
+    const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.65, 4.9), carContactShadowMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.set(0, 0.03, 0);
+    car.add(contactShadow);
+
     const bodyPivot = new THREE.Group();
     car.add(bodyPivot);
-    const paint = new THREE.MeshPhysicalMaterial({
-      color: colorHex,
-      roughness: 0.28,
-      metalness: 0.35,
-      clearcoat: 0.72,
-    });
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.82, 4.2), paint);
-    chassis.position.y = 0.68;
-    chassis.castShadow = true;
-    const cabin = new THREE.Mesh(
-      new THREE.BoxGeometry(1.82, 0.74, 2.15),
-      isPolice ? new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 }) : paint,
-    );
-    cabin.position.set(0, 1.42, -0.2);
-    cabin.castShadow = true;
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.6, 2.2), windowGlassMat);
-    windshield.position.set(0, 1.42, -0.2);
 
+    const paint = new THREE.MeshPhysicalMaterial({
+      color: isPolice ? 0x0f1e3d : colorHex,
+      roughness: 0.18,
+      metalness: 0.56,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.07,
+    });
+    const whitePatrolMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.2,
+      metalness: 0.2,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.1,
+    });
+    const bumperDarkMat = new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.65, metalness: 0.2 });
+
+    // Sculpted Lower Chassis, Rocker Skirts, Hood & Trunk Deck
+    const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.66, 4.18), paint);
+    lowerHull.position.set(0, 0.64, 0);
+    lowerHull.castShadow = true;
+    lowerHull.receiveShadow = true;
+
+    const frontHood = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.22, 1.32), paint);
+    frontHood.position.set(0, 0.96, 1.34);
+    frontHood.rotation.x = 0.07;
+
+    const rearDeck = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.2, 0.95), paint);
+    rearDeck.position.set(0, 0.98, -1.56);
+
+    // Police two-tone white side doors & roof
+    if (isPolice) {
+      const doorPanels = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.58, 1.72), whitePatrolMat);
+      doorPanels.position.set(0, 0.66, -0.08);
+      bodyPivot.add(doorPanels);
+    }
+
+    // Cabin Roof + Greenhouse Glass + Angled Front/Rear Windshields + Pillars
+    const cabinRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(1.66, 0.14, 1.56),
+      isPolice ? whitePatrolMat : paint,
+    );
+    cabinRoof.position.set(0, 1.58, -0.22);
+    cabinRoof.castShadow = true;
+
+    const cabinCoreGlass = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.52, 1.62), carGlassMat);
+    cabinCoreGlass.position.set(0, 1.28, -0.22);
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.6, 0.1), carGlassMat);
+    windshield.position.set(0, 1.28, 0.72);
+    windshield.rotation.x = -0.68;
+
+    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.58, 0.1), carGlassMat);
+    rearGlass.position.set(0, 1.29, -1.16);
+    rearGlass.rotation.x = 0.68;
+
+    // A/B/C Pillars & Side Mirrors & Door Handles
+    [-0.86, 0.86].forEach((sx) => {
+      const bPillar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.56, 0.14), darkTrimMat);
+      bPillar.position.set(sx, 1.29, -0.22);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.13, 0.14), bumperDarkMat);
+      mirror.position.set(sx * 1.18, 1.06, 0.55);
+      const handleF = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.18), carChromeMat);
+      handleF.position.set(sx * 1.18, 0.86, 0.16);
+      const handleR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.18), carChromeMat);
+      handleR.position.set(sx * 1.18, 0.86, -0.66);
+      const flareF = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.82), bumperDarkMat);
+      flareF.position.set(sx * 1.16, 0.5, 1.3);
+      const flareR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.82), bumperDarkMat);
+      flareR.position.set(sx * 1.16, 0.5, -1.3);
+      bodyPivot.add(bPillar, mirror, handleF, handleR, flareF, flareR);
+    });
+
+    // Bumpers, Front Grille, Exhaust Tips & License Plates
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.26, 0.24), bumperDarkMat);
+    frontBumper.position.set(0, 0.36, 2.06);
+    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.26, 0.24), bumperDarkMat);
+    rearBumper.position.set(0, 0.36, -2.06);
+
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.26, 0.08), darkTrimMat);
+    grille.position.set(0, 0.68, 2.11);
+    const grilleTrim = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.05, 0.1), carChromeMat);
+    grilleTrim.position.set(0, 0.8, 2.11);
+
+    const plateTex = createLicensePlateTexture(`OB ${plateSeq++}`, anisotropy);
+    const plateMat = new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.4 });
+    const fPlate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.13, 0.04), plateMat);
+    fPlate.position.set(0, 0.38, 2.19);
+    const rPlate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.13, 0.04), plateMat);
+    rPlate.position.set(0, 0.62, -2.12);
+    rPlate.rotation.y = Math.PI;
+
+    [-0.58, 0.58].forEach((ex) => {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.2, 8), carChromeMat);
+      pipe.rotation.x = Math.PI / 2;
+      pipe.position.set(ex, 0.26, -2.16);
+      bodyPivot.add(pipe);
+    });
+
+    // Headlights, Indicators & Taillights
     const headLightMat = new THREE.MeshStandardMaterial({
       color: 0xfef9c3,
       emissive: 0xfef08a,
-      emissiveIntensity: 0.8,
+      emissiveIntensity: 0.72,
+      roughness: 0.12,
     });
     const tailLightMat = new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0xdc2626,
-      emissiveIntensity: 0.7,
+      color: 0xdc2626,
+      emissive: 0xb91c1c,
+      emissiveIntensity: 0.65,
+      roughness: 0.2,
     });
-    [-0.68, 0.68].forEach((lx) => {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.08), headLightMat);
+    [-0.7, 0.7].forEach((lx) => {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.17, 0.09), headLightMat);
       hl.position.set(lx, 0.72, 2.11);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.08), tailLightMat);
-      tl.position.set(lx, 0.74, -2.11);
-      bodyPivot.add(hl, tl);
+      const ind = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 0.09), amberLampMat);
+      ind.position.set(lx + (lx < 0 ? -0.2 : 0.2), 0.72, 2.09);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.09), tailLightMat);
+      tl.position.set(lx, 0.78, -2.11);
+      bodyPivot.add(hl, ind, tl);
     });
 
     if (isPolice) {
+      // Bullbar push bumper + Detailed Lightbar + Roof Antenna
+      const bullbar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.44, 0.16), darkTrimMat);
+      bullbar.position.set(0, 0.56, 2.22);
+      const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.07, 0.28), carChromeMat);
+      barBase.position.set(0, 1.68, -0.18);
       const barRed = new THREE.Mesh(
-        new THREE.BoxGeometry(0.45, 0.16, 0.25),
-        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.9 }),
+        new THREE.BoxGeometry(0.44, 0.14, 0.24),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.92 }),
       );
-      barRed.position.set(-0.28, 1.86, -0.15);
+      barRed.position.set(-0.34, 1.77, -0.18);
       const barBlue = new THREE.Mesh(
-        new THREE.BoxGeometry(0.45, 0.16, 0.25),
-        new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 0.9 }),
+        new THREE.BoxGeometry(0.44, 0.14, 0.24),
+        new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 0.92 }),
       );
-      barBlue.position.set(0.28, 1.86, -0.15);
-      bodyPivot.add(barRed, barBlue);
+      barBlue.position.set(0.34, 1.77, -0.18);
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.65, 6), darkTrimMat);
+      antenna.position.set(-0.5, 1.32, -1.65);
+      bodyPivot.add(bullbar, barBase, barRed, barBlue, antenna);
     }
 
     const wheels: THREE.Mesh[] = [];
-    const wheelGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.28, 12);
+    const wheelGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.28, 16);
     wheelGeo.rotateZ(Math.PI / 2);
+    const rimGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.295, 12);
+    rimGeo.rotateZ(Math.PI / 2);
+    const brakeGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.305, 10);
+    brakeGeo.rotateZ(Math.PI / 2);
+    const hubGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.32, 8);
+    hubGeo.rotateZ(Math.PI / 2);
     [
-      [-1.0, 1.3],
-      [1.0, 1.3],
-      [-1.0, -1.3],
-      [1.0, -1.3],
+      [-0.98, 1.3],
+      [0.98, 1.3],
+      [-0.98, -1.3],
+      [0.98, -1.3],
     ].forEach(([wx, wz]) => {
-      const w = new THREE.Mesh(wheelGeo, darkTrimMat);
+      const w = new THREE.Mesh(wheelGeo, carRubberMat);
       w.position.set(wx, 0.37, wz);
+      w.castShadow = true;
+      w.add(
+        new THREE.Mesh(rimGeo, carAlloyMat),
+        new THREE.Mesh(brakeGeo, carBrakeMat),
+        new THREE.Mesh(hubGeo, carChromeMat),
+      );
       car.add(w);
       wheels.push(w);
     });
 
-    bodyPivot.add(chassis, cabin, windshield);
+    bodyPivot.add(
+      lowerHull,
+      frontHood,
+      rearDeck,
+      cabinRoof,
+      cabinCoreGlass,
+      windshield,
+      rearGlass,
+      frontBumper,
+      rearBumper,
+      grille,
+      grilleTrim,
+      fPlate,
+      rPlate,
+    );
     return { car, bodyPivot, wheels };
   };
 
@@ -1970,15 +2546,15 @@ export function buildOakbridgeWorld(
     });
   };
   // Two Police Cruisers parked beside Oakbridge Polizei-Station
-  addParkedCar(-18.5, -17.0, 0.04, 0x1e3a8a, true);
-  addParkedCar(-18.5, -10.5, -0.04, 0x1e3a8a, true);
-  // Parked cars near Motel, West-Tankstelle, Süd-Tankstelle, Fisch Laden & Werkstatt
-  addParkedCar(2.0, -104.5, 0.08, 0xdc2626);
-  addParkedCar(22.0, -104.5, -0.1, 0x2563eb);
-  addParkedCar(-65.5, 10.4, 0.12, 0x16a34a);
-  addParkedCar(-35.2, 86.0, Math.PI / 2, 0xeab308);
-  addParkedCar(92.0, -39.0, 0.05, 0xf8fafc);
-  addParkedCar(111.0, 11.0, Math.PI / 2, 0x0ea5e9);
+  addParkedCar(-18.5, -17.0, 0.04, 0x0f1e3d, true);
+  addParkedCar(-18.5, -10.5, -0.04, 0x0f1e3d, true);
+  // Parked cars near Motel, West-Tankstelle, Süd-Tankstelle, Fisch Laden & Werkstatt (realistic metallic automotive finishes)
+  addParkedCar(2.0, -104.5, 0.08, 0x8f1d24);
+  addParkedCar(22.0, -104.5, -0.1, 0x1e3a6e);
+  addParkedCar(-65.5, 10.4, 0.12, 0x1d4d35);
+  addParkedCar(-35.2, 86.0, Math.PI / 2, 0xb47b1e);
+  addParkedCar(92.0, -39.0, 0.05, 0xd8dee6);
+  addParkedCar(111.0, 11.0, Math.PI / 2, 0x475569);
 
   const addTrafficCar = (
     id: string,
@@ -2031,8 +2607,8 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(44, -30),
     new THREE.Vector2(-54, -30),
   ];
-  addTrafficCar('car-1', 0xf97316, '#f97316', northLoop, 0, 5.4);
-  addTrafficCar('car-2', 0x0ea5e9, '#0ea5e9', northLoop, 2, 5.2);
+  addTrafficCar('car-1', 0xb45309, '#d97706', northLoop, 0, 5.4);
+  addTrafficCar('car-2', 0x334155, '#64748b', northLoop, 2, 5.2);
 
   // Loop 2: Stadtmitte Plaza Circuit around Polizei, Rathaus, Café 1 & Boutique
   const centerLoop = [
@@ -2041,8 +2617,8 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(30, 22),
     new THREE.Vector2(-24, 22),
   ];
-  addTrafficCar('car-3', 0x1e3a8a, '#3b82f6', centerLoop, 0, 5.1, true);
-  addTrafficCar('car-4', 0xa855f7, '#a855f7', centerLoop, 2, 5.0);
+  addTrafficCar('car-3', 0x0f1e3d, '#3b82f6', centerLoop, 0, 5.1, true);
+  addTrafficCar('car-4', 0x6b7280, '#9ca3af', centerLoop, 2, 5.0);
 
   // Loop 3: East Bridges -> Werkstatt & Fisch Laden Circuit
   const eastBridgeLoop = [
@@ -2051,8 +2627,8 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(82, 22),
     new THREE.Vector2(48, 22),
   ];
-  addTrafficCar('car-5', 0x10b981, '#10b981', eastBridgeLoop, 0, 5.5);
-  addTrafficCar('car-6', 0xef4444, '#ef4444', eastBridgeLoop, 2, 5.3);
+  addTrafficCar('car-5', 0x16533e, '#10b981', eastBridgeLoop, 0, 5.5);
+  addTrafficCar('car-6', 0x7f1d1d, '#ef4444', eastBridgeLoop, 2, 5.3);
 
   // Loop 4: Southern Peninsula Loop across West-South & Center-South Bridges
   const southPeninsulaLoop = [
@@ -2063,7 +2639,7 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(32, 94),
     new THREE.Vector2(-54, 94),
   ];
-  addTrafficCar('car-7', 0xeab308, '#eab308', southPeninsulaLoop, 0, 5.4);
+  addTrafficCar('car-7', 0xc29327, '#eab308', southPeninsulaLoop, 0, 5.4);
 
   // Loop 5: Süd-Halbinsel <-> Osthafen Connecting Road Circuit (clearing roundabout (84, 82))
   const southHarborConnectorLoop = [
@@ -2077,44 +2653,56 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(4.2, 38),
     new THREE.Vector2(4.2, 74),
   ];
-  addTrafficCar('car-8', 0xf43f5e, '#f43f5e', southHarborConnectorLoop, 1, 5.3);
+  addTrafficCar('car-8', 0x1e3a5f, '#38bdf8', southHarborConnectorLoop, 1, 5.3);
 
-  // Streetlamps
+  // Realistic Cobra-Head Streetlamps (Instanced Pole + Bracket Arm + Luminaire + Glowing Diffuser)
   const lampCoords: [number, number][] = [
     [-21, -33], [27, -33], [-21, 19], [27, 19],
     [-61, -33], [-61, 18], [-61, 76], [28, 91],
     [-28, 91], [79, -33], [79, 19], [79, 58],
     [-12, -91], [36, -91],
   ];
-  const poleGeo = new THREE.CylinderGeometry(0.1, 0.14, 4.5, 8);
-  poleGeo.translate(0, 2.25, 0);
-  const bulbGeo = new THREE.SphereGeometry(0.26, 8, 8);
-  bulbGeo.translate(0, 4.6, 0);
+  const poleGeo = new THREE.CylinderGeometry(0.08, 0.14, 4.7, 10);
+  poleGeo.translate(0, 2.35, 0);
+  const armGeo = new THREE.BoxGeometry(0.85, 0.09, 0.1);
+  armGeo.translate(0.38, 4.65, 0);
+  const headGeo = new THREE.BoxGeometry(0.55, 0.12, 0.24);
+  headGeo.translate(0.82, 4.64, 0);
+  const bulbGeo = new THREE.BoxGeometry(0.42, 0.06, 0.18);
+  bulbGeo.translate(0.82, 4.57, 0);
   const dummy = new THREE.Object3D();
   const poleInst = new THREE.InstancedMesh(poleGeo, darkTrimMat, lampCoords.length);
+  const armInst = new THREE.InstancedMesh(armGeo, darkTrimMat, lampCoords.length);
+  const headInst = new THREE.InstancedMesh(headGeo, darkTrimMat, lampCoords.length);
   const bulbInst = new THREE.InstancedMesh(
     bulbGeo,
     new THREE.MeshStandardMaterial({
       color: 0xfef3c7,
       emissive: 0xfde047,
-      emissiveIntensity: 0.7,
+      emissiveIntensity: 0.78,
     }),
     lampCoords.length,
   );
   lampCoords.forEach(([lx, lz], i) => {
     dummy.position.set(lx, 0, lz);
-    dummy.rotation.set(0, 0, 0);
+    dummy.rotation.set(0, lx < 0 ? 0 : Math.PI, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     poleInst.setMatrixAt(i, dummy.matrix);
+    armInst.setMatrixAt(i, dummy.matrix);
+    headInst.setMatrixAt(i, dummy.matrix);
     bulbInst.setMatrixAt(i, dummy.matrix);
     exclusionCircles.push({ x: lx, z: lz, radius: 1.8 });
   });
   poleInst.instanceMatrix.needsUpdate = true;
+  armInst.instanceMatrix.needsUpdate = true;
+  headInst.instanceMatrix.needsUpdate = true;
   bulbInst.instanceMatrix.needsUpdate = true;
   poleInst.computeBoundingSphere();
+  armInst.computeBoundingSphere();
+  headInst.computeBoundingSphere();
   bulbInst.computeBoundingSphere();
-  surfaceGroup.add(poleInst, bulbInst);
+  surfaceGroup.add(poleInst, armInst, headInst, bulbInst);
 
   // =========================================================================
   // SURFACE SEWER ENTRANCES (3 Flush Street Manholes directly on Asphalt Roads)
@@ -2523,16 +3111,23 @@ export function buildOakbridgeWorld(
   const allForestTrees = [...interiorTrees, ...outerTrees];
   const treeHash = new TreeSpatialHash(interiorTrees);
 
-  const trunkGeo = new THREE.CylinderGeometry(0.24, 0.34, 2.5, 5);
-  trunkGeo.translate(0, 1.25, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3d24, roughness: 0.9 });
-  const crownGeo = new THREE.ConeGeometry(1.18, 3.3, 6);
-  crownGeo.translate(0, 3.65, 0);
-  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
+  const trunkGeo = new THREE.CylinderGeometry(0.2, 0.34, 2.6, 7);
+  trunkGeo.translate(0, 1.3, 0);
+  const trunkMat = new THREE.MeshStandardMaterial({
+    map: createWoodTexture('#4a321e', anisotropy, 1, 2),
+    roughness: 0.94,
+  });
+  const lowerCrownGeo = new THREE.ConeGeometry(1.32, 2.35, 8);
+  lowerCrownGeo.translate(0, 2.95, 0);
+  const upperCrownGeo = new THREE.ConeGeometry(0.95, 2.3, 8);
+  upperCrownGeo.translate(0, 4.35, 0);
+  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
 
   const trunkInstances = new THREE.InstancedMesh(trunkGeo, trunkMat, allForestTrees.length);
-  const crownInstances = new THREE.InstancedMesh(crownGeo, crownMat, allForestTrees.length);
-  crownInstances.castShadow = false;
+  const lowerCrownInstances = new THREE.InstancedMesh(lowerCrownGeo, crownMat, allForestTrees.length);
+  const upperCrownInstances = new THREE.InstancedMesh(upperCrownGeo, crownMat, allForestTrees.length);
+  lowerCrownInstances.castShadow = false;
+  upperCrownInstances.castShadow = false;
 
   const cColor = new THREE.Color();
   for (let idx = 0; idx < allForestTrees.length; idx++) {
@@ -2542,16 +3137,22 @@ export function buildOakbridgeWorld(
     dummy.scale.set(t.scale, t.scale, t.scale);
     dummy.updateMatrix();
     trunkInstances.setMatrixAt(idx, dummy.matrix);
-    crownInstances.setMatrixAt(idx, dummy.matrix);
-    cColor.setHSL(0.28 + (t.tintIdx % 5) * 0.014, 0.46, 0.28 + (t.tintIdx % 4) * 0.038);
-    crownInstances.setColorAt(idx, cColor);
+    lowerCrownInstances.setMatrixAt(idx, dummy.matrix);
+    upperCrownInstances.setMatrixAt(idx, dummy.matrix);
+    cColor.setHSL(0.27 + (t.tintIdx % 5) * 0.015, 0.38, 0.21 + (t.tintIdx % 4) * 0.032);
+    lowerCrownInstances.setColorAt(idx, cColor);
+    cColor.setHSL(0.27 + (t.tintIdx % 5) * 0.015, 0.4, 0.25 + (t.tintIdx % 4) * 0.034);
+    upperCrownInstances.setColorAt(idx, cColor);
   }
   trunkInstances.instanceMatrix.needsUpdate = true;
-  crownInstances.instanceMatrix.needsUpdate = true;
-  if (crownInstances.instanceColor) crownInstances.instanceColor.needsUpdate = true;
+  lowerCrownInstances.instanceMatrix.needsUpdate = true;
+  upperCrownInstances.instanceMatrix.needsUpdate = true;
+  if (lowerCrownInstances.instanceColor) lowerCrownInstances.instanceColor.needsUpdate = true;
+  if (upperCrownInstances.instanceColor) upperCrownInstances.instanceColor.needsUpdate = true;
   trunkInstances.computeBoundingSphere();
-  crownInstances.computeBoundingSphere();
-  surfaceGroup.add(trunkInstances, crownInstances);
+  lowerCrownInstances.computeBoundingSphere();
+  upperCrownInstances.computeBoundingSphere();
+  surfaceGroup.add(trunkInstances, lowerCrownInstances, upperCrownInstances);
 
   // =========================================================================
   // UNDERGROUND KANALISATION & SCHWARZMARKT-HALLE (y = -14)
