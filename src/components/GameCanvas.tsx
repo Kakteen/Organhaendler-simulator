@@ -264,6 +264,8 @@ export function GameCanvas({
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
+    // Moderate IBL: subtle PBR reflections + ambient light, not mirror-like
+    scene.environmentIntensity = 0.7;
     pmremGenerator.dispose();
 
     const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x4b5344, 0.74);
@@ -434,9 +436,13 @@ export function GameCanvas({
         pl.intensity = 14 * lighting.neonIntensityMultiplier;
       }
 
-      // Wetness -> asphalt reflectivity (wet streets reflect neon)
-      const wetRoughness = THREE.MathUtils.lerp(0.84, 0.32, clock.wetness);
+      // Wetness -> asphalt reflectivity. Cap roughness so wet streets glisten
+      // (specular sheen) instead of becoming mirror-like.
+      const wetRoughness = THREE.MathUtils.lerp(0.84, 0.52, clock.wetness);
       asphaltMatRef.roughness = wetRoughness;
+      if (asphaltMatRef.envMapIntensity !== undefined) {
+        asphaltMatRef.envMapIntensity = 0.35 + clock.wetness * 0.45;
+      }
 
       return { isRaining: clock.isRaining, wetness: clock.wetness, timeOfDay: clock.timeOfDay };
     }
