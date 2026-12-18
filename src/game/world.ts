@@ -191,12 +191,20 @@ export interface BuiltWorld {
   groundHeightAt: (x: number, z: number, underground: boolean, vanInterior?: boolean) => number;
   staticInteractables: InteractablePoint[];
   skyDome: THREE.Mesh;
+  skyDomeMat: THREE.MeshBasicMaterial;
   surfaceGroup: THREE.Group;
   undergroundGroup: THREE.Group;
   vanInteriorGroup: THREE.Group;
   dynamicLightSources: DynamicPointLightSource[];
   asphaltMat: THREE.MeshStandardMaterial;
+  sidewalkMat: THREE.MeshStandardMaterial;
+  cobbleMat: THREE.MeshStandardMaterial;
+  windowGlassMat: THREE.MeshStandardMaterial;
+  warmWindowMat: THREE.MeshStandardMaterial;
+  lampBulbMat: THREE.MeshStandardMaterial;
   lampBulbInst: THREE.InstancedMesh;
+  puddleInst: THREE.InstancedMesh | null;
+  puddleMat: THREE.MeshStandardMaterial;
 }
 
 /**
@@ -850,6 +858,7 @@ export function buildOakbridgeWorld(
   const roadDashMatrices: THREE.Matrix4[] = [];
   const edgeLineMatrices: THREE.Matrix4[] = [];
   const crosswalkMatrices: THREE.Matrix4[] = [];
+  const puddleMatrices: THREE.Matrix4[] = [];
   const markDummy = new THREE.Object3D();
 
   const addRoadSegment = (
@@ -913,6 +922,23 @@ export function buildOakbridgeWorld(
           markDummy.updateMatrix();
           edgeLineMatrices.push(markDummy.matrix.clone());
         }
+        // Subtle deterministic reflective puddles spaced cleanly along paved avenues
+        const puddleCount = Math.floor(len / 24);
+        for (let pi = 0; pi < puddleCount; pi++) {
+          const offset = -len / 2 + 11 + pi * 24;
+          const seed = Math.abs(Math.sin((cx + pi * 17.3) * 0.41 + (cz + pi * 11.7) * 0.29));
+          const laneSign = pi % 2 === 0 ? 1 : -1;
+          const laneOffset = laneSign * (width * 0.19 + seed * 0.55);
+          markDummy.position.set(
+            vertical ? cx + laneOffset : cx + offset,
+            0.1,
+            vertical ? cz + offset : cz + laneOffset,
+          );
+          markDummy.rotation.set(0, seed * Math.PI, 0);
+          markDummy.scale.set(1.45 + seed * 1.15, 1, 0.95 + (1 - seed) * 0.75);
+          markDummy.updateMatrix();
+          puddleMatrices.push(markDummy.matrix.clone());
+        }
         markDummy.scale.set(1, 1, 1);
       }
     } else {
@@ -961,6 +987,32 @@ export function buildOakbridgeWorld(
     edgeInst.instanceMatrix.needsUpdate = true;
     edgeInst.computeBoundingSphere();
     surfaceGroup.add(edgeInst);
+  }
+
+  const puddleMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.04,
+    metalness: 0.72,
+    envMapIntensity: 1.75,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  let puddleInst: THREE.InstancedMesh | null = null;
+  if (puddleMatrices.length > 0) {
+    const puddleGeo = new THREE.CircleGeometry(1, 12);
+    puddleGeo.rotateX(-Math.PI / 2);
+    puddleInst = new THREE.InstancedMesh(puddleGeo, puddleMat, puddleMatrices.length);
+    for (let i = 0; i < puddleMatrices.length; i++) {
+      puddleInst.setMatrixAt(i, puddleMatrices[i]);
+    }
+    puddleInst.instanceMatrix.needsUpdate = true;
+    puddleInst.computeBoundingSphere();
+    puddleInst.visible = false;
+    surfaceGroup.add(puddleInst);
   }
 
   // Two Road Roundabouts (Matching Map)
@@ -3630,13 +3682,14 @@ export function buildOakbridgeWorld(
   const poleInst = new THREE.InstancedMesh(poleGeo, darkTrimMat, lampCoords.length);
   const armInst = new THREE.InstancedMesh(armGeo, darkTrimMat, lampCoords.length);
   const headInst = new THREE.InstancedMesh(headGeo, darkTrimMat, lampCoords.length);
+  const lampBulbMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xfde047,
+    emissiveIntensity: 0.15,
+  });
   const bulbInst = new THREE.InstancedMesh(
     bulbGeo,
-    new THREE.MeshStandardMaterial({
-      color: 0xfef3c7,
-      emissive: 0xfde047,
-      emissiveIntensity: 0.78,
-    }),
+    lampBulbMat,
     lampCoords.length,
   );
   lampCoords.forEach(([lx, lz], i) => {
@@ -5287,11 +5340,19 @@ export function buildOakbridgeWorld(
     groundHeightAt,
     staticInteractables,
     skyDome,
+    skyDomeMat: skyDome.material as THREE.MeshBasicMaterial,
     surfaceGroup,
     undergroundGroup,
     vanInteriorGroup,
     dynamicLightSources,
     asphaltMat,
+    sidewalkMat,
+    cobbleMat,
+    windowGlassMat,
+    warmWindowMat,
+    lampBulbMat,
     lampBulbInst: bulbInst,
+    puddleInst,
+    puddleMat,
   };
 }

@@ -64,7 +64,11 @@ import {
 import { soundEngine } from '../game/audio';
 import {
   createInitialClockState,
+  getLightingForClock,
+  RainParticleSystem,
+  stepAutoWeather,
   stepWorldClock,
+  TIME_PRESET_MINUTES,
 } from '../game/weather';
 import {
   type DeviceEnvironmentInfo,
@@ -92,6 +96,7 @@ interface GameCanvasProps {
   hasTableNpc: boolean;
   tableSeveredLimbs: SeveredLimbMap | null;
   consumableTrigger: { seq: number; item: ConsumableItem } | null;
+  timePresetTrigger?: { seq: number; minutes: number } | null;
   customization?: CharacterCustomization;
   business?: BusinessState;
   onOpenOrganBuyer: () => void;
@@ -136,6 +141,7 @@ export function GameCanvas({
   hasTableNpc,
   tableSeveredLimbs,
   consumableTrigger,
+  timePresetTrigger = null,
   customization,
   business,
   onOpenOrganBuyer,
@@ -167,6 +173,7 @@ export function GameCanvas({
   const tableSeveredLimbsRef = useRef<SeveredLimbMap | null>(tableSeveredLimbs);
   tableSeveredLimbsRef.current = tableSeveredLimbs;
   const pendingConsumableRef = useRef<ConsumableItem | null>(null);
+  const pendingTimePresetRef = useRef<number | null>(null);
   const customizationRef = useRef<CharacterCustomization | undefined>(customization);
   customizationRef.current = customization;
   const businessRef = useRef<BusinessState | undefined>(business);
@@ -177,6 +184,12 @@ export function GameCanvas({
       pendingConsumableRef.current = consumableTrigger.item;
     }
   }, [consumableTrigger]);
+
+  useEffect(() => {
+    if (timePresetTrigger) {
+      pendingTimePresetRef.current = timePresetTrigger.minutes;
+    }
+  }, [timePresetTrigger]);
 
   const onOpenOrganBuyerRef = useRef(onOpenOrganBuyer);
   onOpenOrganBuyerRef.current = onOpenOrganBuyer;
@@ -332,6 +345,18 @@ export function GameCanvas({
     let lastPoolX = Infinity;
     let lastPoolZ = Infinity;
     let lastPoolLimit = -1;
+    let lastPoolNight = false;
+
+    // Lightweight 1-draw-call rain streak system + driving headlight spotlight
+    const rainSystem = new RainParticleSystem(900);
+    rainSystem.setParticleBudget(activeProfile.rainParticles);
+    scene.add(rainSystem.mesh);
+
+    const drivingHeadlight = new THREE.SpotLight(0xfef3c7, 36, 38, Math.PI * 0.24, 0.52, 1.25);
+    drivingHeadlight.position.set(0, 1.0, 2.35);
+    drivingHeadlight.target.position.set(0, -0.2, 15.0);
+    drivingHeadlight.visible = false;
+    world.playerVan.mesh.add(drivingHeadlight, drivingHeadlight.target);
 
     // Nighttime lighting accents for the Title Screen (dark street + Black Van headlights)
     const titleNightGroup = new THREE.Group();
@@ -464,7 +489,8 @@ export function GameCanvas({
     let stepTimer = 0;
     let toastText: string | null = null;
     let toastTimer = 0;
-    let lastHudEmit = 0;
+    let lastHudEmit = -1;
+    let clockHudDirty = false;
     let speedBuffTimer = 0;
     let speedBuffMult = 1.0;
     let speedBuffName = '';
@@ -477,12 +503,93 @@ export function GameCanvas({
     let vanBumpSoundCooldown = 0;
     let crashSoundCooldown = 0;
     let bodyImpactSoundCooldown = 0;
+    const worldClock = createInitialClockState();
+    const urlParams = new URLSearchParams(window.location.search);
+    const weatherParam = urlParams.get('weather');
+    const hasUrlWeather =
+      weatherParam === 'clear' ||
+      weatherParam === 'cloudy' ||
+      weatherParam === 'rain' ||
+      weatherParam === 'heavy_rain' ||
+      weatherParam === 'fog' ||
+      weatherParam === 'storm';
+    if (hasUrlWeather && weatherParam) {
+      worldClock.weather = weatherParam;
+      worldClock.isRaining =
+        weatherParam === 'rain' || weatherParam === 'heavy_rain' || weatherParam === 'storm';
+      worldClock.wetness = worldClock.isRaining ? 0.85 : weatherParam === 'fog' ? 0.28 : 0;
+    }
+    let urlWeatherLock = hasUrlWeather;
+    let prevSettingsWeatherMode = settingsRef.current.weatherMode;
+    let wasEverPaused = false;
+    const timeParam = urlParams.get('time');
+    if (timeParam === 'sunrise') worldClock.timeMinutes = TIME_PRESET_MINUTES.sunrise;
+    else if (timeParam === 'day') worldClock.timeMinutes = TIME_PRESET_MINUTES.day;
+    else if (timeParam === 'sunset') worldClock.timeMinutes = TIME_PRESET_MINUTES.sunset;
+    else if (timeParam === 'night') worldClock.timeMinutes = TIME_PRESET_MINUTES.night;
+    const autoWeatherState = { weather: worldClock.weather, changeTimerSec: 95 };
+    let lightningTimer = 0;
+
     let prevPlayerX = playerX;
     let prevPlayerZ = playerZ;
 
     const showToast = (msg: string) => {
       toastText = msg;
       toastTimer = 3.2;
+    };
+
+    const applySurfaceWeatherVisuals = (
+      lighting: ReturnType<typeof getLightingForClock>,
+      wetness: number,
+      isNightSurface: boolean,
+    ) => {
+      surfaceSkyColor.copy(lighting.backgroundColor);
+      if (scene.background instanceof THREE.Color) {
+        scene.background.copy(lighting.backgroundColor);
+      } else {
+        scene.background = lighting.backgroundColor.clone();
+      }
+      surfaceFog.color.copy(lighting.fogColor);
+      surfaceFog.density = lighting.fogDensity;
+      scene.fog = surfaceFog;
+      world.skyDomeMat.color.copy(lighting.skyDomeColor);
+      sunLight.color.copy(lighting.sunColor);
+      sunLight.intensity = lighting.sunIntensity;
+      hemiLight.color.copy(lighting.hemiSkyColor);
+      hemiLight.groundColor.copy(lighting.hemiGroundColor);
+      hemiLight.intensity = lighting.hemiIntensity;
+      rimLight.intensity = lighting.rimIntensity;
+      renderer.toneMappingExposure = lighting.exposure;
+
+      const envWeatherScale =
+        worldClock.weather === 'storm'
+          ? 0.72
+          : worldClock.weather === 'heavy_rain'
+            ? 0.8
+            : worldClock.weather === 'rain'
+              ? 0.88
+              : 1.0;
+      const lightningEnvBoost = lightningTimer > 0 ? 0.55 : 0;
+      scene.environmentIntensity =
+        THREE.MathUtils.lerp(0.84, 0.08, lighting.nightFactor) * envWeatherScale +
+        lightningEnvBoost;
+
+      world.lampBulbMat.emissiveIntensity = isNightSurface ? 2.1 : 0.14;
+      world.warmWindowMat.emissiveIntensity = THREE.MathUtils.lerp(0.14, 0.96, lighting.nightFactor);
+      world.windowGlassMat.emissiveIntensity = THREE.MathUtils.lerp(0.03, 0.09, lighting.nightFactor);
+
+      world.asphaltMat.roughness = THREE.MathUtils.lerp(0.9, 0.14, wetness);
+      world.asphaltMat.metalness = THREE.MathUtils.lerp(0.02, 0.34, wetness);
+      world.asphaltMat.envMapIntensity = THREE.MathUtils.lerp(0.4, 1.75, wetness);
+      const asphaltShade = 1.0 - wetness * 0.24;
+      world.asphaltMat.color.setRGB(asphaltShade, asphaltShade, asphaltShade);
+      world.sidewalkMat.roughness = THREE.MathUtils.lerp(0.86, 0.36, wetness);
+      world.cobbleMat.roughness = THREE.MathUtils.lerp(0.86, 0.26, wetness);
+
+      if (world.puddleInst) {
+        world.puddleInst.visible = wetness > 0.06;
+        world.puddleMat.opacity = Math.min(0.48, wetness * 0.48);
+      }
     };
 
     const setEnvironmentLayer = (layer: 'surface' | 'underground' | 'van_interior') => {
@@ -496,24 +603,25 @@ export function GameCanvas({
       if (layer === 'underground') {
         scene.background = sewerBgColor.clone();
         scene.fog = sewerFog;
+        scene.environmentIntensity = 0.14;
         world.skyDome.visible = false;
         sunLight.intensity = 0.1;
         hemiLight.intensity = 0.35;
         rimLight.intensity = 0.08;
+        rainSystem.mesh.visible = false;
       } else if (layer === 'van_interior') {
         scene.background = vanBgColor.clone();
         scene.fog = null;
+        scene.environmentIntensity = 0.22;
         world.skyDome.visible = false;
         sunLight.intensity = 0.05;
         hemiLight.intensity = 0.45;
         rimLight.intensity = 0.05;
+        rainSystem.mesh.visible = false;
       } else {
-        scene.background = surfaceSkyColor.clone();
-        scene.fog = surfaceFog;
         world.skyDome.visible = true;
-        sunLight.intensity = 1.54;
-        hemiLight.intensity = 0.72;
-        rimLight.intensity = 0.36;
+        const lighting = getLightingForClock(worldClock, lightningTimer);
+        applySurfaceWeatherVisuals(lighting, worldClock.wetness, lighting.streetLampsOn);
       }
     };
 
@@ -898,6 +1006,7 @@ export function GameCanvas({
         sunLight.shadow.camera.top = sd;
         sunLight.shadow.camera.bottom = -sd;
         sunLight.shadow.camera.updateProjectionMatrix();
+        rainSystem.setParticleBudget(activeProfile.rainParticles);
         lastPoolLimit = -1;
       }
 
@@ -906,17 +1015,30 @@ export function GameCanvas({
           wasTitleMode = true;
           soundEngine.updateVehicleAudio(false, 0, 0, false);
           soundEngine.updateAmbientAudio(false, false, false);
+          soundEngine.updateWeatherAudio(false, 0, false, true);
           scene.background = nightSkyColor.clone();
           scene.fog = nightFog;
+          scene.environmentIntensity = 0.1;
           world.skyDome.visible = false;
           sunLight.color.setHex(0x93c5fd);
           sunLight.intensity = 0.42;
           sunLight.position.set(-40, 55, -60);
           sunLight.target.position.set(2, 0, -24);
           sunLight.target.updateMatrixWorld();
+          hemiLight.color.setHex(0x1e293b);
+          hemiLight.groundColor.setHex(0x090d16);
           hemiLight.intensity = 0.36;
           rimLight.intensity = 0.56;
           renderer.toneMappingExposure = 1.04;
+          world.lampBulbMat.emissiveIntensity = 1.65;
+          world.windowGlassMat.emissiveIntensity = 0.05;
+          world.warmWindowMat.emissiveIntensity = 0.55;
+          world.asphaltMat.roughness = 0.9;
+          world.asphaltMat.metalness = 0.02;
+          world.asphaltMat.color.setRGB(1, 1, 1);
+          if (world.puddleInst) world.puddleInst.visible = false;
+          rainSystem.mesh.visible = false;
+          drivingHeadlight.visible = false;
           titleNightGroup.visible = true;
           agent47.root.visible = false;
           for (let i = 0; i < surfaceLightPool.length; i++) {
@@ -955,13 +1077,99 @@ export function GameCanvas({
         world.playerVan.mesh.rotation.y = Math.PI * 0.45;
         vanPhys.chassisY = spawnY;
         setVanHeadlights(false);
-        sunLight.color.setHex(0xfff6e5);
-        renderer.toneMappingExposure = 1.0;
         setEnvironmentLayer('surface');
         agent47.root.visible = true;
         cameraSnapped = false;
         lastPoolLimit = -1;
       }
+
+      // Sync World Clock & Dynamic Weather (honors Settings overrides even while paused)
+      if (pausedRef.current) {
+        wasEverPaused = true;
+      }
+      if (curSettings.weatherMode !== prevSettingsWeatherMode) {
+        prevSettingsWeatherMode = curSettings.weatherMode;
+        urlWeatherLock = false;
+      }
+      if (pendingTimePresetRef.current !== null) {
+        worldClock.timeMinutes = pendingTimePresetRef.current;
+        pendingTimePresetRef.current = null;
+        stepWorldClock(worldClock, 0);
+        clockHudDirty = true;
+      }
+      worldClock.timeScale = curSettings.timeScale;
+      if (!urlWeatherLock || wasEverPaused) {
+        if (curSettings.weatherMode !== 'auto') {
+          if (worldClock.weather !== curSettings.weatherMode) {
+            worldClock.weather = curSettings.weatherMode;
+            autoWeatherState.weather = curSettings.weatherMode;
+            worldClock.isRaining =
+              curSettings.weatherMode === 'rain' ||
+              curSettings.weatherMode === 'heavy_rain' ||
+              curSettings.weatherMode === 'storm';
+            if (pausedRef.current) {
+              worldClock.wetness = worldClock.isRaining
+                ? curSettings.weatherMode === 'rain'
+                  ? 0.78
+                  : 1.0
+                : curSettings.weatherMode === 'fog'
+                  ? 0.28
+                  : 0;
+            }
+            clockHudDirty = true;
+          }
+        } else if (!pausedRef.current) {
+          if (stepAutoWeather(autoWeatherState, worldClock.timeOfDay, dt)) {
+            worldClock.weather = autoWeatherState.weather;
+          }
+        }
+      }
+      if (!pausedRef.current) {
+        const { lightningFlash, thunderTrigger } = stepWorldClock(worldClock, dt);
+        if (lightningFlash) {
+          lightningTimer = 0.24;
+        }
+        if (thunderTrigger && !curSettings.muted && !isUnderground && !inVanInterior) {
+          soundEngine.playThunder();
+        }
+      } else {
+        stepWorldClock(worldClock, 0);
+      }
+      if (lightningTimer > 0) {
+        lightningTimer = Math.max(0, lightningTimer - dt);
+      }
+
+      const activeLighting = getLightingForClock(worldClock, lightningTimer);
+      if (!isUnderground && !inVanInterior) {
+        applySurfaceWeatherVisuals(activeLighting, worldClock.wetness, activeLighting.streetLampsOn);
+        const headlightsActive =
+          inVehicle ||
+          activeLighting.streetLampsOn ||
+          worldClock.weather === 'fog' ||
+          worldClock.weather === 'storm';
+        setVanHeadlights(headlightsActive);
+        const vanNearPlayer =
+          !vanUnderground &&
+          Math.hypot(playerX - world.playerVan.x, playerZ - world.playerVan.z) < 42;
+        drivingHeadlight.visible =
+          headlightsActive && (inVehicle || (activeLighting.streetLampsOn && vanNearPlayer));
+      } else {
+        setVanHeadlights(false);
+        drivingHeadlight.visible = false;
+      }
+
+      const rainIntensity =
+        worldClock.weather === 'storm' || worldClock.weather === 'heavy_rain'
+          ? 1.0
+          : worldClock.weather === 'rain'
+            ? 0.68
+            : 0;
+      soundEngine.updateWeatherAudio(
+        worldClock.isRaining,
+        rainIntensity > 0 ? Math.max(worldClock.wetness, rainIntensity) : 0,
+        isUnderground || inVanInterior,
+        pausedRef.current,
+      );
 
       const inp = inputRef.current;
       const kb = curSettings.keyBindings;
@@ -976,15 +1184,21 @@ export function GameCanvas({
         }
       } else {
         const moveSq = (playerX - lastPoolX) * (playerX - lastPoolX) + (playerZ - lastPoolZ) * (playerZ - lastPoolZ);
-        if (moveSq > 0.5625 || lastPoolLimit !== activeProfile.maxPointLights) {
+        const isNightSurface = activeLighting.streetLampsOn;
+        if (
+          moveSq > 0.5625 ||
+          lastPoolLimit !== activeProfile.maxPointLights ||
+          lastPoolNight !== isNightSurface
+        ) {
           lastPoolX = playerX;
           lastPoolZ = playerZ;
           lastPoolLimit = activeProfile.maxPointLights;
+          lastPoolNight = isNightSurface;
           const count = selectNearestPointLightIndices(
             world.dynamicLightSources,
             playerX,
             playerZ,
-            false,
+            isNightSurface,
             activeProfile.maxPointLights,
             _selectedLightIndices,
             _selectedLightDists,
@@ -994,7 +1208,7 @@ export function GameCanvas({
             if (i < count) {
               const src = world.dynamicLightSources[_selectedLightIndices[i]];
               pl.color.setHex(src.color);
-              pl.intensity = src.dayIntensity;
+              pl.intensity = isNightSurface ? src.nightIntensity : src.dayIntensity;
               pl.distance = src.distance;
               pl.decay = src.decay;
               pl.position.set(src.x, src.y, src.z);
@@ -1173,6 +1387,19 @@ export function GameCanvas({
       if (pausedRef.current) {
         soundEngine.updateVehicleAudio(false, 0, 0, true);
         soundEngine.updateAmbientAudio(false, isUnderground, true);
+        if (!inVanInterior) {
+          sunLight.position.set(
+            playerX + activeLighting.sunPosition.x * 0.55,
+            activeLighting.sunPosition.y,
+            playerZ + activeLighting.sunPosition.z * 0.55,
+          );
+          sunLight.target.position.set(playerX, 0, playerZ);
+          sunLight.target.updateMatrixWorld();
+        }
+        if (clockHudDirty) {
+          clockHudDirty = false;
+          lastHudEmit = -1;
+        }
       } else {
         soundEngine.updateAmbientAudio(true, isUnderground && !inVanInterior, false);
         let kbX = 0;
@@ -2950,7 +3177,11 @@ export function GameCanvas({
         }
 
         if (!inVanInterior) {
-          sunLight.position.set(playerX + 44, 72, playerZ + 38);
+          sunLight.position.set(
+            playerX + activeLighting.sunPosition.x * 0.55,
+            activeLighting.sunPosition.y,
+            playerZ + activeLighting.sunPosition.z * 0.55,
+          );
           sunLight.target.position.set(playerX, 0, playerZ);
           sunLight.target.updateMatrixWorld();
           if (world.waterTextures[0]) {
@@ -2961,7 +3192,8 @@ export function GameCanvas({
           }
         }
 
-        if (elapsed - lastHudEmit > activeProfile.hudUpdateIntervalSec) {
+        if (clockHudDirty || elapsed - lastHudEmit > activeProfile.hudUpdateIntervalSec) {
+          clockHudDirty = false;
           lastHudEmit = elapsed;
           const vanInAutoShop = isVanInAutoShopBay(van.x, van.z, vanUnderground);
           onHudRef.current({
@@ -3058,6 +3290,7 @@ export function GameCanvas({
               color: c.colorHex,
             })),
             toastMessage: toastText,
+            clock: { ...worldClock },
           });
         }
       }
@@ -3145,6 +3378,13 @@ export function GameCanvas({
         world.skyDome.position.set(camera.position.x, 0, camera.position.z);
       }
 
+      rainSystem.update(
+        camera.position,
+        worldClock.isRaining && !isUnderground && !inVanInterior,
+        rainIntensity,
+        pausedRef.current ? 0 : dt,
+      );
+
       renderer.render(scene, camera);
 
       if (isSoftwareGl) {
@@ -3177,6 +3417,8 @@ export function GameCanvas({
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
 
+      soundEngine.updateWeatherAudio(false, 0, false, true);
+      rainSystem.dispose();
       envTex.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {

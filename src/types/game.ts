@@ -128,9 +128,13 @@ export interface TrafficCarState {
   color: string;
 }
 
+export type WeatherMode = 'auto' | WeatherType;
+
 export interface ControlSettings {
   touchMode: 'auto' | 'on' | 'off';
   graphicsQuality: GraphicsQualityChoice;
+  weatherMode: WeatherMode;
+  timeScale: number;
   cameraSensitivity: number;
   autoFollowCamera: boolean;
   autoAim: boolean;

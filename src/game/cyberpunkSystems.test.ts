@@ -4,7 +4,10 @@ import {
   calculateWetness,
   createInitialClockState,
   formatClockTime,
+  getLightingForClock,
   getTimeOfDay,
+  getWeatherVisibilityFactor,
+  stepAutoWeather,
   stepWorldClock,
 } from './weather';
 import {
@@ -29,7 +32,7 @@ import {
 } from './missions';
 import { OrganItem } from '../types/game';
 
-test('weather and 24h clock: time transitions and rain wetness accumulation', () => {
+test('weather and 24h clock: time transitions, lighting curves, auto weather, and rain wetness', () => {
   assert.equal(formatClockTime(0), '00:00');
   assert.equal(formatClockTime(390), '06:30');
   assert.equal(formatClockTime(1305), '21:45');
@@ -50,9 +53,32 @@ test('weather and 24h clock: time transitions and rain wetness accumulation', ()
   assert.ok(dry1 < 0.8, 'Wetness should evaporate when clear');
 
   const clock = createInitialClockState();
+  assert.equal(clock.weather, 'clear');
+  assert.equal(clock.timeOfDay, 'afternoon');
   const prevMin = clock.timeMinutes;
   stepWorldClock(clock, 5.0);
   assert.ok(clock.timeMinutes > prevMin, 'Clock minutes should advance with dt');
+
+  // Day vs night lighting & streetlamp behavior
+  const dayLight = getLightingForClock({ ...clock, timeMinutes: 840, timeOfDay: 'afternoon', weather: 'clear' });
+  const nightLight = getLightingForClock({ ...clock, timeMinutes: 1350, timeOfDay: 'night', weather: 'clear' });
+  assert.equal(dayLight.streetLampsOn, false);
+  assert.equal(nightLight.streetLampsOn, true);
+  assert.ok(dayLight.sunIntensity > nightLight.sunIntensity);
+
+  // Storm lightning boosts sun intensity transiently
+  const stormFlash = getLightingForClock({ ...clock, timeMinutes: 1350, timeOfDay: 'night', weather: 'storm' }, 0.14);
+  assert.ok(stormFlash.sunIntensity > nightLight.sunIntensity * 3);
+
+  // Auto weather transitions cleanly when timer expires
+  const autoState = { weather: 'clear' as const, changeTimerSec: 0.5 };
+  assert.equal(stepAutoWeather(autoState, 'afternoon', 0.2, 0.5), false);
+  assert.equal(stepAutoWeather(autoState, 'afternoon', 0.5, 0.5), true);
+  assert.equal(autoState.weather, 'cloudy');
+
+  // Fog & night reduce visibility factor
+  assert.equal(getWeatherVisibilityFactor({ weather: 'clear', timeOfDay: 'afternoon' }), 1);
+  assert.ok(getWeatherVisibilityFactor({ weather: 'fog', timeOfDay: 'night' }) < 0.6);
 });
 
 test('stealth & disguise system: trespassing detection and suspicion mechanics', () => {

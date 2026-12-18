@@ -25,6 +25,7 @@ export interface ResolvedGraphicsProfile {
   maxAnisotropy: number;
   maxTextureSize: number;
   terrainSegments: number;
+  rainParticles: number;
   hudUpdateIntervalSec: number;
 }
 
@@ -96,6 +97,7 @@ export function resolveGraphicsProfile(
       maxAnisotropy: 1,
       maxTextureSize: 256,
       terrainSegments: 80,
+      rainParticles: 240,
       hudUpdateIntervalSec: 0.14,
     };
   }
@@ -116,6 +118,7 @@ export function resolveGraphicsProfile(
       maxAnisotropy: 2,
       maxTextureSize: 256,
       terrainSegments: 92,
+      rainParticles: 480,
       hudUpdateIntervalSec: 0.1,
     };
   }
@@ -134,6 +137,7 @@ export function resolveGraphicsProfile(
     maxAnisotropy: 8,
     maxTextureSize: 512,
     terrainSegments: 104,
+    rainParticles: 900,
     hudUpdateIntervalSec: 0.07,
   };
 }

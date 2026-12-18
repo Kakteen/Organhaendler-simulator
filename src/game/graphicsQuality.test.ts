@@ -27,6 +27,7 @@ test('detects iPadOS Safari reporting Macintosh UA via coarse pointer and touch 
   assert.equal(profile.shadowType, 'pcf');
   assert.equal(profile.maxTextureSize, 256);
   assert.equal(profile.maxPointLights, 2);
+  assert.equal(profile.rainParticles, 480);
 });
 
 test('low-memory mobile devices auto-select low preset with shadows disabled', () => {
@@ -47,6 +48,7 @@ test('low-memory mobile devices auto-select low preset with shadows disabled', (
   assert.equal(lowPhone.pixelRatio, 1);
   assert.equal(lowPhone.maxPointLights, 1);
   assert.equal(lowPhone.terrainSegments, 80);
+  assert.equal(lowPhone.rainParticles, 240);
 });
 
 test('desktop browsers auto-select high preset and keep explicit overrides working', () => {
@@ -65,6 +67,7 @@ test('desktop browsers auto-select high preset and keep explicit overrides worki
   assert.equal(autoDesktop.pixelRatio, 1.5);
   assert.equal(autoDesktop.maxTextureSize, 512);
   assert.equal(autoDesktop.maxPointLights, 4);
+  assert.equal(autoDesktop.rainParticles, 900);
 
   const forcedLow = resolveGraphicsProfile('low', desktopEnv, false, 2);
   assert.equal(forcedLow.preset, 'low');
@@ -82,6 +85,7 @@ test('software WebGL scales only rendering cost without altering scene/geometry 
   assert.equal(sw.shadowsEnabled, false);
   assert.equal(sw.terrainSegments, hw.terrainSegments);
   assert.equal(sw.maxTextureSize, hw.maxTextureSize);
+  assert.equal(sw.rainParticles, hw.rainParticles);
 });
 
 test('selectNearestPointLightIndices picks closest active lights within budget', () => {

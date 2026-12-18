@@ -21,6 +21,7 @@ import {
   getPreviousRequiredWeapon,
 } from './game/worldData';
 import { soundEngine } from './game/audio';
+import { createInitialClockState } from './game/weather';
 import {
   AutoShopUpgradeItem,
   ConsumableItem,
@@ -50,6 +51,8 @@ const DEFAULT_SAVE: SavedProgress = {
 const DEFAULT_SETTINGS: ControlSettings = {
   touchMode: 'auto',
   graphicsQuality: 'auto',
+  weatherMode: 'auto',
+  timeScale: 1.0,
   cameraSensitivity: 1.0,
   autoFollowCamera: true,
   autoAim: true,
@@ -119,9 +122,25 @@ function loadSettings(): ControlSettings {
       p.graphicsQuality === 'auto'
         ? p.graphicsQuality
         : 'auto';
+    const weatherMode =
+      p.weatherMode === 'auto' ||
+      p.weatherMode === 'clear' ||
+      p.weatherMode === 'cloudy' ||
+      p.weatherMode === 'rain' ||
+      p.weatherMode === 'heavy_rain' ||
+      p.weatherMode === 'fog' ||
+      p.weatherMode === 'storm'
+        ? p.weatherMode
+        : 'auto';
+    const timeScale =
+      typeof p.timeScale === 'number' && Number.isFinite(p.timeScale) && p.timeScale >= 0 && p.timeScale <= 20
+        ? p.timeScale
+        : 1.0;
     return {
       touchMode: p.touchMode === 'on' || p.touchMode === 'off' ? p.touchMode : 'auto',
       graphicsQuality,
+      weatherMode,
+      timeScale,
       cameraSensitivity:
         typeof p.cameraSensitivity === 'number' ? p.cameraSensitivity : 1.0,
       autoFollowCamera:
@@ -162,6 +181,10 @@ export default function App() {
   const [consumableTrigger, setConsumableTrigger] = useState<{
     seq: number;
     item: ConsumableItem;
+  } | null>(null);
+  const [timePresetTrigger, setTimePresetTrigger] = useState<{
+    seq: number;
+    minutes: number;
   } | null>(null);
   const [tableNpc, setTableNpc] = useState<{
     name: string;
@@ -234,6 +257,7 @@ export default function App() {
     patrols: [],
     trafficCars: [],
     toastMessage: null,
+    clock: createInitialClockState(),
   });
 
   useEffect(() => {
@@ -631,6 +655,7 @@ export default function App() {
         hasTableNpc={Boolean(tableNpc)}
         tableSeveredLimbs={tableNpc?.severedLimbs ?? null}
         consumableTrigger={consumableTrigger}
+        timePresetTrigger={timePresetTrigger}
         onOpenOrganBuyer={() => setOrganBuyerOpen(true)}
         onOpenWeaponDealer={() => setWeaponDealerOpen(true)}
         onOpenGasShop={(_shopId, shopLabel) =>
@@ -691,6 +716,9 @@ export default function App() {
           onBuyAutoShopUpgrade={handleBuyAutoShopUpgrade}
           onConsumeItem={handleConsumeItem}
           onToggleAim={handleToggleAim}
+          onSelectTimePreset={(minutes) =>
+            setTimePresetTrigger((cur) => ({ seq: (cur?.seq ?? 0) + 1, minutes }))
+          }
           onResetSave={handleResetSave}
         />
       )}

@@ -3,6 +3,10 @@ import {
   BriefcaseMedical,
   Car,
   Check,
+  Cloud,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
   Crosshair,
   Focus,
   Hammer,
@@ -11,9 +15,13 @@ import {
   Lock,
   Map,
   MapPin,
+  Moon,
   RotateCcw,
   Settings,
   ShoppingBag,
+  Sun,
+  Sunrise,
+  Sunset,
   Swords,
   Target,
   Volume2,
@@ -29,6 +37,7 @@ import {
   KeyAction,
   OrganItem,
   WeaponItem,
+  WeatherMode,
 } from '../types/game';
 import {
   canAimWeapon,
@@ -45,6 +54,7 @@ import {
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
 import { detectMobileOrTablet, type GraphicsQualityChoice } from '../game/graphicsQuality';
+import { TIME_PRESET_MINUTES, WEATHER_LABELS } from '../game/weather';
 import { Minimap } from './Minimap';
 
 interface HudOverlayProps {
@@ -91,6 +101,7 @@ interface HudOverlayProps {
   onBuyAutoShopUpgrade: (upgrade: AutoShopUpgradeItem) => void;
   onConsumeItem: (item: ConsumableItem) => void;
   onToggleAim: () => void;
+  onSelectTimePreset: (minutes: number) => void;
   onResetSave: () => void;
 }
 
@@ -204,6 +215,7 @@ export function HudOverlay({
   onBuyAutoShopUpgrade,
   onConsumeItem,
   onToggleAim,
+  onSelectTimePreset,
   onResetSave,
 }: HudOverlayProps) {
   const [confirmReset, setConfirmReset] = useState(false);
@@ -495,6 +507,37 @@ export function HudOverlay({
             </p>
             <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-neutral-400 font-mono-num">
               <span>{hud.discoveredDistricts.length}/7 Bereiche</span>
+              {hud.clock && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    data-testid="hud-weather-clock"
+                    className="inline-flex items-center gap-1 text-neutral-200"
+                  >
+                    {hud.clock.weather === 'storm' ? (
+                      <CloudLightning className="h-3.5 w-3.5 text-amber-300" />
+                    ) : hud.clock.weather === 'rain' || hud.clock.weather === 'heavy_rain' ? (
+                      <CloudRain className="h-3.5 w-3.5 text-sky-300" />
+                    ) : hud.clock.weather === 'fog' ? (
+                      <CloudFog className="h-3.5 w-3.5 text-slate-300" />
+                    ) : hud.clock.weather === 'cloudy' ? (
+                      <Cloud className="h-3.5 w-3.5 text-slate-300" />
+                    ) : hud.clock.timeOfDay === 'night' || hud.clock.timeOfDay === 'late_night' ? (
+                      <Moon className="h-3.5 w-3.5 text-sky-300" />
+                    ) : hud.clock.timeOfDay === 'sunrise' ? (
+                      <Sunrise className="h-3.5 w-3.5 text-amber-300" />
+                    ) : hud.clock.timeOfDay === 'sunset' ? (
+                      <Sunset className="h-3.5 w-3.5 text-orange-300" />
+                    ) : (
+                      <Sun className="h-3.5 w-3.5 text-amber-300" />
+                    )}
+                    <span>{hud.clock.timeString}</span>
+                    <span className="text-neutral-400">
+                      {WEATHER_LABELS[hud.clock.weather]}
+                    </span>
+                  </span>
+                </>
+              )}
               {hud.carryingNpc && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -969,6 +1012,112 @@ export function HudOverlay({
                       {label}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Weather & Time of Day */}
+              <div className="space-y-3 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3.5">
+                <div>
+                  <div className="font-semibold text-white">Wetter &amp; Tageszeit</div>
+                  <div className="text-xs text-neutral-400">
+                    Dynamisches Wetter, Regen und Tag-Nacht-Zyklus steuern
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-[11px] font-medium text-neutral-400">Wetter</div>
+                  <div
+                    data-testid="weather-mode-selector"
+                    className="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-900 p-1 border border-neutral-800"
+                  >
+                    {(
+                      [
+                        ['auto', 'Auto'],
+                        ['clear', 'Klar'],
+                        ['cloudy', 'Bewölkt'],
+                        ['rain', 'Regen'],
+                        ['heavy_rain', 'Starkregen'],
+                        ['fog', 'Nebel'],
+                        ['storm', 'Sturm'],
+                      ] as const satisfies readonly [WeatherMode, string][]
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        data-weather={mode}
+                        onClick={() => onUpdateSettings({ ...settings, weatherMode: mode })}
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                          settings.weatherMode === mode
+                            ? 'bg-sky-400 text-neutral-950'
+                            : 'text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <div className="mb-1 text-[11px] font-medium text-neutral-400">
+                      Tageszeit setzen
+                    </div>
+                    <div
+                      data-testid="time-preset-selector"
+                      className="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-900 p-1 border border-neutral-800"
+                    >
+                      {(
+                        [
+                          ['sunrise', 'Morgen', TIME_PRESET_MINUTES.sunrise],
+                          ['day', 'Tag', TIME_PRESET_MINUTES.day],
+                          ['sunset', 'Abend', TIME_PRESET_MINUTES.sunset],
+                          ['night', 'Nacht', TIME_PRESET_MINUTES.night],
+                        ] as const
+                      ).map(([key, label, mins]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          data-time-preset={key}
+                          onClick={() => onSelectTimePreset(mins)}
+                          className="px-2.5 py-1.5 text-xs font-semibold rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white transition-colors cursor-pointer"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 text-[11px] font-medium text-neutral-400">Zeitverlauf</div>
+                    <div
+                      data-testid="time-scale-selector"
+                      className="flex items-center gap-1 rounded-lg bg-neutral-900 p-1 border border-neutral-800"
+                    >
+                      {(
+                        [
+                          [0, 'Pause'],
+                          [1, '1x'],
+                          [3, '3x'],
+                          [10, '10x'],
+                        ] as const
+                      ).map(([scale, label]) => (
+                        <button
+                          key={scale}
+                          type="button"
+                          data-time-scale={scale}
+                          onClick={() => onUpdateSettings({ ...settings, timeScale: scale })}
+                          className={`px-2 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                            settings.timeScale === scale
+                              ? 'bg-amber-500 text-neutral-950'
+                              : 'text-neutral-400 hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
 
