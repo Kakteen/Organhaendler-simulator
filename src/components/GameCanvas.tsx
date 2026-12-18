@@ -2739,9 +2739,58 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                   }
                   ped.currentIdx = (ped.currentIdx + 1) % ped.waypoints.length;
                 } else {
-                  movedSpeed = moveNpcSafely(ped, dx / dist, dz / dist, dt);
+                  // --- REALISTIC WALKING PHYSICS: acceleration, deceleration, turn lean ---
+                  const targetSpeed = ped.isShopWorker ? 1.1 : 1.5;
+                  const accel = 4.2;
+                  const decel = 6.0;
+                  const curSpd = Math.hypot(ped.vx, ped.vz);
+                  const nx = dx / dist;
+                  const nz = dz / dist;
+                  // Desired velocity vector
+                  const dvx = nx * targetSpeed;
+                  const dvz = nz * targetSpeed;
+                  // Accelerate/decelerate toward desired velocity
+                  const dvX = dvx - ped.vx;
+                  const dvZ = dvz - ped.vz;
+                  const dvLen = Math.hypot(dvX, dvZ);
+                  const acc = dvLen > 0 ? Math.min(dvLen, accel * dt) : 0;
+                  const ax = (dvX / dvLen) * acc;
+                  const az = (dvZ / dvLen) * acc;
+                  ped.vx += ax;
+                  ped.vz += az;
+                  // Friction when slowing to a stop
+                  if (curSpd > targetSpeed + 0.05) {
+                    const fric = decel * dt;
+                    ped.vx *= Math.max(0, 1 - fric / curSpd);
+                    ped.vz *= Math.max(0, 1 - fric / curSpd);
+                  }
+                  // Turn lean: bank into the direction of yaw change
+                  const targetYaw = Math.atan2(nx, nz);
+                  const yawDelta = Math.atan2(Math.sin(targetYaw - ped.yaw), Math.cos(targetYaw - ped.yaw));
+                  ped.rotZ = Math.max(-0.25, Math.min(0.25, yawDelta * 0.5));
+                  // Integrate velocity with collision response
+                  const step = Math.hypot(ped.vx, ped.vz) * dt;
+                  const mx = ped.vx / Math.hypot(ped.vx, ped.vz) || 0;
+                  const mz = ped.vz / Math.hypot(ped.vx, ped.vz) || 0;
+                  const candX = ped.x + mx * step;
+                  if (!npcCollidesAt(candX, ped.z)) ped.x = candX;
+                  else ped.vx *= -0.42; // bounce off walls/obstacles
+                  const candZ = ped.z + mz * step;
+                  if (!npcCollidesAt(ped.x, candZ)) ped.z = candZ;
+                  else ped.vz *= -0.42;
+                  movedSpeed = Math.hypot(ped.vx, ped.vz);
+                  // Align yaw to movement direction with smooth damping
+                  const moveYaw = Math.atan2(ped.vx, ped.vz);
+                  ped.yaw = dampAngle(ped.yaw, moveYaw, 6.5, dt);
+                  // Ground lean into turn
+                  const lean = Math.max(-0.25, Math.min(0.25, yawDelta * 0.5));
+                  ped.rotZ = lean;
                 }
               }
+            }
+            // Decay turn lean when moving straight
+            if (ped.stumbleTimer <= 0) {
+              ped.rotZ *= Math.exp(-4.0 * dt);
             }
             if (ped.isShopWorker && movedSpeed === 0 && ped.spawnYaw !== undefined) {
               ped.yaw = dampAngle(ped.yaw, ped.spawnYaw, 8, dt);
