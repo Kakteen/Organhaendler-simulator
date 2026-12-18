@@ -4165,6 +4165,57 @@ export function buildOakbridgeWorld(
       hair: '#713f12',
       waypoints: [[89, 44], [89, 76], [79, 76], [79, 44]],
     },
+    // East harbor dockworkers
+    {
+      name: 'Dockarbeiter Ben',
+      shirt: '#0f172a',
+      pants: '#1e293b',
+      skin: '#d4a373',
+      hat: '#1e293b',
+      waypoints: [[130, 30], [160, 30], [160, 50], [130, 50]],
+    },
+    {
+      name: 'Dockarbeiterin Sara',
+      shirt: '#64748b',
+      pants: '#0f172a',
+      skin: '#f1c7a4',
+      hair: '#78350f',
+      waypoints: [[170, 40], [200, 40], [200, 60], [170, 60]],
+    },
+    // South peninsula strollers
+    {
+      name: 'Spaziergängerin Lea',
+      shirt: '#f59e0b',
+      pants: '#1e293b',
+      skin: '#e5b899',
+      hair: '#18181b',
+      waypoints: [[-40, 80], [0, 80], [0, 100], [-40, 100]],
+    },
+    {
+      name: 'Spaziergänger Tim',
+      shirt: '#10b981',
+      pants: '#292524',
+      skin: '#c68b59',
+      hat: '#991b1b',
+      waypoints: [[10, 90], [40, 90], [40, 110], [10, 110]],
+    },
+    // North-west residents
+    {
+      name: 'Anwohnerin Jana',
+      shirt: '#db2777',
+      pants: '#334155',
+      skin: '#f5d0b5',
+      hair: '#ca8a04',
+      waypoints: [[-70, -50], [-40, -50], [-40, -30], [-70, -30]],
+    },
+    {
+      name: 'Anwohner Markus',
+      shirt: '#0284c7',
+      pants: '#18181b',
+      skin: '#d4a373',
+      hair: '#451a03',
+      waypoints: [[-30, -60], [0, -60], [0, -40], [-30, -40]],
+    },
   ];
 
   pedDefs.forEach((pd, idx) => {

@@ -2369,7 +2369,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             );
           const gY = world.groundHeightAt(npc.x, npc.z, false);
 
-          // Without Spike-Upgrade: zero damage, zero blood, pure speed-scaled ragdoll launch & full recovery!
+          // Without Spike-Upgrade: zero damage, pure speed-scaled ragdoll launch & full recovery!
+          // NPCs are knocked down by the impact but get back up — no permanent injury.
           if (!hasSpikes) {
             if (Math.abs(vspeed) < 0.85 || npc.vanImpactCooldown > 0) return;
             const dx = npc.x - vx;
@@ -2383,6 +2384,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               if (hit) {
                 npc.vanImpactCooldown = 0.5;
                 soundEngine.playPunch(true);
+                camShake = Math.max(camShake, Math.min(0.6, Math.abs(vspeed) * 0.12));
+                // Bloodless impact dust & body momentum
                 if (isPlayerVan && vanBumpSoundCooldown <= 0) {
                   vanPhys.chassisVelY += 0.16;
                   soundEngine.playSuspensionBump(0.45);
@@ -2872,6 +2875,27 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               }
             }
 
+            // Dismembered torsos remain until operated on, then respawn after a long delay
+            if (ped.state === 'dismembered') {
+              if (ped.respawnTimer <= 0) ped.respawnTimer = 55;
+              ped.respawnTimer = Math.max(0, ped.respawnTimer - dt);
+              if (ped.respawnTimer <= 0) {
+                const startWp = ped.waypoints[0];
+                Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
+                ped.y = startWp.y;
+                ped.currentIdx = 1 % ped.waypoints.length;
+                ped.hits = 0;
+                ped.hitFlash = 0;
+                ped.state = 'walking';
+                ped.organs = generateNpcOrgans();
+                ped.severedLimbs = createInitialSeveredLimbs();
+                syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
+                ped.rig.root.visible = true;
+                ped.rig.root.rotation.set(0, 0, 0);
+                applyRagdollPose(ped.rig, ped.limbs);
+              }
+            }
+
             // Torso of a dismembered pedestrian remains on the ground until picked up & operated on!
           } else if (ped.state === 'knocked_out') {
             stepNpcVerticalGravity(ped, dt, world.groundHeightAt(ped.x, ped.z, false), Math.random());
@@ -2880,6 +2904,24 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             ped.rig.root.rotation.set(ped.rotX, ped.yaw, ped.rotZ);
             applyRagdollPose(ped.rig, ped.limbs);
             syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
+            // Respawn knocked-out civilians after a delay so the street repopulates
+            if (ped.respawnTimer <= 0) ped.respawnTimer = 25;
+            ped.respawnTimer = Math.max(0, ped.respawnTimer - dt);
+            if (ped.respawnTimer <= 0) {
+              const startWp = ped.waypoints[0];
+              Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
+              ped.y = startWp.y;
+              ped.currentIdx = 1 % ped.waypoints.length;
+              ped.hits = 0;
+              ped.hitFlash = 0;
+              ped.state = 'walking';
+              ped.organs = generateNpcOrgans();
+              ped.severedLimbs = createInitialSeveredLimbs();
+              syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
+              ped.rig.root.visible = true;
+              ped.rig.root.rotation.set(0, 0, 0);
+              applyRagdollPose(ped.rig, ped.limbs);
+            }
           } else if (!ped.isShopWorker && ped.state === 'done') {
             ped.respawnTimer -= dt;
             if (ped.respawnTimer <= 0) {
