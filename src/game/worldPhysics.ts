@@ -753,6 +753,9 @@ export class GoreSystem {
   private limbs: SeveredLimbBody[] = [];
   private droplets: BloodDroplet[] = [];
   private dropletInst: THREE.InstancedMesh;
+  private goreDroplets: BloodDroplet[] = [];
+  private goreInst: THREE.InstancedMesh;
+  private goreDummy = new THREE.Object3D();
   private bloodPools: GroundDecal[] = [];
   private tireMarks: GroundDecal[] = [];
   private dummy = new THREE.Object3D();
@@ -762,11 +765,11 @@ export class GoreSystem {
     roughness: 0.16,
     metalness: 0.08,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.92,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   private treadGeo = new THREE.PlaneGeometry(0.32, 0.72);
   private treadMat = new THREE.MeshBasicMaterial({
@@ -784,7 +787,7 @@ export class GoreSystem {
     const dropGeo = new THREE.SphereGeometry(0.065, 6, 6);
     const dropMat = new THREE.MeshStandardMaterial({
       color: 0x881317,
-      roughness: 0.25,
+      roughness: 0.4,
     });
     const maxDrops = 140;
     this.dropletInst = new THREE.InstancedMesh(dropGeo, dropMat, maxDrops);
@@ -804,6 +807,31 @@ export class GoreSystem {
       });
     }
     this.group.add(this.dropletInst);
+
+    // Darker, matte gore clumps (clots/entrails) for heavy impact feedback.
+    const goreGeo = new THREE.IcosahedronGeometry(0.13, 1);
+    const goreMat = new THREE.MeshStandardMaterial({
+      color: 0x4a0a0c,
+      roughness: 0.95,
+    });
+    const maxGore = 90;
+    this.goreInst = new THREE.InstancedMesh(goreGeo, goreMat, maxGore);
+    this.goreInst.frustumCulled = false;
+    this.goreInst.count = 0;
+    for (let i = 0; i < maxGore; i++) {
+      this.goreDroplets.push({
+        active: false,
+        x: 0,
+        y: -100,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        scale: 1,
+        life: 0,
+      });
+    }
+    this.group.add(this.goreInst);
   }
 
   spawnSeveredLimb(
@@ -869,6 +897,33 @@ export class GoreSystem {
     }
   }
 
+  spawnGoreBurst(
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    speed: number,
+    count = 18,
+  ) {
+    let spawned = 0;
+    const baseSpd = 1.4 + Math.min(6, Math.abs(speed) * 0.45);
+    for (let i = 0; i < this.goreDroplets.length && spawned < count; i++) {
+      const d = this.goreDroplets[i];
+      if (d.active) continue;
+      d.active = true;
+      d.x = x + (Math.random() - 0.5) * 0.3;
+      d.y = y + 0.1 + Math.random() * 0.2;
+      d.z = z + (Math.random() - 0.5) * 0.3;
+      d.vx = dirX * baseSpd * (0.5 + Math.random() * 0.7) + (Math.random() - 0.5) * 2.6;
+      d.vy = 1.2 + Math.random() * 2.8;
+      d.vz = dirZ * baseSpd * (0.5 + Math.random() * 0.7) + (Math.random() - 0.5) * 2.6;
+      d.scale = 1.1 + Math.random() * 1.6;
+      d.life = 1.8 + Math.random() * 1.6;
+      spawned++;
+    }
+  }
+
   spawnBloodPool(x: number, y: number, z: number, scale = 1.0) {
     if (this.bloodPools.length >= 64) {
       const oldest = this.bloodPools.shift();
@@ -877,7 +932,8 @@ export class GoreSystem {
     const mesh = new THREE.Mesh(this.poolGeo, this.poolMat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = Math.random() * Math.PI * 2;
-    mesh.position.set(x, y + 0.082, z);
+    mesh.position.set(x, y + 0.095, z);
+    mesh.renderOrder = 2;
     mesh.scale.setScalar(0.25);
     this.group.add(mesh);
     this.bloodPools.push({
@@ -896,7 +952,8 @@ export class GoreSystem {
     const mesh = new THREE.Mesh(this.treadGeo, this.treadMat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = -yaw;
-    mesh.position.set(x, y + 0.084, z);
+    mesh.position.set(x, y + 0.1, z);
+    mesh.renderOrder = 2;
     this.group.add(mesh);
     this.tireMarks.push({
       mesh,
@@ -993,6 +1050,36 @@ export class GoreSystem {
     }
     this.dropletInst.count = activeCount;
     this.dropletInst.instanceMatrix.needsUpdate = true;
+
+    // Update gore clumps (darker, heavier-than-blood debris)
+    let goreCount = 0;
+    for (let i = 0; i < this.goreDroplets.length; i++) {
+      const d = this.goreDroplets[i];
+      if (!d.active) continue;
+      d.life -= dt;
+      if (d.life <= 0) {
+        d.active = false;
+        continue;
+      }
+      d.vy -= 11.5 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      const gY = groundHeightAt(d.x, d.z, false) + 0.1;
+      if (d.y <= gY) {
+        d.y = gY;
+        d.vx *= 0.2;
+        d.vz *= 0.2;
+        d.vy = 0;
+      }
+      this.goreDummy.position.set(d.x, d.y, d.z);
+      this.goreDummy.rotation.set(0, 0, 0);
+      this.goreDummy.scale.setScalar(d.scale * Math.min(1, d.life * 1.6));
+      this.goreDummy.updateMatrix();
+      this.goreInst.setMatrixAt(goreCount++, this.goreDummy.matrix);
+    }
+    this.goreInst.count = goreCount;
+    this.goreInst.instanceMatrix.needsUpdate = true;
 
     // Expand blood pools and fade expired decals
     for (let i = this.bloodPools.length - 1; i >= 0; i--) {

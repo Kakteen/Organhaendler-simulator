@@ -1714,6 +1714,36 @@ class SoundEngine {
     this.playFilteredNoise(ctx, now + 0.085, 0.14, 'bandpass', 1650, 650, 1.3, 0.09, 'crackle');
   }
 
+  playGunImpact(headshot: boolean) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const strength = headshot ? 1 : 0.72;
+
+    // Wet body-impact thud
+    this.playDampedBodyPulse(ctx, now, headshot ? 110 : 140, 38, 0.13, 0.3 * strength, 'sine', 0.12);
+
+    // Splatter / wet crackle
+    this.playFilteredNoise(
+      ctx,
+      now + 0.004,
+      0.18,
+      'bandpass',
+      headshot ? 2100 : 1450,
+      520,
+      1.15,
+      0.2 * strength,
+      'pink',
+      { saturate: true, streetSend: 0.12 },
+    );
+    this.playFilteredNoise(ctx, now + 0.018, 0.12, 'highpass', 2600, 900, 1.35, 0.1 * strength, 'crackle');
+
+    // Low gore squelch tail
+    this.playFilteredNoise(ctx, now + 0.06, 0.22, 'lowpass', 620, 180, 0.9, 0.12 * strength, 'brown', {
+      saturate: true,
+    });
+  }
+
   playCarUpgrade() {
     const ctx = this.ensureContext();
     if (!ctx) return;

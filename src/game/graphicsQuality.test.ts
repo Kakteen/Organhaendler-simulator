@@ -23,8 +23,8 @@ test('detects iPadOS Safari reporting Macintosh UA via coarse pointer and touch 
   assert.equal(profile.isMobile, true);
   assert.equal(profile.antialias, false);
   assert.equal(profile.pixelRatio, 1.15);
-  assert.equal(profile.shadowMapSize, 1024);
-  assert.equal(profile.shadowType, 'pcf');
+  assert.equal(profile.shadowMapSize, 2048);
+  assert.equal(profile.shadowType, 'pcfsoft');
   assert.equal(profile.maxTextureSize, 256);
   assert.equal(profile.maxPointLights, 2);
   assert.equal(profile.rainParticles, 480);

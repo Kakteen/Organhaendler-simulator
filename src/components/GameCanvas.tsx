@@ -339,8 +339,8 @@ export function GameCanvas({
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0005;
-    sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.05;
     scene.add(sunLight);
     scene.add(sunLight.target);
 
@@ -455,7 +455,7 @@ export function GameCanvas({
     scene.add(muzzleShockRing);
 
     const smokePuffGeo = new THREE.SphereGeometry(0.09, 7, 7);
-    const smokePuffs = [0, 1, 2].map(() => {
+    const smokePuffs = [0, 1, 2, 3, 4].map(() => {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xe2e8f0,
         transparent: true,
@@ -569,6 +569,8 @@ export function GameCanvas({
       toastTimer = 3.2;
     };
 
+    let puddleOpacitySmooth = 0;
+
     const applySurfaceWeatherVisuals = (
       lighting: ReturnType<typeof getLightingForClock>,
       wetness: number,
@@ -600,10 +602,8 @@ export function GameCanvas({
             : worldClock.weather === 'rain'
               ? 0.88
               : 1.0;
-      const lightningEnvBoost = lightningTimer > 0 ? 0.55 : 0;
       scene.environmentIntensity =
-        THREE.MathUtils.lerp(0.84, 0.08, lighting.nightFactor) * envWeatherScale +
-        lightningEnvBoost;
+        THREE.MathUtils.lerp(0.84, 0.08, lighting.nightFactor) * envWeatherScale;
 
       world.lampBulbMat.emissiveIntensity = isNightSurface ? 2.1 : 0.14;
       world.warmWindowMat.emissiveIntensity = THREE.MathUtils.lerp(0.14, 0.96, lighting.nightFactor);
@@ -618,8 +618,12 @@ export function GameCanvas({
       world.cobbleMat.roughness = THREE.MathUtils.lerp(0.86, 0.26, wetness);
 
       if (world.puddleInst) {
-        world.puddleInst.visible = wetness > 0.06;
-        world.puddleMat.opacity = Math.min(0.48, wetness * 0.48);
+        // Fade puddles in/out smoothly instead of popping at a wetness threshold.
+        // Low-metal, lower-intensity reflections avoid per-frame sparkle/shimmer.
+        const targetPuddleOpacity = Math.min(0.42, Math.max(0, (wetness - 0.02) * 1.8));
+        puddleOpacitySmooth += (targetPuddleOpacity - puddleOpacitySmooth) * 0.18;
+        world.puddleInst.visible = puddleOpacitySmooth > 0.004;
+        world.puddleMat.opacity = puddleOpacitySmooth;
       }
     };
 
@@ -1446,9 +1450,9 @@ export function GameCanvas({
           muzzleLight.intensity = flashAlpha * (fireEffectSuppressed ? 3.5 : 14);
 
           const ringProgress = 1 - tNorm;
-          const ringMax = fireEffectSuppressed ? 1.8 : 4.2;
-          muzzleShockRing.scale.setScalar(0.8 + ringProgress * ringMax);
-          muzzleShockMat.opacity = Math.max(0, tNorm * (fireEffectSuppressed ? 0.45 : 0.85));
+          const ringMax = fireEffectSuppressed ? 1.8 : 6.0;
+          muzzleShockRing.scale.setScalar(1.1 + ringProgress * ringMax);
+          muzzleShockMat.opacity = Math.max(0, tNorm * (fireEffectSuppressed ? 0.45 : 0.95));
 
           impactSparkMat.opacity = Math.max(0, (fireEffectTimer - 0.1) / 0.18);
           impactSpark.scale.setScalar(0.8 + ringProgress * 1.1);
@@ -1986,8 +1990,8 @@ export function GameCanvas({
                 const flashScale = pistolHasSuppressor
                   ? 0.42
                   : equippedWeapon === 'weapon-revolver'
-                    ? 1.25
-                    : 1.0;
+                    ? 1.7
+                    : 1.35;
                 muzzleFlashMat.color.setHex(pistolHasSuppressor ? 0xbae6fd : 0xfef08a);
                 muzzleSpikeMat.color.setHex(pistolHasSuppressor ? 0x7dd3fc : 0xf97316);
                 muzzleFlashGroup.position.set(muzzleX, muzzleY, muzzleZ);
@@ -2010,7 +2014,7 @@ export function GameCanvas({
                   muzzleY + _shotDir.y * 2,
                   muzzleZ + _shotDir.z * 2,
                 );
-                muzzleShockRing.scale.setScalar(0.8);
+                muzzleShockRing.scale.setScalar(1.1);
                 muzzleShockRing.visible = true;
 
                 smokePuffs.forEach((puff, idx) => {
@@ -2044,6 +2048,10 @@ export function GameCanvas({
                   isAiming ? -0.38 : 0.08,
                   isAiming ? 0.24 : 1.15,
                 );
+                camShake = Math.max(
+                  camShake,
+                  pistolHasSuppressor ? 0.08 : equippedWeapon === 'weapon-revolver' ? 0.24 : 0.18,
+                );
               }
 
               if (bestPed) {
@@ -2073,6 +2081,58 @@ export function GameCanvas({
                 }
               } else if (!isRanged) {
                 soundEngine.playPunch(false);
+              }
+
+              if (isRanged && bestPed) {
+                const impactX = tracerPositions[3];
+                const impactY = tracerPositions[4];
+                const impactZ = tracerPositions[5];
+                const impactGroundY = world.groundHeightAt(impactX, impactZ, isUnderground);
+                const shotPower = equippedWeapon === 'weapon-revolver' ? 11 : 8;
+                const isHead = bestIsHeadshot;
+
+                world.goreSystem.spawnBloodBurst(
+                  impactX,
+                  impactY,
+                  impactZ,
+                  _shotDir.x,
+                  _shotDir.z,
+                  shotPower,
+                  isHead ? 120 : 70,
+                );
+                world.goreSystem.spawnGoreBurst(
+                  impactX,
+                  impactY,
+                  impactZ,
+                  _shotDir.x,
+                  _shotDir.z,
+                  shotPower * 0.85,
+                  isHead ? 34 : 18,
+                );
+                world.goreSystem.spawnBloodPool(
+                  impactX,
+                  Math.max(impactGroundY, 0),
+                  impactZ,
+                  isHead ? 2.8 : 2.0,
+                );
+
+                if (isHead && !bestPed.severedLimbs.head) {
+                  bestPed.severedLimbs.head = true;
+                  syncCharacterDismemberment(bestPed.rig, bestPed.severedLimbs, true);
+                  world.goreSystem.spawnSeveredLimb(
+                    bestPed.rig.style,
+                    'head',
+                    effectiveAnisotropy,
+                    impactX,
+                    impactY,
+                    impactZ,
+                    _shotDir.x,
+                    _shotDir.z,
+                    9,
+                  );
+                }
+                camShake = Math.max(camShake, isHead ? 0.36 : 0.18);
+                soundEngine.playGunImpact(isHead);
               }
             }
           }
@@ -2502,7 +2562,7 @@ export function GameCanvas({
           // --- NPC Simulation LOD: distance-based update frequency ---
           const dist = Math.hypot(ped.x - playerPx, ped.z - playerPz);
           const lodInterval =
-            dist < 22 ? 0 : dist < 48 ? 0.15 : 0.35; // seconds between sim updates
+            dist < 28 ? 0 : dist < 72 ? 0.08 : 0.2; // seconds between sim updates
           let lodAcc = pedLodRef.current.get(ped.id) ?? 0;
           lodAcc += dt;
           const simUpdate = lodAcc >= lodInterval;

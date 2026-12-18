@@ -1000,15 +1000,15 @@ export function buildOakbridgeWorld(
 
   const puddleMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
-    roughness: 0.04,
-    metalness: 0.72,
-    envMapIntensity: 1.75,
+    roughness: 0.12,
+    metalness: 0.35,
+    envMapIntensity: 1.05,
     transparent: true,
     opacity: 0,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   let puddleInst: THREE.InstancedMesh | null = null;
   if (puddleMatrices.length > 0) {
