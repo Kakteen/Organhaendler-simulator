@@ -4216,6 +4216,25 @@ export function buildOakbridgeWorld(
       hair: '#451a03',
       waypoints: [[-30, -60], [0, -60], [0, -40], [-30, -40]],
     },
+    // Town center (right where the player starts) - guaranteed visible civilians
+    {
+      name: 'Stadtbewohnerin Eva',
+      shirt: '#ec4899',
+      pants: '#1e293b',
+      skin: '#f1c7a4',
+      hair: '#78350f',
+      waypoints: [[-125, 72], [-105, 72], [-105, 90], [-125, 90]],
+      pauseAtWaypoints: [1, 2],
+    },
+    {
+      name: 'Stadtbewohner Lukas',
+      shirt: '#10b981',
+      pants: '#292524',
+      skin: '#e5b899',
+      hat: '#991b1b',
+      waypoints: [[-115, 62], [-95, 62], [-95, 80], [-115, 80]],
+      pauseAtWaypoints: [1],
+    },
   ];
 
   pedDefs.forEach((pd, idx) => {
@@ -4231,7 +4250,8 @@ export function buildOakbridgeWorld(
       anisotropy,
     );
     const wps = pd.waypoints.map(([wx, wz]) => new THREE.Vector2(wx, wz));
-    rig.root.position.set(wps[0].x, 0, wps[0].y);
+    const spawnY = groundHeightAt(wps[0].x, wps[0].y, false);
+    rig.root.position.set(wps[0].x, spawnY, wps[0].y);
     surfaceGroup.add(rig.root);
 
     for (let wi = 0; wi < wps.length; wi++) {
@@ -4249,6 +4269,7 @@ export function buildOakbridgeWorld(
       pauseAtWaypoints: pd.pauseAtWaypoints,
       pauseTimer: 0,
       ...createRagdollState(wps[0].x, wps[0].y, 0),
+      y: spawnY,
       speed: 2.0 + (idx % 3) * 0.25,
       hits: 0,
       hitFlash: 0,

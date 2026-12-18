@@ -235,6 +235,7 @@ export default function App() {
     carryingNpc: false,
     tableHasNpc: false,
     hookedCount: 0,
+    pedestrianCount: 0,
     vehicleSpeedKmh: 0,
     vanX: -124,
     vanZ: 72,

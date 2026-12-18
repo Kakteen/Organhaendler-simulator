@@ -529,7 +529,7 @@ export function HudOverlay({
             </div>
             <p className="text-[11px] sm:text-xs text-neutral-400 mt-0.5 truncate sm:whitespace-nowrap">
               {hud.inVanInterior
-                ? `Liege: ${hud.tableHasNpc ? 'belegt' : 'frei'} · Fleischerhaken: ${hud.hookedCount}/${MAX_VAN_HOOKS}`
+                ? `Liege: ${hud.tableHasNpc ? 'belegt' : 'frei'} · Haken: ${hud.hookedCount}/${MAX_VAN_HOOKS} · NPCs: ${hud.pedestrianCount}`
                 : hud.district.subtitle}
             </p>
             <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-neutral-400 font-mono-num">

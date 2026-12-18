@@ -2601,6 +2601,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               if (p.respawnTimer <= 0) {
                 const startWp = p.waypoints[0];
                 Object.assign(p, createRagdollState(startWp.x, startWp.y, 0));
+                p.y = world.groundHeightAt(startWp.x, startWp.y, false);
                 p.currentIdx = 1 % p.waypoints.length;
                 p.hits = 0;
                 p.state = 'walking';
@@ -2882,7 +2883,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               if (ped.respawnTimer <= 0) {
                 const startWp = ped.waypoints[0];
                 Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
-                ped.y = startWp.y;
+                ped.y = world.groundHeightAt(startWp.x, startWp.y, false);
                 ped.currentIdx = 1 % ped.waypoints.length;
                 ped.hits = 0;
                 ped.hitFlash = 0;
@@ -2910,7 +2911,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             if (ped.respawnTimer <= 0) {
               const startWp = ped.waypoints[0];
               Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
-              ped.y = startWp.y;
+              ped.y = world.groundHeightAt(startWp.x, startWp.y, false);
               ped.currentIdx = 1 % ped.waypoints.length;
               ped.hits = 0;
               ped.hitFlash = 0;
@@ -2927,6 +2928,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             if (ped.respawnTimer <= 0) {
               const startWp = ped.waypoints[0];
               Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
+              ped.y = world.groundHeightAt(startWp.x, startWp.y, false);
               ped.currentIdx = 1 % ped.waypoints.length;
               ped.hits = 0;
               ped.state = 'walking';
@@ -3748,6 +3750,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             carryingNpc: Boolean(carriedPed),
             tableHasNpc: hasTableNpcRef.current,
             hookedCount: hookedNpcsRef.current.length,
+            pedestrianCount: world.pedestrians.length,
             vehicleSpeedKmh: Math.round(Math.abs(van.speed) * 3.6),
             vanX: van.x,
             vanZ: van.z,

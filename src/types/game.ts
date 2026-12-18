@@ -326,6 +326,7 @@ export interface HudSnapshot {
   carryingNpc: boolean;
   tableHasNpc: boolean;
   hookedCount: number;
+  pedestrianCount: number;
   vehicleSpeedKmh: number;
   vanX: number;
   vanZ: number;
