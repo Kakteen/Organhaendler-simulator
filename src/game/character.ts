@@ -28,6 +28,8 @@ export interface CharacterRig {
   weapons?: Record<string, THREE.Group>;
   pistolSuppressor?: THREE.Object3D;
   walkPhase: number;
+  skinMat?: THREE.MeshStandardMaterial;
+  shirtMat?: THREE.MeshStandardMaterial;
   suitMat?: THREE.MeshStandardMaterial;
   pantsMat?: THREE.MeshStandardMaterial;
   tieGroup?: THREE.Group;
@@ -35,6 +37,13 @@ export interface CharacterRig {
   maskMesh?: THREE.Mesh;
   hatMesh?: THREE.Mesh;
   badgeMesh?: THREE.Mesh;
+}
+
+export function applyNpcStyleToRig(rig: CharacterRig, style?: NpcStyle) {
+  if (!style) return;
+  if (rig.skinMat) rig.skinMat.color.set(style.skinHex);
+  if (rig.shirtMat) rig.shirtMat.color.set(style.shirtHex);
+  if (rig.pantsMat) rig.pantsMat.color.set(style.pantsHex);
 }
 
 export function applyCharacterCustomization(
@@ -890,6 +899,9 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
     contactShadow,
     stumps,
     style,
+    skinMat,
+    shirtMat,
+    pantsMat,
     walkPhase: Math.random() * Math.PI * 2,
   };
 }

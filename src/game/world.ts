@@ -22,7 +22,7 @@ import {
   createWoodTexture,
   setTextureMaxSize,
 } from './textures';
-import { buildNPC, buildPistolModel, CharacterRig } from './character';
+import { applyRagdollPose, buildNPC, buildPistolModel, CharacterRig } from './character';
 import {
   createRagdollState,
   PedestrianState,
@@ -167,6 +167,12 @@ export interface WorldBuildOptions {
   terrainSegments?: number;
 }
 
+export interface HookNpcSlot {
+  hookGroup: THREE.Group;
+  npcGroup: THREE.Group;
+  rig: CharacterRig;
+}
+
 export interface BuiltWorld {
   surfaceColliders: AABB[];
   undergroundColliders: AABB[];
@@ -182,6 +188,7 @@ export interface BuiltWorld {
   playerVan: PlayerVanRig;
   tableNpcGroup: THREE.Group;
   tableNpcRig: CharacterRig;
+  hookNpcSlots: HookNpcSlot[];
   workbenchPistolGroup: THREE.Group;
   workbenchSuppressorMounted: THREE.Object3D;
   workbenchSuppressorLoose: THREE.Object3D;
@@ -371,7 +378,7 @@ export function buildOakbridgeWorld(
   const brickRedTex = createBrickTexture('#a44838', '#dcd1c0', anisotropy, 3, 2);
   const brickTanTex = createBrickTexture('#cca172', '#e6dccb', anisotropy, 3, 2);
   const brickGrayTex = createBrickTexture('#606873', '#9aa1ab', anisotropy, 4, 2);
-  const sewerBrickTex = createBrickTexture('#3c4a40', '#1f2922', anisotropy, 4, 2);
+  const sewerBrickTex = createBrickTexture('#586b5e', '#324036', anisotropy, 4, 2);
   const plasterTex = createPlasterTexture('#ffffff', anisotropy, 2, 2);
   const shingleTex = createShingleTexture('#ffffff', anisotropy, 3, 3);
   const woodPlankTex = createWoodTexture('#8a5e3b', anisotropy, 2, 2);
@@ -4343,8 +4350,8 @@ export function buildOakbridgeWorld(
   // UNDERGROUND KANALISATION & SCHWARZMARKT-HALLE (y = -14)
   // =========================================================================
   const UY = -14;
-  const sewerWallMat = new THREE.MeshStandardMaterial({ map: sewerBrickTex, roughness: 0.88 });
-  const sewerFloorMat = new THREE.MeshStandardMaterial({ color: 0x333a37, roughness: 0.9 });
+  const sewerWallMat = new THREE.MeshStandardMaterial({ map: sewerBrickTex, roughness: 0.82 });
+  const sewerFloorMat = new THREE.MeshStandardMaterial({ color: 0x4b5552, roughness: 0.85 });
   const sewerWaterMat = new THREE.MeshStandardMaterial({
     color: 0x3f6212,
     emissive: 0x1a2e05,
@@ -4611,27 +4618,38 @@ export function buildOakbridgeWorld(
     hallArchTop,
   );
 
-  const sewerPointCoords: [number, number, number, number][] = [
-    [0, UY + 3.8, -20, 0xfbbf24],
-    [0, UY + 3.8, -34, 0x84cc16],
-    [0, UY + 3.8, -47, 0xfbbf24],
-    [-6, UY + 5.2, -59, 0xf59e0b],
-    [6, UY + 5.2, -59, 0xf59e0b],
-    [0, UY + 5.2, -68, 0x10b981],
-    [20, UY + 5.2, -62, 0x38bdf8],
+  const sewerPointCoords: [number, number, number, number, number, number][] = [
+    [0, UY + 3.8, -20, 0xfef3c7, 28, 28],
+    [0, UY + 3.8, -34, 0xd9f99d, 30, 30],
+    [0, UY + 3.8, -47, 0xfef3c7, 32, 30],
+    [-6.5, UY + 5.3, -59, 0xfef3c7, 56, 38],
+    [6.5, UY + 5.3, -59, 0xfef3c7, 56, 38],
+    [0, UY + 5.3, -68, 0xecfdf5, 62, 40],
+    [20, UY + 5.3, -62, 0xe0f2fe, 58, 38],
   ];
-  sewerPointCoords.forEach(([lx, ly, lz, col], idx) => {
+  sewerPointCoords.forEach(([lx, ly, lz, col, intensity, distance]) => {
     const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 8, 8),
+      new THREE.SphereGeometry(0.26, 8, 8),
       new THREE.MeshBasicMaterial({ color: col }),
     );
     bulb.position.set(lx, ly, lz);
     undergroundGroup.add(bulb);
-    if (idx === 1 || idx === 5 || idx === 6) {
-      const pLight = new THREE.PointLight(col, 24, 28, 1.35);
-      pLight.position.set(lx, ly - 0.3, lz);
-      undergroundGroup.add(pLight);
-    }
+    const pLight = new THREE.PointLight(col, intensity, distance, 1.12);
+    pLight.position.set(lx, ly - 0.3, lz);
+    undergroundGroup.add(pLight);
+  });
+
+  // Bright industrial fluorescent light bars across Schwarzmarkt ceiling & Garage Bay
+  const bmFluorescentMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  [
+    [-6, UY + 6.08, -66],
+    [6, UY + 6.08, -66],
+    [0, UY + 6.08, -56],
+    [20, UY + 6.08, -62],
+  ].forEach(([fx, fy, fz]) => {
+    const fixture = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.1, 0.38), bmFluorescentMat);
+    fixture.position.set(fx, fy, fz);
+    undergroundGroup.add(fixture);
   });
 
   const bmSignTex = createSignTexture(
@@ -4988,27 +5006,27 @@ export function buildOakbridgeWorld(
     metalness: 0.85,
   });
 
-  // Narrow cargo box: width 3.2m (x: -1.6..1.6), length 5.8m (z: -2.9..2.9), height 2.35m
-  const vFloor = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.2, 6.0), vanFloorMat);
+  // Cargo box: width 3.8m (x: -1.9..1.9), length 6.4m (z: -3.2..3.2), height 2.55m
+  const vFloor = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.2, 6.6), vanFloorMat);
   vFloor.position.set(0, VY - 0.1, 0);
-  const vCeil = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.2, 6.0), vanSteelWallMat);
-  vCeil.position.set(0, VY + 2.45, 0);
-  const vWallL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.5, 6.0), vanSteelWallMat);
-  vWallL.position.set(-1.68, VY + 1.2, 0);
-  const vWallR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.5, 6.0), vanSteelWallMat);
-  vWallR.position.set(1.68, VY + 1.2, 0);
-  const vWallFront = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.5, 0.18), vanSteelWallMat);
-  vWallFront.position.set(0, VY + 1.2, -2.95);
+  const vCeil = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.2, 6.6), vanSteelWallMat);
+  vCeil.position.set(0, VY + 2.65, 0);
+  const vWallL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.7, 6.6), vanSteelWallMat);
+  vWallL.position.set(-1.98, VY + 1.3, 0);
+  const vWallR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.7, 6.6), vanSteelWallMat);
+  vWallR.position.set(1.98, VY + 1.3, 0);
+  const vWallFront = new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.7, 0.18), vanSteelWallMat);
+  vWallFront.position.set(0, VY + 1.3, -3.25);
   const vRearDoors = new THREE.Mesh(
-    new THREE.BoxGeometry(3.4, 2.5, 0.18),
+    new THREE.BoxGeometry(4.0, 2.7, 0.18),
     new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.55, metalness: 0.4 }),
   );
-  vRearDoors.position.set(0, VY + 1.2, 2.95);
+  vRearDoors.position.set(0, VY + 1.3, 3.25);
   // Center seam & handle bars on rear double doors
-  const doorSeam = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.35, 0.08), darkTrimMat);
-  doorSeam.position.set(0, VY + 1.2, 2.84);
+  const doorSeam = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.5, 0.08), darkTrimMat);
+  doorSeam.position.set(0, VY + 1.25, 3.14);
   const doorHandleL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.08), stainlessMat);
-  doorHandleL.position.set(-0.22, VY + 1.1, 2.82);
+  doorHandleL.position.set(-0.22, VY + 1.1, 3.12);
   const doorHandleR = doorHandleL.clone();
   doorHandleR.position.x = 0.22;
 
@@ -5017,27 +5035,27 @@ export function buildOakbridgeWorld(
     new THREE.BoxGeometry(1.1, 0.36, 0.08),
     new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.8 }),
   );
-  cabWindow.position.set(0, VY + 1.94, -2.84);
+  cabWindow.position.set(-0.62, VY + 2.06, -3.14);
 
   // Ribbed interior wall struts
-  for (let rz = -2.2; rz <= 2.2; rz += 1.1) {
-    [-1.57, 1.57].forEach((rx) => {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.35, 0.12), darkTrimMat);
-      rib.position.set(rx, VY + 1.2, rz);
+  for (let rz = -2.4; rz <= 2.4; rz += 1.2) {
+    [-1.87, 1.87].forEach((rx) => {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.55, 0.12), darkTrimMat);
+      rib.position.set(rx, VY + 1.28, rz);
       vanInteriorGroup.add(rib);
     });
   }
 
   // Overhead LED light strips + point lights
   const ledStrip1 = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.06, 2.8),
+    new THREE.BoxGeometry(0.24, 0.06, 3.0),
     new THREE.MeshBasicMaterial({ color: 0xf0fdf4 }),
   );
-  ledStrip1.position.set(0, VY + 2.32, -0.35);
-  const vanLight1 = new THREE.PointLight(0xe0f2fe, 14, 9, 1.4);
-  vanLight1.position.set(0, VY + 2.15, -0.4);
-  const vanLight2 = new THREE.PointLight(0xfef3c7, 9, 7, 1.4);
-  vanLight2.position.set(0, VY + 2.05, 1.8);
+  ledStrip1.position.set(0, VY + 2.52, -0.35);
+  const vanLight1 = new THREE.PointLight(0xe0f2fe, 18, 10, 1.3);
+  vanLight1.position.set(0, VY + 2.35, -0.4);
+  const vanLight2 = new THREE.PointLight(0xfef3c7, 12, 8, 1.3);
+  vanLight2.position.set(0, VY + 2.25, 2.0);
 
   vanInteriorGroup.add(
     vFloor,
@@ -5057,7 +5075,7 @@ export function buildOakbridgeWorld(
 
   // --- CENTRAL OPERATING TABLE ("Operationsliege") ---
   const opTable = new THREE.Group();
-  opTable.position.set(-0.24, VY, 0.05);
+  opTable.position.set(-0.62, VY, 0.15);
   [
     [-0.38, -0.85],
     [0.38, -0.85],
@@ -5082,24 +5100,24 @@ export function buildOakbridgeWorld(
   headRest.position.set(0, 0.96, -0.82);
 
   // Overhead surgical lamp arm above table
-  const lampMount = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.45, 8), stainlessMat);
-  lampMount.position.set(0, 2.15, 0);
+  const lampMount = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.55, 8), stainlessMat);
+  lampMount.position.set(0, 2.25, 0);
   const lampHead = new THREE.Mesh(
     new THREE.CylinderGeometry(0.28, 0.34, 0.12, 14),
     stainlessMat,
   );
-  lampHead.position.set(0, 1.92, 0);
+  lampHead.position.set(0, 1.98, 0);
   const lampGlow = new THREE.Mesh(
     new THREE.CylinderGeometry(0.24, 0.24, 0.04, 14),
     new THREE.MeshBasicMaterial({ color: 0xffffff }),
   );
-  lampGlow.position.set(0, 1.85, 0);
+  lampGlow.position.set(0, 1.91, 0);
   opTable.add(tableFrame, tablePad, headRest, lampMount, lampHead, lampGlow);
   vanInteriorGroup.add(opTable);
 
   // Lying NPC placeholder on the operating table (shown when an NPC is placed on it)
   const tableNpcGroup = new THREE.Group();
-  tableNpcGroup.position.set(-0.24, VY + 1.06, 0.05);
+  tableNpcGroup.position.set(-0.62, VY + 1.06, 0.15);
   const tableNpcDummy = buildNPC(
     {
       skinHex: '#f1c7a4',
@@ -5123,9 +5141,9 @@ export function buildOakbridgeWorld(
   tablePad.userData.isTableNpc = true;
   tableFrame.userData.isTableNpc = true;
 
-  // --- WAFFEN-WERKBANK / CRAFTING-TABLE (Front wall inside Van Rear) ---
+  // --- WAFFEN-WERKBANK / CRAFTING-TABLE (Front-left wall inside Van Rear) ---
   const craftBench = new THREE.Group();
-  craftBench.position.set(0.25, VY, -2.38);
+  craftBench.position.set(-0.68, VY, -2.65);
 
   const benchFrameMat = new THREE.MeshStandardMaterial({
     color: 0x1e2228,
@@ -5241,77 +5259,198 @@ export function buildOakbridgeWorld(
   });
   vanInteriorGroup.add(craftBench);
 
-  // --- HANDWERKER-WERKZEUGE AN DEN WÄNDEN (Pegboards + Tools) ---
-  const buildToolWall = (wx: number, dir: 1 | -1) => {
+  // --- FLEISCHERHAKEN-SCHIENE (Max. 5 extra NPCs right next to the Crafting-Table) ---
+  const hookRailBar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.032, 0.032, 3.3, 10),
+    stainlessMat,
+  );
+  hookRailBar.rotation.x = Math.PI / 2;
+  hookRailBar.position.set(1.32, VY + 2.42, -1.15);
+  vanInteriorGroup.add(hookRailBar);
+
+  [-2.68, -1.15, 0.38].forEach((bz) => {
+    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 0.08), benchFrameMat);
+    bracket.position.set(1.32, VY + 2.48, bz);
+    const sideArm = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 0.06), benchFrameMat);
+    sideArm.position.set(1.6, VY + 2.42, bz);
+    vanInteriorGroup.add(bracket, sideArm);
+  });
+
+  // Stainless drip tray below the 5 meat hooks
+  const dripTray = new THREE.Mesh(
+    new THREE.BoxGeometry(0.96, 0.04, 3.35),
+    new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.32, metalness: 0.78 }),
+  );
+  dripTray.position.set(1.32, VY + 0.02, -1.15);
+  dripTray.userData.isMeatHook = true;
+  vanInteriorGroup.add(dripTray);
+
+  const hookSignTex = createSignTexture(
+    'FLEISCHERHAKEN (5x)',
+    '#450a0a',
+    '#fecaca',
+    '#ef4444',
+    anisotropy,
+  );
+  const hookSign = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, 0.28, 0.04),
+    new THREE.MeshStandardMaterial({
+      map: hookSignTex,
+      emissive: 0x7f1d1d,
+      emissiveIntensity: 0.5,
+    }),
+  );
+  hookSign.position.set(1.12, VY + 2.15, -3.12);
+  hookSign.userData.isMeatHook = true;
+  vanInteriorGroup.add(hookSign);
+
+  const hookZPositions = [-2.55, -1.85, -1.15, -0.45, 0.25];
+  const hookNpcSlots: HookNpcSlot[] = hookZPositions.map((hz, idx) => {
+    const hookGroup = new THREE.Group();
+    hookGroup.position.set(1.32, VY + 2.42, hz);
+
+    const trolley = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.1, 0.09), benchFrameMat);
+    trolley.position.set(0, 0, 0);
+    const chainRod = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014, 0.014, 0.44, 8),
+      toolSteelMat,
+    );
+    chainRod.position.set(0, -0.22, 0);
+    const hookBendTop = new THREE.Mesh(
+      new THREE.TorusGeometry(0.055, 0.014, 8, 12, Math.PI * 1.25),
+      toolSteelMat,
+    );
+    hookBendTop.position.set(0, -0.47, 0);
+    hookBendTop.rotation.y = Math.PI / 2;
+    const hookTip = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.08, 8), toolSteelMat);
+    hookTip.position.set(-0.048, -0.43, 0);
+    hookTip.rotation.z = -0.35;
+
+    // Invisible generous hit-target along the hook & hanging body column for easy clicking
+    const hitBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 2.0, 0.56),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    hitBox.position.set(0, -1.1, 0);
+
+    const npcGroup = new THREE.Group();
+    npcGroup.position.set(0, -2.02, 0);
+
+    const hookRig = buildNPC(
+      {
+        skinHex: '#f1c7a4',
+        shirtHex: '#0284c7',
+        pantsHex: '#1e293b',
+        hairHex: '#451a03',
+      },
+      anisotropy,
+    );
+    hookRig.root.rotation.y = -Math.PI / 2;
+    applyRagdollPose(hookRig, {
+      torsoPitch: 0.08,
+      torsoRoll: 0,
+      headX: 0.42,
+      headZ: 0.06,
+      leftArmX: 0.14,
+      leftArmZ: 0.12,
+      rightArmX: 0.14,
+      rightArmZ: -0.12,
+      leftElbowX: -0.18,
+      rightElbowX: -0.18,
+      leftLegX: 0.1,
+      leftLegZ: 0.05,
+      rightLegX: 0.16,
+      rightLegZ: -0.05,
+      leftKneeX: 0.25,
+      rightKneeX: 0.32,
+    });
+    if (hookRig.contactShadow) hookRig.contactShadow.visible = false;
+    npcGroup.add(hookRig.root);
+    npcGroup.visible = false;
+
+    hookGroup.add(trolley, chainRod, hookBendTop, hookTip, hitBox, npcGroup);
+    hookGroup.traverse((obj) => {
+      obj.userData.isMeatHook = true;
+      obj.userData.hookSlotIndex = idx;
+    });
+    vanInteriorGroup.add(hookGroup);
+
+    return { hookGroup, npcGroup, rig: hookRig };
+  });
+
+  // --- HANDWERKER-WERKZEUGE AN DEN WÄNDEN (Pegboard on left wall + rear right) ---
+  const buildToolWall = (wx: number, dir: 1 | -1, zCenter = -0.2) => {
     const board = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.95, 2.6), pegboardMat);
-    board.position.set(wx, VY + 1.48, -0.2);
+    board.position.set(wx, VY + 1.48, zCenter);
     vanInteriorGroup.add(board);
 
     const tx = wx + dir * 0.06;
 
     // 1. Big Wrench (Schraubenschlüssel)
     const wrenchShaft = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.06), toolSteelMat);
-    wrenchShaft.position.set(tx, VY + 1.52, -1.05);
+    wrenchShaft.position.set(tx, VY + 1.52, zCenter - 0.85);
     const wrenchJaw = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.11, 0.14), toolSteelMat);
-    wrenchJaw.position.set(tx, VY + 1.74, -1.05);
+    wrenchJaw.position.set(tx, VY + 1.74, zCenter - 0.85);
     vanInteriorGroup.add(wrenchShaft, wrenchJaw);
 
     // 2. Hammer
     const hammerHandle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.44, 0.05), woodDeckMat);
-    hammerHandle.position.set(tx, VY + 1.48, -0.6);
+    hammerHandle.position.set(tx, VY + 1.48, zCenter - 0.4);
     const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 0.22), toolSteelMat);
-    hammerHead.position.set(tx, VY + 1.72, -0.6);
+    hammerHead.position.set(tx, VY + 1.72, zCenter - 0.4);
     vanInteriorGroup.add(hammerHandle, hammerHead);
 
     // 3. Hand Saw (Fuchsschwanz-Säge)
     const sawBlade = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.56, 0.16), toolSteelMat);
-    sawBlade.position.set(tx, VY + 1.44, -0.05);
+    sawBlade.position.set(tx, VY + 1.44, zCenter + 0.15);
     const sawGrip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.16, 0.18), toolRedMat);
-    sawGrip.position.set(tx, VY + 1.78, -0.05);
+    sawGrip.position.set(tx, VY + 1.78, zCenter + 0.15);
     vanInteriorGroup.add(sawBlade, sawGrip);
 
     // 4. Screwdrivers (Schraubendreher)
-    [0.43, 0.63].forEach((sz, idx) => {
+    [0.63, 0.83].forEach((sz, idx) => {
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.28, 8), toolSteelMat);
-      shaft.position.set(tx, VY + 1.42, sz);
+      shaft.position.set(tx, VY + 1.42, zCenter + sz);
       const grip = new THREE.Mesh(
         new THREE.CylinderGeometry(0.028, 0.024, 0.14, 8),
         idx === 0 ? toolYellowMat : toolRedMat,
       );
-      grip.position.set(tx, VY + 1.62, sz);
+      grip.position.set(tx, VY + 1.62, zCenter + sz);
       vanInteriorGroup.add(shaft, grip);
     });
 
     // 5. Pliers (Zange)
     const pGripL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.03), toolRedMat);
-    pGripL.position.set(tx, VY + 1.45, 0.93);
+    pGripL.position.set(tx, VY + 1.45, zCenter + 1.13);
     pGripL.rotation.x = 0.18;
     const pGripR = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.03), toolRedMat);
-    pGripR.position.set(tx, VY + 1.45, 1.0);
+    pGripR.position.set(tx, VY + 1.45, zCenter + 1.2);
     pGripR.rotation.x = -0.18;
     const pHead = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.12, 0.09), toolSteelMat);
-    pHead.position.set(tx, VY + 1.62, 0.965);
+    pHead.position.set(tx, VY + 1.62, zCenter + 1.165);
     vanInteriorGroup.add(pGripL, pGripR, pHead);
   };
 
-  buildToolWall(-1.55, 1);
-  buildToolWall(1.55, -1);
+  buildToolWall(-1.85, 1, -0.1);
+  buildToolWall(1.85, -1, 1.85);
 
-  // Red craftsman toolbox on the van floor front-left
-  const toolBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.66), toolRedMat);
-  toolBox.position.set(-1.16, VY + 0.17, -2.34);
+  // Red craftsman toolbox on the van floor front-left beside Crafting-Table
+  const toolBox = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.34, 0.56), toolRedMat);
+  toolBox.position.set(-1.62, VY + 0.17, -2.55);
   vanInteriorGroup.add(toolBox);
 
-  // Colliders inside Van Interior (keep player inside narrow walls, around operating table & crafting bench)
+  // Colliders inside Van Interior (keep player inside walls, around operating table, crafting bench & meat hooks)
   vanInteriorColliders.push(
-    { minX: -2.0, maxX: -1.42, minZ: -3.2, maxZ: 3.2, maxY: -28 },
-    { minX: 1.42, maxX: 2.0, minZ: -3.2, maxZ: 3.2, maxY: -28 },
-    { minX: -2.0, maxX: 2.0, minZ: -3.2, maxZ: -2.65, maxY: -28 },
-    { minX: -2.0, maxX: 2.0, minZ: 2.65, maxZ: 3.2, maxY: -28 },
-    // Operating table collider (shifted slightly left so right aisle reaches the Crafting-Table)
-    { minX: -0.78, maxX: 0.26, minZ: -1.12, maxZ: 1.22, maxY: -28 },
-    // Crafting-Table collider at the front wall
-    { minX: -0.52, maxX: 1.02, minZ: -2.74, maxZ: -2.0, maxY: -28 },
+    { minX: -2.2, maxX: -1.72, minZ: -3.5, maxZ: 3.5, maxY: -28 },
+    { minX: 1.72, maxX: 2.2, minZ: -3.5, maxZ: 3.5, maxY: -28 },
+    { minX: -2.2, maxX: 2.2, minZ: -3.5, maxZ: -2.95, maxY: -28 },
+    { minX: -2.2, maxX: 2.2, minZ: 2.95, maxZ: 3.5, maxY: -28 },
+    // Operating table collider (left-center, leaving spacious central aisle)
+    { minX: -1.16, maxX: -0.1, minZ: -1.02, maxZ: 1.32, maxY: -28 },
+    // Crafting-Table collider at front-left wall
+    { minX: -1.46, maxX: 0.1, minZ: -3.05, maxZ: -2.28, maxY: -28 },
+    // Fleischerhaken rack collider along right side beside Crafting-Table
+    { minX: 0.92, maxX: 1.95, minZ: -2.95, maxZ: 0.65, maxY: -28 },
   );
 
   vanInteriorGroup.visible = false;
@@ -5331,6 +5470,7 @@ export function buildOakbridgeWorld(
     playerVan,
     tableNpcGroup,
     tableNpcRig: tableNpcDummy,
+    hookNpcSlots,
     workbenchPistolGroup: wbPistol,
     workbenchSuppressorMounted: wbSuppMounted,
     workbenchSuppressorLoose: wbSuppLoose,

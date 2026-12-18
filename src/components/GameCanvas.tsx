@@ -13,11 +13,14 @@ import {
   OrganItem,
   SavedProgress,
   SpeechBubble,
+  VanBodyEntry,
+  VanNpcStyle,
 } from '../types/game';
 import { getTotalConsumableCount } from '../game/consumables';
 import {
   animateCharacterRig,
   applyCharacterCustomization,
+  applyNpcStyleToRig,
   applyRagdollPose,
   buildAgent47,
   syncCharacterDismemberment,
@@ -35,6 +38,7 @@ import {
   isBodyDismembered,
   isShopWorkerAvailable,
   launchRagdoll,
+  MAX_VAN_HOOKS,
   resolveVehicleDriveOverAndWheels,
   type SeveredLimbMap,
   SHOP_WORKER_RESPAWN_SEC,
@@ -95,6 +99,8 @@ interface GameCanvasProps {
   titleMode?: boolean;
   hasTableNpc: boolean;
   tableSeveredLimbs: SeveredLimbMap | null;
+  tableNpcStyle: VanNpcStyle | null;
+  hookedNpcs: VanBodyEntry[];
   consumableTrigger: { seq: number; item: ConsumableItem } | null;
   timePresetTrigger?: { seq: number; minutes: number } | null;
   customization?: CharacterCustomization;
@@ -104,11 +110,23 @@ interface GameCanvasProps {
   onOpenGasShop: (shopId: string, shopLabel: string) => void;
   onOpenAutoShop: () => void;
   onOpenTableInventory: () => void;
+  onOpenHooksModal: () => void;
   onOpenCraftingTable: () => void;
   onOpenWardrobe?: () => void;
   onOpenBusiness?: () => void;
   onOpenContracts?: () => void;
-  onPlaceNpcOnTable: (npcName: string, organs: OrganItem[], severedLimbs: SeveredLimbMap) => void;
+  onPlaceNpcOnTable: (
+    npcName: string,
+    organs: OrganItem[],
+    severedLimbs: SeveredLimbMap,
+    style?: VanNpcStyle,
+  ) => void;
+  onHangNpcOnHook: (
+    npcName: string,
+    organs: OrganItem[],
+    severedLimbs: SeveredLimbMap,
+    style?: VanNpcStyle,
+  ) => void;
   onProgressChange: (progress: SavedProgress) => void;
   onHudUpdate: (snapshot: HudSnapshot) => void;
 }
@@ -140,6 +158,8 @@ export function GameCanvas({
   titleMode = false,
   hasTableNpc,
   tableSeveredLimbs,
+  tableNpcStyle,
+  hookedNpcs,
   consumableTrigger,
   timePresetTrigger = null,
   customization,
@@ -149,11 +169,13 @@ export function GameCanvas({
   onOpenGasShop,
   onOpenAutoShop,
   onOpenTableInventory,
+  onOpenHooksModal,
   onOpenCraftingTable,
   onOpenWardrobe,
   onOpenBusiness,
   onOpenContracts,
   onPlaceNpcOnTable,
+  onHangNpcOnHook,
   onProgressChange,
   onHudUpdate,
 }: GameCanvasProps) {
@@ -172,6 +194,10 @@ export function GameCanvas({
   hasTableNpcRef.current = hasTableNpc;
   const tableSeveredLimbsRef = useRef<SeveredLimbMap | null>(tableSeveredLimbs);
   tableSeveredLimbsRef.current = tableSeveredLimbs;
+  const tableNpcStyleRef = useRef<VanNpcStyle | null>(tableNpcStyle);
+  tableNpcStyleRef.current = tableNpcStyle;
+  const hookedNpcsRef = useRef<VanBodyEntry[]>(hookedNpcs);
+  hookedNpcsRef.current = hookedNpcs;
   const pendingConsumableRef = useRef<ConsumableItem | null>(null);
   const pendingTimePresetRef = useRef<number | null>(null);
   const customizationRef = useRef<CharacterCustomization | undefined>(customization);
@@ -201,6 +227,8 @@ export function GameCanvas({
   onOpenAutoShopRef.current = onOpenAutoShop;
   const onOpenTableInventoryRef = useRef(onOpenTableInventory);
   onOpenTableInventoryRef.current = onOpenTableInventory;
+  const onOpenHooksModalRef = useRef(onOpenHooksModal);
+  onOpenHooksModalRef.current = onOpenHooksModal;
   const onOpenCraftingTableRef = useRef(onOpenCraftingTable);
   onOpenCraftingTableRef.current = onOpenCraftingTable;
   const onOpenWardrobeRef = useRef(onOpenWardrobe);
@@ -211,6 +239,8 @@ export function GameCanvas({
   onOpenContractsRef.current = onOpenContracts;
   const onPlaceNpcOnTableRef = useRef(onPlaceNpcOnTable);
   onPlaceNpcOnTableRef.current = onPlaceNpcOnTable;
+  const onHangNpcOnHookRef = useRef(onHangNpcOnHook);
+  onHangNpcOnHookRef.current = onHangNpcOnHook;
   const onProgressRef = useRef(onProgressChange);
   onProgressRef.current = onProgressChange;
   const onHudRef = useRef(onHudUpdate);
@@ -279,12 +309,12 @@ export function GameCanvas({
     const scene = new THREE.Scene();
     const surfaceSkyColor = new THREE.Color(0x82c4f8);
     const nightSkyColor = new THREE.Color(0x050a14);
-    const sewerBgColor = new THREE.Color(0x0c120e);
+    const sewerBgColor = new THREE.Color(0x1a2621);
     const vanBgColor = new THREE.Color(0x111317);
     scene.background = surfaceSkyColor.clone();
     const surfaceFog = new THREE.FogExp2(0xbfdcf0, 0.0028);
     const nightFog = new THREE.FogExp2(0x080f1c, 0.0155);
-    const sewerFog = new THREE.FogExp2(0x0c120e, 0.032);
+    const sewerFog = new THREE.FogExp2(0x1a2621, 0.011);
     scene.fog = surfaceFog;
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -603,20 +633,28 @@ export function GameCanvas({
       if (layer === 'underground') {
         scene.background = sewerBgColor.clone();
         scene.fog = sewerFog;
-        scene.environmentIntensity = 0.14;
+        scene.environmentIntensity = 0.58;
         world.skyDome.visible = false;
-        sunLight.intensity = 0.1;
-        hemiLight.intensity = 0.35;
-        rimLight.intensity = 0.08;
+        sunLight.color.setHex(0xf1f5f9);
+        sunLight.intensity = 0.35;
+        hemiLight.color.setHex(0xe2ece7);
+        hemiLight.groundColor.setHex(0x526059);
+        hemiLight.intensity = 1.15;
+        rimLight.intensity = 0.35;
+        renderer.toneMappingExposure = 1.18;
         rainSystem.mesh.visible = false;
       } else if (layer === 'van_interior') {
         scene.background = vanBgColor.clone();
         scene.fog = null;
-        scene.environmentIntensity = 0.22;
+        scene.environmentIntensity = 0.45;
         world.skyDome.visible = false;
-        sunLight.intensity = 0.05;
-        hemiLight.intensity = 0.45;
-        rimLight.intensity = 0.05;
+        sunLight.color.setHex(0xf8fafc);
+        sunLight.intensity = 0.15;
+        hemiLight.color.setHex(0xe2e8f0);
+        hemiLight.groundColor.setHex(0x334155);
+        hemiLight.intensity = 0.72;
+        rimLight.intensity = 0.15;
+        renderer.toneMappingExposure = 1.12;
         rainSystem.mesh.visible = false;
       } else {
         world.skyDome.visible = true;
@@ -728,7 +766,7 @@ export function GameCanvas({
     const onPointerUp = (e: PointerEvent) => {
       const dragDist = Math.hypot(e.clientX - downX, e.clientY - downY);
       isDragging = false;
-      // Direct click/tap on Crafting-Table or Operationsliege inside First-Person Van
+      // Direct click/tap on Crafting-Table, Fleischerhaken or Operationsliege inside First-Person Van
       if (inVanInterior && !pausedRef.current && dragDist < 8) {
         const rect = renderer.domElement.getBoundingClientRect();
         _ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -739,10 +777,20 @@ export function GameCanvas({
           onOpenCraftingTableRef.current();
           return;
         }
+        if (hits.some((h) => h.object.userData.isMeatHook)) {
+          if (hookedNpcsRef.current.length > 0) {
+            onOpenHooksModalRef.current();
+          } else {
+            showToast('Alle 5 Fleischerhaken sind leer — lade weitere NPCs in den Van');
+          }
+          return;
+        }
         const hitTable = hits.some((h) => h.object.userData.isTableNpc);
         if (hitTable) {
           if (hasTableNpcRef.current) {
             onOpenTableInventoryRef.current();
+          } else if (hookedNpcsRef.current.length > 0) {
+            onOpenHooksModalRef.current();
           } else {
             showToast('Die Operationsliege ist leer — bringe einen bewusstlosen NPC herein');
           }
@@ -837,6 +885,64 @@ export function GameCanvas({
         }
       }
       return false;
+    };
+
+    const findSafeVanExitPos = (
+      prefer: 'cab' | 'rear',
+      underground: boolean,
+    ): [number, number] => {
+      const v = world.playerVan;
+      const sideX = Math.cos(v.yaw);
+      const sideZ = -Math.sin(v.yaw);
+      const fwdX = Math.sin(v.yaw);
+      const fwdZ = Math.cos(v.yaw);
+      const baseY = world.groundHeightAt(v.x, v.z, underground);
+
+      const orderedOffsets: [number, number][] =
+        prefer === 'rear'
+          ? [
+              [-fwdX * 3.25, -fwdZ * 3.25],
+              [-fwdX * 3.55 - sideX * 1.05, -fwdZ * 3.55 - sideZ * 1.05],
+              [-fwdX * 3.55 + sideX * 1.05, -fwdZ * 3.55 + sideZ * 1.05],
+              [-sideX * 2.35, -sideZ * 2.35],
+              [sideX * 2.35, sideZ * 2.35],
+              [-sideX * 2.6 - fwdX * 1.2, -sideZ * 2.6 - fwdZ * 1.2],
+              [sideX * 2.6 - fwdX * 1.2, sideZ * 2.6 - fwdZ * 1.2],
+              [fwdX * 3.45, fwdZ * 3.45],
+            ]
+          : [
+              [-sideX * 2.35, -sideZ * 2.35],
+              [sideX * 2.35, sideZ * 2.35],
+              [-sideX * 2.5 + fwdX * 1.0, -sideZ * 2.5 + fwdZ * 1.0],
+              [sideX * 2.5 + fwdX * 1.0, sideZ * 2.5 + fwdZ * 1.0],
+              [-fwdX * 3.3, -fwdZ * 3.3],
+              [fwdX * 3.45, fwdZ * 3.45],
+            ];
+
+      const isClear = (cx: number, cz: number, enforceHeight: boolean): boolean => {
+        const gy = world.groundHeightAt(cx, cz, underground);
+        if (enforceHeight && Math.abs(gy - baseY) > 2.2) return false;
+        return !collidesAt(cx, cz, gy, false);
+      };
+
+      for (const [ox, oz] of orderedOffsets) {
+        const cx = v.x + ox;
+        const cz = v.z + oz;
+        if (isClear(cx, cz, true)) return [cx, cz];
+      }
+
+      const baseAngle = v.yaw + (prefer === 'rear' ? Math.PI : -Math.PI * 0.5);
+      for (const enforceHeight of [true, false]) {
+        for (const dist of [2.5, 3.1, 3.8, 4.6, 5.4]) {
+          for (let step = 0; step < 16; step++) {
+            const ang = baseAngle + (step * Math.PI * 2) / 16;
+            const cx = v.x + Math.sin(ang) * dist;
+            const cz = v.z + Math.cos(ang) * dist;
+            if (isClear(cx, cz, enforceHeight)) return [cx, cz];
+          }
+        }
+      }
+      return [v.x + orderedOffsets[0][0], v.z + orderedOffsets[0][1]];
     };
 
     const vanCollidesAt = (
@@ -1220,13 +1326,30 @@ export function GameCanvas({
         }
       }
 
-      // Sync table NPC (torso-only if dismembered!), Van front spikes & crafting-table props
+      // Sync table NPC, 5 Fleischerhaken NPCs, Van front spikes & crafting-table props
       world.tableNpcGroup.visible = hasTableNpcRef.current;
+      if (hasTableNpcRef.current) {
+        applyNpcStyleToRig(world.tableNpcRig, tableNpcStyleRef.current ?? undefined);
+      }
       syncCharacterDismemberment(
         world.tableNpcRig,
         tableSeveredLimbsRef.current ?? createInitialSeveredLimbs(),
         false,
       );
+      const currentHooks = hookedNpcsRef.current;
+      for (let hi = 0; hi < world.hookNpcSlots.length; hi++) {
+        const slot = world.hookNpcSlots[hi];
+        const hooked = currentHooks[hi];
+        if (hooked) {
+          slot.npcGroup.visible = true;
+          applyNpcStyleToRig(slot.rig, hooked.style);
+          syncCharacterDismemberment(slot.rig, hooked.severedLimbs, false);
+          slot.hookGroup.rotation.z = Math.sin(elapsed * 1.4 + hi * 1.55) * 0.035;
+        } else {
+          slot.npcGroup.visible = false;
+          slot.hookGroup.rotation.z = THREE.MathUtils.damp(slot.hookGroup.rotation.z, 0, 8, dt);
+        }
+      }
       world.playerVan.frontSpikesGroup.visible = hasActiveVanSpikes(
         progressRef.current.ownedUpgrades,
         progressRef.current.vanSpikesEquipped,
@@ -1619,6 +1742,41 @@ export function GameCanvas({
           const nextZ = playerZ + vz * dt;
           if (!collidesAt(playerX, nextZ, playerY)) {
             playerZ = nextZ;
+          }
+
+          // Anti-stuck safeguard: if player ever overlaps the Van OBB, push cleanly outside
+          if (vanUnderground === isUnderground) {
+            const dxV = playerX - van.x;
+            const dzV = playerZ - van.z;
+            const cosV = Math.cos(-van.yaw);
+            const sinV = Math.sin(-van.yaw);
+            const lxV = dxV * cosV - dzV * sinV;
+            const lzV = dxV * sinV + dzV * cosV;
+            if (Math.abs(lxV) < 1.4 && Math.abs(lzV) < 2.7) {
+              const pushCands: [number, number][] = [
+                [lxV >= 0 ? 1.52 : -1.52, lzV],
+                [lxV, lzV >= 0 ? 2.82 : -2.82],
+                [lxV >= 0 ? -1.52 : 1.52, lzV],
+              ];
+              const fSin = Math.sin(van.yaw);
+              const fCos = Math.cos(van.yaw);
+              let pushed = false;
+              for (const [plx, plz] of pushCands) {
+                const wx = van.x + plx * fCos - plz * fSin;
+                const wz = van.z + plx * fSin + plz * fCos;
+                if (!collidesAt(wx, wz, world.groundHeightAt(wx, wz, isUnderground), false)) {
+                  playerX = wx;
+                  playerZ = wz;
+                  pushed = true;
+                  break;
+                }
+              }
+              if (!pushed) {
+                const [safeX, safeZ] = findSafeVanExitPos('cab', isUnderground);
+                playerX = safeX;
+                playerZ = safeZ;
+              }
+            }
           }
 
           // Realistic sprint shoulder-bump & knockdown momentum against walking pedestrians
@@ -2839,45 +2997,85 @@ export function GameCanvas({
         let closestDist = Infinity;
 
         if (inVanInterior) {
-          const dTable = Math.hypot(playerX - -0.24, playerZ - 0.05);
-          const dCraft = Math.hypot(playerX - 0.35, playerZ - -1.9);
-          const dDoor = Math.hypot(playerX - 0, playerZ - 2.55);
+          const dTable = Math.hypot(playerX - -0.62, playerZ - 0.15);
+          const hookZ = THREE.MathUtils.clamp(playerZ, -2.55, 0.25);
+          const dHooks = Math.hypot(playerX - 1.12, playerZ - hookZ);
+          const dCraft = Math.hypot(playerX - -0.68, playerZ - -2.1);
+          const dDoor = Math.hypot(playerX - 0, playerZ - 2.85);
+
+          const vanInteriorCandidates: {
+            dist: number;
+            point: InteractablePoint;
+          }[] = [];
           if (hasTableNpcRef.current && dTable <= 1.85) {
-            closest = {
-              id: 'van-table',
-              type: 'van_table',
-              title: 'Operationsliege öffnen',
-              subtitle: 'NPC auf der Liege anklicken oder Taste drücken',
-              district: currentDistrict.id,
-              x: -0.24,
-              y: -32,
-              z: 0.05,
-              radius: 1.85,
-            };
-          } else if (dCraft <= 1.75) {
-            closest = {
-              id: 'van-craft',
-              type: 'van_craft',
-              title: 'Crafting-Table öffnen',
-              subtitle: 'Pistole & Schalldämpfer zusammenbauen',
-              district: currentDistrict.id,
-              x: 0.25,
-              y: -32,
-              z: -2.38,
-              radius: 1.75,
-            };
-          } else if (dDoor <= 1.65) {
-            closest = {
-              id: 'van-exit',
-              type: 'van_exit',
-              title: 'Van verlassen',
-              subtitle: 'Hecktüren nach draußen öffnen',
-              district: currentDistrict.id,
-              x: 0,
-              y: -32,
-              z: 2.55,
-              radius: 1.65,
-            };
+            vanInteriorCandidates.push({
+              dist: dTable,
+              point: {
+                id: 'van-table',
+                type: 'van_table',
+                title: 'Operationsliege öffnen',
+                subtitle: 'NPC auf der Liege anklicken oder Taste drücken',
+                district: currentDistrict.id,
+                x: -0.62,
+                y: -32,
+                z: 0.15,
+                radius: 1.85,
+              },
+            });
+          }
+          if (hookedNpcsRef.current.length > 0 && dHooks <= 1.85) {
+            vanInteriorCandidates.push({
+              dist: dHooks,
+              point: {
+                id: 'van-hooks',
+                type: 'van_hooks',
+                title: `Fleischerhaken öffnen (${hookedNpcsRef.current.length}/${MAX_VAN_HOOKS})`,
+                subtitle: hasTableNpcRef.current
+                  ? 'Leere zuerst die Operationsliege um umzuladen'
+                  : 'Aufgehängten NPC auf die Operationsliege legen',
+                district: currentDistrict.id,
+                x: 1.12,
+                y: -32,
+                z: hookZ,
+                radius: 1.85,
+              },
+            });
+          }
+          if (dCraft <= 1.75) {
+            vanInteriorCandidates.push({
+              dist: dCraft,
+              point: {
+                id: 'van-craft',
+                type: 'van_craft',
+                title: 'Crafting-Table öffnen',
+                subtitle: 'Pistole & Schalldämpfer zusammenbauen',
+                district: currentDistrict.id,
+                x: -0.68,
+                y: -32,
+                z: -2.1,
+                radius: 1.75,
+              },
+            });
+          }
+          if (dDoor <= 1.55) {
+            vanInteriorCandidates.push({
+              dist: dDoor,
+              point: {
+                id: 'van-exit',
+                type: 'van_exit',
+                title: 'Van verlassen',
+                subtitle: 'Hecktüren nach draußen öffnen',
+                district: currentDistrict.id,
+                x: 0,
+                y: -32,
+                z: 2.85,
+                radius: 1.55,
+              },
+            });
+          }
+          vanInteriorCandidates.sort((a, b) => a.dist - b.dist);
+          if (vanInteriorCandidates.length > 0) {
+            closest = vanInteriorCandidates[0].point;
           }
         } else if (inVehicle) {
           if (!vanUnderground && Math.hypot(van.x - 99, van.z - 54) < 9.5) {
@@ -2952,11 +3150,26 @@ export function GameCanvas({
 
             if (carriedPed && (dRear <= 3.6 || dCab <= 3.6)) {
               const isTorso = isBodyDismembered(carriedPed.severedLimbs);
+              const tableBusy = hasTableNpcRef.current;
+              const hookCount = hookedNpcsRef.current.length;
+              const canHook = hookCount < MAX_VAN_HOOKS;
               closest = {
                 id: 'van-rear',
                 type: 'van_rear',
-                title: isTorso ? 'Torso hinten in den Van bringen' : 'NPC hinten in den Van bringen',
-                subtitle: 'Auf die Operationsliege legen',
+                title: !tableBusy
+                  ? isTorso
+                    ? 'Torso auf Liege laden'
+                    : 'NPC auf Liege laden'
+                  : canHook
+                    ? isTorso
+                      ? 'Torso an Fleischerhaken hängen'
+                      : 'NPC an Fleischerhaken hängen'
+                    : `Van voll (Liege + ${MAX_VAN_HOOKS}/${MAX_VAN_HOOKS} Haken)`,
+                subtitle: !tableBusy
+                  ? 'Danach nochmal drücken um in den Van zu steigen'
+                  : canHook
+                    ? `Liege belegt — Haken ${hookCount + 1}/${MAX_VAN_HOOKS} (danach nochmal drücken)`
+                    : 'Entnimm zuerst Organe im Laderaum',
                 district: currentDistrict.id,
                 x: rearX,
                 y: isUnderground ? -14 : 0,
@@ -2996,28 +3209,21 @@ export function GameCanvas({
         if (inp.interactPressed) {
           inp.interactPressed = false;
           if (inVehicle) {
-            const sideX = Math.cos(van.yaw);
-            const sideZ = -Math.sin(van.yaw);
-            const candidates: [number, number][] = [
-              [van.x - sideX * 2.35, van.z - sideZ * 2.35],
-              [van.x + sideX * 2.35, van.z + sideZ * 2.35],
-              [van.x - Math.sin(van.yaw) * 3.2, van.z - Math.cos(van.yaw) * 3.2],
-              [van.x + Math.sin(van.yaw) * 3.4, van.z + Math.cos(van.yaw) * 3.4],
-            ];
-            let exitPos: [number, number] = candidates[0];
-            for (const cand of candidates) {
-              if (!collidesAt(cand[0], cand[1], isUnderground ? -14 : 0, true)) {
-                exitPos = cand;
-                break;
-              }
-            }
             inVehicle = false;
             van.steerAngle = 0;
             for (const fw of van.frontWheels) fw.rotation.y = 0;
+            if (Math.hypot(vanPhys.vx, vanPhys.vz) < 2.0) {
+              vanPhys.vx = 0;
+              vanPhys.vz = 0;
+              van.speed = 0;
+            }
             setVanHeadlights(false);
+            const exitPos = findSafeVanExitPos('cab', isUnderground);
             playerX = exitPos[0];
             playerZ = exitPos[1];
             playerY = world.groundHeightAt(playerX, playerZ, isUnderground);
+            playerVelY = 0;
+            isGrounded = true;
             prevPlayerX = playerX;
             prevPlayerZ = playerZ;
             agent47.root.visible = true;
@@ -3027,54 +3233,88 @@ export function GameCanvas({
           } else if (closest) {
             if (closest.type === 'van_table') {
               onOpenTableInventoryRef.current();
+            } else if (closest.type === 'van_hooks') {
+              onOpenHooksModalRef.current();
             } else if (closest.type === 'van_craft') {
               onOpenCraftingTableRef.current();
             } else if (closest.type === 'van_exit') {
-              const rearOutX = van.x - Math.sin(van.yaw) * 3.25;
-              const rearOutZ = van.z - Math.cos(van.yaw) * 3.25;
               setEnvironmentLayer(vanUnderground ? 'underground' : 'surface');
-              playerX = rearOutX;
-              playerZ = rearOutZ;
+              const exitPos = findSafeVanExitPos('rear', vanUnderground);
+              playerX = exitPos[0];
+              playerZ = exitPos[1];
               playerY = world.groundHeightAt(playerX, playerZ, vanUnderground);
+              playerVelY = 0;
+              isGrounded = true;
+              prevPlayerX = playerX;
+              prevPlayerZ = playerZ;
               playerYaw = van.yaw + Math.PI;
               camYaw = playerYaw;
               camPitch = 0.28;
               agent47.root.visible = true;
+              agent47.root.position.set(playerX, playerY, playerZ);
               soundEngine.playDoorLatch();
               showToast('Van-Laderaum verlassen');
             } else if (closest.type === 'van_rear') {
               if (carriedPed) {
                 const isTorso = isBodyDismembered(carriedPed.severedLimbs);
-                onPlaceNpcOnTableRef.current(carriedPed.name, carriedPed.organs, {
-                  ...carriedPed.severedLimbs,
-                });
-                syncCharacterDismemberment(world.tableNpcRig, carriedPed.severedLimbs, false);
-                carriedPed.state = 'done';
-                if (!carriedPed.isShopWorker) {
-                  carriedPed.respawnTimer = 26;
-                } else if (!carriedPed.respawnActive || carriedPed.respawnTimer <= 0) {
-                  carriedPed.respawnActive = true;
-                  carriedPed.respawnTimer = SHOP_WORKER_RESPAWN_SEC;
+                const bodyLabel = isTorso ? `Torso (${carriedPed.name})` : carriedPed.name;
+                const markCarriedPedLoaded = (ped: WorldPedestrian) => {
+                  ped.state = 'done';
+                  if (!ped.isShopWorker) {
+                    ped.respawnTimer = 26;
+                  } else if (!ped.respawnActive || ped.respawnTimer <= 0) {
+                    ped.respawnActive = true;
+                    ped.respawnTimer = SHOP_WORKER_RESPAWN_SEC;
+                  }
+                  ped.rig.root.visible = false;
+                };
+
+                if (!hasTableNpcRef.current) {
+                  onPlaceNpcOnTableRef.current(
+                    carriedPed.name,
+                    carriedPed.organs,
+                    { ...carriedPed.severedLimbs },
+                    carriedPed.rig.style,
+                  );
+                  applyNpcStyleToRig(world.tableNpcRig, carriedPed.rig.style);
+                  syncCharacterDismemberment(world.tableNpcRig, carriedPed.severedLimbs, false);
+                  world.tableNpcGroup.visible = true;
+                  markCarriedPedLoaded(carriedPed);
+                  carriedPed = null;
+                  soundEngine.playDoorLatch();
+                  showToast(
+                    `${bodyLabel} auf Operationsliege geladen — nochmal [${formatKeyCode(kb.interact)}] zum Einsteigen`,
+                  );
+                } else if (hookedNpcsRef.current.length < MAX_VAN_HOOKS) {
+                  const nextHookIdx = hookedNpcsRef.current.length + 1;
+                  onHangNpcOnHookRef.current(
+                    carriedPed.name,
+                    carriedPed.organs,
+                    { ...carriedPed.severedLimbs },
+                    carriedPed.rig.style,
+                  );
+                  markCarriedPedLoaded(carriedPed);
+                  carriedPed = null;
+                  soundEngine.playDoorLatch();
+                  showToast(
+                    `Liege belegt — ${bodyLabel} am Fleischerhaken (${nextHookIdx}/${MAX_VAN_HOOKS}) aufgehängt · nochmal [${formatKeyCode(kb.interact)}] zum Einsteigen`,
+                  );
+                } else {
+                  showToast(
+                    `Van ist voll (Liege + ${MAX_VAN_HOOKS}/${MAX_VAN_HOOKS} Fleischerhaken belegt) — erst Organe entnehmen!`,
+                  );
                 }
-                carriedPed.rig.root.visible = false;
-                carriedPed = null;
-                world.tableNpcGroup.visible = true;
-                showToast(
-                  isTorso
-                    ? 'Torso auf die Operationsliege gelegt — klicke ihn an'
-                    : 'NPC auf die Operationsliege gelegt — klicke ihn an',
-                );
               } else {
-                showToast('Laderaum betreten — klicke auf Liege oder Crafting-Table');
+                setEnvironmentLayer('van_interior');
+                playerX = 0;
+                playerY = -32;
+                playerZ = 2.35;
+                camYaw = Math.PI;
+                camPitch = 0.14;
+                agent47.root.visible = false;
+                soundEngine.playDoorLatch();
+                showToast('Laderaum betreten — klicke auf Liege, Haken oder Crafting-Table');
               }
-              setEnvironmentLayer('van_interior');
-              playerX = 0;
-              playerY = -32;
-              playerZ = 1.9;
-              camYaw = Math.PI;
-              camPitch = 0.14;
-              agent47.root.visible = false;
-              soundEngine.playDoorLatch();
             } else if (closest.type === 'van_cab') {
               inVehicle = true;
               inputRef.current.crouch = false;
@@ -3207,6 +3447,7 @@ export function GameCanvas({
             inGasStationShop,
             carryingNpc: Boolean(carriedPed),
             tableHasNpc: hasTableNpcRef.current,
+            hookedCount: hookedNpcsRef.current.length,
             vehicleSpeedKmh: Math.round(Math.abs(van.speed) * 3.6),
             vanX: van.x,
             vanZ: van.z,
@@ -3255,17 +3496,19 @@ export function GameCanvas({
                       ? 'van'
                       : closest.type === 'van_table'
                         ? 'table'
-                        : closest.type === 'van_craft'
-                          ? 'craft'
-                          : closest.type === 'npc_knocked'
-                            ? 'npc'
-                            : closest.type === 'gas_shop'
-                              ? 'shop'
-                              : closest.type === 'auto_shop'
-                                ? 'auto_shop'
-                                : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
-                                  ? 'vendor'
-                                  : 'sewer',
+                        : closest.type === 'van_hooks'
+                          ? 'hooks'
+                          : closest.type === 'van_craft'
+                            ? 'craft'
+                            : closest.type === 'npc_knocked'
+                              ? 'npc'
+                              : closest.type === 'gas_shop'
+                                ? 'shop'
+                                : closest.type === 'auto_shop'
+                                  ? 'auto_shop'
+                                  : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
+                                    ? 'vendor'
+                                    : 'sewer',
               };
             })(),
             isCrouching,

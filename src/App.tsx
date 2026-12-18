@@ -6,6 +6,7 @@ import { TouchControls } from './components/TouchControls';
 import {
   canAimWeapon,
   craftPistolWithSuppressor,
+  MAX_VAN_HOOKS,
   type SeveredLimbMap,
 } from './game/combatPhysics';
 import {
@@ -30,6 +31,8 @@ import {
   InputState,
   OrganItem,
   SavedProgress,
+  VanBodyEntry,
+  VanNpcStyle,
   WeaponItem,
 } from './types/game';
 
@@ -172,6 +175,7 @@ export default function App() {
   const [organBuyerOpen, setOrganBuyerOpen] = useState(false);
   const [weaponDealerOpen, setWeaponDealerOpen] = useState(false);
   const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [hooksModalOpen, setHooksModalOpen] = useState(false);
   const [craftingTableOpen, setCraftingTableOpen] = useState(false);
   const [autoShopOpen, setAutoShopOpen] = useState(false);
   const [gasShopState, setGasShopState] = useState<{ open: boolean; title: string }>({
@@ -186,11 +190,8 @@ export default function App() {
     seq: number;
     minutes: number;
   } | null>(null);
-  const [tableNpc, setTableNpc] = useState<{
-    name: string;
-    organs: OrganItem[];
-    severedLimbs: SeveredLimbMap;
-  } | null>(null);
+  const [tableNpc, setTableNpc] = useState<VanBodyEntry | null>(null);
+  const [hookedNpcs, setHookedNpcs] = useState<VanBodyEntry[]>([]);
 
   const [isTouchDevice] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -233,6 +234,7 @@ export default function App() {
     inGasStationShop: false,
     carryingNpc: false,
     tableHasNpc: false,
+    hookedCount: 0,
     vehicleSpeedKmh: 0,
     vanX: -124,
     vanZ: 72,
@@ -312,6 +314,7 @@ export default function App() {
         setOrganBuyerOpen(false);
         setWeaponDealerOpen(false);
         setTableModalOpen(false);
+        setHooksModalOpen(false);
         setCraftingTableOpen(false);
         setAutoShopOpen(false);
         setGasShopState((prev) => ({ ...prev, open: false }));
@@ -321,6 +324,7 @@ export default function App() {
         else if (organBuyerOpen) setOrganBuyerOpen(false);
         else if (weaponDealerOpen) setWeaponDealerOpen(false);
         else if (craftingTableOpen) setCraftingTableOpen(false);
+        else if (hooksModalOpen) setHooksModalOpen(false);
         else if (autoShopOpen) setAutoShopOpen(false);
         else if (gasShopState.open) setGasShopState((prev) => ({ ...prev, open: false }));
         else if (tableModalOpen) {
@@ -335,6 +339,7 @@ export default function App() {
         !organBuyerOpen &&
         !weaponDealerOpen &&
         !tableModalOpen &&
+        !hooksModalOpen &&
         !craftingTableOpen &&
         !autoShopOpen &&
         !gasShopState.open &&
@@ -387,6 +392,7 @@ export default function App() {
     organBuyerOpen,
     weaponDealerOpen,
     tableModalOpen,
+    hooksModalOpen,
     craftingTableOpen,
     autoShopOpen,
     gasShopState.open,
@@ -399,11 +405,69 @@ export default function App() {
   ]);
 
   const handlePlaceNpcOnTable = useCallback(
-    (npcName: string, organs: OrganItem[], severedLimbs: SeveredLimbMap) => {
-      setTableNpc({ name: npcName, organs, severedLimbs });
+    (
+      npcName: string,
+      organs: OrganItem[],
+      severedLimbs: SeveredLimbMap,
+      style?: VanNpcStyle,
+    ) => {
+      const entry: VanBodyEntry = {
+        uid: `van-body-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: npcName,
+        organs,
+        severedLimbs,
+        style,
+      };
+      setTableNpc((prevTable) => {
+        if (!prevTable) return entry;
+        setHookedNpcs((prevHooks) =>
+          prevHooks.length < MAX_VAN_HOOKS ? [...prevHooks, entry] : prevHooks,
+        );
+        return prevTable;
+      });
     },
     [],
   );
+
+  const handleHangNpcOnHook = useCallback(
+    (
+      npcName: string,
+      organs: OrganItem[],
+      severedLimbs: SeveredLimbMap,
+      style?: VanNpcStyle,
+    ) => {
+      const entry: VanBodyEntry = {
+        uid: `van-hook-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: npcName,
+        organs,
+        severedLimbs,
+        style,
+      };
+      setHookedNpcs((prev) =>
+        prev.length < MAX_VAN_HOOKS ? [...prev, entry] : prev,
+      );
+    },
+    [],
+  );
+
+  const handleMoveHookedToTable = useCallback(
+    (uid: string) => {
+      if (tableNpc) return;
+      const target = hookedNpcs.find((h) => h.uid === uid);
+      if (!target) return;
+      soundEngine.playDoorLatch();
+      setHookedNpcs((prev) => prev.filter((h) => h.uid !== uid));
+      setTableNpc(target);
+      setHooksModalOpen(false);
+      setTableModalOpen(true);
+    },
+    [tableNpc, hookedNpcs],
+  );
+
+  const handleRemoveHookedBody = useCallback((uid: string) => {
+    soundEngine.playDoorLatch();
+    setHookedNpcs((prev) => prev.filter((h) => h.uid !== uid));
+  }, []);
 
   const handleTakeOrgan = useCallback(
     (uid: string) => {
@@ -623,6 +687,8 @@ export default function App() {
     localStorage.removeItem(SAVE_KEY);
     setSavedProgress(DEFAULT_SAVE);
     setTableNpc(null);
+    setHookedNpcs([]);
+    setHooksModalOpen(false);
     setSettingsOpen(false);
     window.location.reload();
   }, []);
@@ -633,6 +699,7 @@ export default function App() {
     organBuyerOpen ||
     weaponDealerOpen ||
     tableModalOpen ||
+    hooksModalOpen ||
     craftingTableOpen ||
     autoShopOpen ||
     gasShopState.open;
@@ -654,6 +721,8 @@ export default function App() {
         titleMode={!started}
         hasTableNpc={Boolean(tableNpc)}
         tableSeveredLimbs={tableNpc?.severedLimbs ?? null}
+        tableNpcStyle={tableNpc?.style ?? null}
+        hookedNpcs={hookedNpcs}
         consumableTrigger={consumableTrigger}
         timePresetTrigger={timePresetTrigger}
         onOpenOrganBuyer={() => setOrganBuyerOpen(true)}
@@ -664,9 +733,12 @@ export default function App() {
         onOpenAutoShop={() => setAutoShopOpen(true)}
         onOpenTableInventory={() => {
           if (tableNpc) setTableModalOpen(true);
+          else if (hookedNpcs.length > 0) setHooksModalOpen(true);
         }}
+        onOpenHooksModal={() => setHooksModalOpen(true)}
         onOpenCraftingTable={() => setCraftingTableOpen(true)}
         onPlaceNpcOnTable={handlePlaceNpcOnTable}
+        onHangNpcOnHook={handleHangNpcOnHook}
         onProgressChange={setSavedProgress}
         onHudUpdate={setHud}
       />
@@ -678,8 +750,10 @@ export default function App() {
           settings={settings}
           settingsOpen={settingsOpen}
           tableModalOpen={tableModalOpen}
+          hooksModalOpen={hooksModalOpen}
           craftingTableOpen={craftingTableOpen}
           tableNpc={tableNpc}
+          hookedNpcs={hookedNpcs}
           organBuyerOpen={organBuyerOpen}
           playerOrgans={savedProgress.organs}
           weaponDealerOpen={weaponDealerOpen}
@@ -698,6 +772,10 @@ export default function App() {
           onUpdateSettings={setSettings}
           onCapturingKeyChange={setCapturingKey}
           onCloseTableModal={handleCloseTableModal}
+          onOpenHooksModal={() => setHooksModalOpen(true)}
+          onCloseHooksModal={() => setHooksModalOpen(false)}
+          onMoveHookedToTable={handleMoveHookedToTable}
+          onRemoveHookedBody={handleRemoveHookedBody}
           onCloseCraftingTable={() => setCraftingTableOpen(false)}
           onCraftPistolSuppressor={handleCraftPistolSuppressor}
           onTakeOrgan={handleTakeOrgan}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Anchor,
   BriefcaseMedical,
   Car,
   Check,
@@ -24,6 +25,7 @@ import {
   Sunset,
   Swords,
   Target,
+  Trash2,
   Volume2,
   VolumeX,
   Wrench,
@@ -36,13 +38,14 @@ import {
   HudSnapshot,
   KeyAction,
   OrganItem,
+  VanBodyEntry,
   WeaponItem,
   WeatherMode,
 } from '../types/game';
 import {
   canAimWeapon,
   isBodyDismembered,
-  type SeveredLimbMap,
+  MAX_VAN_HOOKS,
 } from '../game/combatPhysics';
 import { GAS_SHOP_ITEMS, getOwnedHotbarConsumables } from '../game/consumables';
 import {
@@ -63,8 +66,10 @@ interface HudOverlayProps {
   settings: ControlSettings;
   settingsOpen: boolean;
   tableModalOpen: boolean;
+  hooksModalOpen: boolean;
   craftingTableOpen: boolean;
-  tableNpc: { name: string; organs: OrganItem[]; severedLimbs?: SeveredLimbMap } | null;
+  tableNpc: VanBodyEntry | null;
+  hookedNpcs: VanBodyEntry[];
   organBuyerOpen: boolean;
   playerOrgans: OrganItem[];
   weaponDealerOpen: boolean;
@@ -83,6 +88,10 @@ interface HudOverlayProps {
   onUpdateSettings: (next: ControlSettings) => void;
   onCapturingKeyChange?: (capturing: boolean) => void;
   onCloseTableModal: () => void;
+  onOpenHooksModal: () => void;
+  onCloseHooksModal: () => void;
+  onMoveHookedToTable: (uid: string) => void;
+  onRemoveHookedBody: (uid: string) => void;
   onCloseCraftingTable: () => void;
   onCraftPistolSuppressor: (action: 'assemble' | 'detach') => void;
   onTakeOrgan: (uid: string) => void;
@@ -177,8 +186,10 @@ export function HudOverlay({
   settings,
   settingsOpen,
   tableModalOpen,
+  hooksModalOpen,
   craftingTableOpen,
   tableNpc,
+  hookedNpcs,
   organBuyerOpen,
   playerOrgans,
   weaponDealerOpen,
@@ -197,6 +208,10 @@ export function HudOverlay({
   onUpdateSettings,
   onCapturingKeyChange,
   onCloseTableModal,
+  onOpenHooksModal: _onOpenHooksModal,
+  onCloseHooksModal,
+  onMoveHookedToTable,
+  onRemoveHookedBody,
   onCloseCraftingTable,
   onCraftPistolSuppressor,
   onTakeOrgan,
@@ -225,6 +240,7 @@ export function HudOverlay({
   const activeMenuKey:
     | 'crafting'
     | 'table'
+    | 'hooks'
     | 'organBuyer'
     | 'weaponDealer'
     | 'gasShop'
@@ -235,15 +251,17 @@ export function HudOverlay({
       ? 'crafting'
       : tableModalOpen && tableNpc
         ? 'table'
-        : organBuyerOpen
-          ? 'organBuyer'
-          : weaponDealerOpen
-            ? 'weaponDealer'
-            : gasShopOpen
-              ? 'gasShop'
-              : autoShopOpen
-                ? 'autoShop'
-                : null;
+        : hooksModalOpen
+          ? 'hooks'
+          : organBuyerOpen
+            ? 'organBuyer'
+            : weaponDealerOpen
+              ? 'weaponDealer'
+              : gasShopOpen
+                ? 'gasShop'
+                : autoShopOpen
+                  ? 'autoShop'
+                  : null;
 
   useEffect(() => {
     setMenuFocusIdx(0);
@@ -297,6 +315,7 @@ export function HudOverlay({
   const anyOverlayModal =
     settingsOpen ||
     tableModalOpen ||
+    hooksModalOpen ||
     craftingTableOpen ||
     organBuyerOpen ||
     weaponDealerOpen ||
@@ -337,6 +356,14 @@ export function HudOverlay({
       menuActions.push({ onTrigger: onRemoveTableBody });
     }
     menuActions.push({ onTrigger: onCloseTableModal });
+  } else if (activeMenuKey === 'hooks') {
+    for (const hookNpc of hookedNpcs) {
+      menuActions.push({
+        disabled: Boolean(tableNpc),
+        onTrigger: () => onMoveHookedToTable(hookNpc.uid),
+      });
+    }
+    menuActions.push({ onTrigger: onCloseHooksModal });
   } else if (activeMenuKey === 'organBuyer') {
     for (const organ of playerOrgans) {
       menuActions.push({
@@ -502,7 +529,7 @@ export function HudOverlay({
             </div>
             <p className="text-[11px] sm:text-xs text-neutral-400 mt-0.5 truncate sm:whitespace-nowrap">
               {hud.inVanInterior
-                ? 'First-Person · Operationsliege & Crafting-Table'
+                ? `Liege: ${hud.tableHasNpc ? 'belegt' : 'frei'} · Fleischerhaken: ${hud.hookedCount}/${MAX_VAN_HOOKS}`
                 : hud.district.subtitle}
             </p>
             <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-neutral-400 font-mono-num">
@@ -909,7 +936,7 @@ export function HudOverlay({
                 <span aria-hidden="true">·</span>
                 <span>Maus ziehen Umsehen</span>
                 <span aria-hidden="true">·</span>
-                <span>Crafting-Table / Liege anklicken oder {formatKeyCode(kb.interact)}</span>
+                <span>Liege / Haken / Table anklicken oder {formatKeyCode(kb.interact)}</span>
                 <span aria-hidden="true">·</span>
                 <span>{formatKeyCode(kb.interact)} an Tür Verlassen</span>
               </>
@@ -1620,7 +1647,11 @@ export function HudOverlay({
             <div className="mt-4 space-y-2.5 overflow-y-auto pr-1">
               {tableNpc.organs.length === 0 ? (
                 <div className="rounded-xl border border-neutral-800 bg-neutral-950/75 p-5 text-center text-sm text-neutral-300">
-                  Alle Organe wurden entnommen. Der leere Körper liegt noch auf der Operationsliege — trage ihn aus dem Van, um Platz für den nächsten zu machen.
+                  Alle Organe wurden entnommen. Der leere Körper liegt noch auf der Operationsliege —
+                  entferne ihn, um Platz für den nächsten zu machen
+                  {hookedNpcs.length > 0
+                    ? ` (noch ${hookedNpcs.length}/${MAX_VAN_HOOKS} am Fleischerhaken).`
+                    : '.'}
                 </div>
               ) : (
                 tableNpc.organs.map((organ, idx) => {
@@ -1725,6 +1756,131 @@ export function HudOverlay({
           </div>
         </div>
       )}
+
+      {/* FLEISCHERHAKEN STORAGE MODAL (MAX 5 EXTRA NPCS) */}
+      {hooksModalOpen && (() => {
+        const closeIdx = hookedNpcs.length;
+        const closeFocused = activeMenuKey === 'hooks' && clampedMenuFocusIdx === closeIdx;
+
+        return (
+          <div
+            data-testid="van-hooks-modal"
+            className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
+          >
+            <div className="w-full max-w-lg rounded-2xl border border-rose-500/45 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <Anchor className="h-5 w-5 text-rose-400" />
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-white">
+                      Fleischerhaken · {hookedNpcs.length}/{MAX_VAN_HOOKS}
+                    </h2>
+                    <p className="text-xs text-neutral-400">
+                      Neben dem Crafting-Table aufgehängt — bei freier Liege umladen
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseHooksModal}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 hover:text-white"
+                  aria-label="Schließen"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {tableNpc && (
+                <div className="mt-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-2.5 text-xs leading-relaxed text-amber-100">
+                  <span className="font-bold text-amber-300">Operationsliege belegt:</span>{' '}
+                  „{tableNpc.name}“ liegt noch auf der Liege. Entnimm dort zuerst die Organe oder
+                  entferne den Körper, bevor du einen Körper vom Haken auflegst.
+                </div>
+              )}
+
+              <div className="mt-4 space-y-2.5 overflow-y-auto pr-1">
+                {hookedNpcs.length === 0 ? (
+                  <div className="rounded-xl border border-neutral-800 bg-neutral-950/75 p-5 text-center text-sm text-neutral-400">
+                    Alle {MAX_VAN_HOOKS} Fleischerhaken sind leer. Wenn die Operationsliege belegt ist,
+                    werden weitere eingeladene NPCs automatisch hier aufgehängt.
+                  </div>
+                ) : (
+                  hookedNpcs.map((npc, idx) => {
+                    const focused = activeMenuKey === 'hooks' && clampedMenuFocusIdx === idx;
+                    const isTorso = isBodyDismembered(npc.severedLimbs);
+                    const totalVal = npc.organs.reduce((s, o) => s + o.value, 0);
+                    return (
+                      <div
+                        key={npc.uid}
+                        data-menu-focused={focused ? 'true' : undefined}
+                        onMouseEnter={() => setMenuFocusIdx(idx)}
+                        className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${
+                          focused
+                            ? 'border-amber-400 bg-neutral-900 ring-2 ring-amber-400/70'
+                            : 'border-neutral-800 bg-neutral-950/75'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-white truncate">
+                            <span className="mr-1.5 font-mono-num text-xs text-amber-400">
+                              [{idx + 1}]
+                            </span>
+                            {npc.name}
+                            {isTorso ? ' (Torso)' : ''}
+                          </div>
+                          <div className="text-xs font-mono-num text-emerald-400">
+                            {npc.organs.length} Organe · Gesamtwert ${totalVal}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={Boolean(tableNpc)}
+                            onClick={() => onMoveHookedToTable(npc.uid)}
+                            className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                              !tableNpc
+                                ? 'bg-emerald-500 text-neutral-950 hover:bg-emerald-400'
+                                : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                            }`}
+                          >
+                            {tableNpc ? 'Liege belegt' : 'Auf Liege legen'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveHookedBody(npc.uid)}
+                            title="Körper vom Haken entfernen"
+                            aria-label={`${npc.name} entfernen`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-700 bg-neutral-900 text-neutral-400 hover:border-red-500/60 hover:text-red-400 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
+                <span className="text-[11px] text-neutral-500">
+                  ↑↓ / W S Wählen · Enter Auflegen · 1–{closeIdx + 1} · Esc
+                </span>
+                <button
+                  type="button"
+                  data-menu-focused={closeFocused ? 'true' : undefined}
+                  onMouseEnter={() => setMenuFocusIdx(closeIdx)}
+                  onClick={onCloseHooksModal}
+                  className={`rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white ${
+                    closeFocused ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900' : ''
+                  }`}
+                >
+                  [{closeIdx + 1}] Schließen
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* DR. KROLL - ORGAN BUYER MODAL */}
       {organBuyerOpen && (() => {
