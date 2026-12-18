@@ -1278,7 +1278,13 @@ export function findAutoAimHeadTarget(
   return best;
 }
 
-export function canPlaceNpcInVan(carryingNpc: boolean, tableHasNpc: boolean): boolean {
-  return carryingNpc && !tableHasNpc;
+export const MAX_VAN_HOOKS = 5;
+
+export function canPlaceNpcInVan(
+  carryingNpc: boolean,
+  tableHasNpc: boolean,
+  hookedCount = 0,
+): boolean {
+  return carryingNpc && (!tableHasNpc || hookedCount < MAX_VAN_HOOKS);
 }
 

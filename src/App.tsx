@@ -6,6 +6,7 @@ import { TouchControls } from './components/TouchControls';
 import {
   canAimWeapon,
   craftPistolWithSuppressor,
+  MAX_VAN_HOOKS,
   type SeveredLimbMap,
 } from './game/combatPhysics';
 import {
@@ -21,16 +22,17 @@ import {
   getPreviousRequiredWeapon,
 } from './game/worldData';
 import { soundEngine } from './game/audio';
+import { createInitialClockState } from './game/weather';
 import {
   AutoShopUpgradeItem,
   ConsumableItem,
   ControlSettings,
-  GraphicsPreset,
-  GraphicsSettings,
   HudSnapshot,
   InputState,
   OrganItem,
   SavedProgress,
+  VanBodyEntry,
+  VanNpcStyle,
   WeaponItem,
 } from './types/game';
 
@@ -51,6 +53,9 @@ const DEFAULT_SAVE: SavedProgress = {
 
 const DEFAULT_SETTINGS: ControlSettings = {
   touchMode: 'auto',
+  graphicsQuality: 'auto',
+  weatherMode: 'auto',
+  timeScale: 1.0,
   cameraSensitivity: 1.0,
   autoFollowCamera: true,
   autoAim: true,
@@ -59,47 +64,6 @@ const DEFAULT_SETTINGS: ControlSettings = {
   muted: false,
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
-
-const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
-  preset: 'medium',
-  shadows: true,
-  bloom: true,
-  rainParticles: 1200,
-  colorGrading: true,
-  renderScale: 1.0,
-};
-
-function loadGraphicsSettings(): GraphicsSettings {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULT_GRAPHICS_SETTINGS;
-    const p = JSON.parse(raw) as Partial<ControlSettings & { graphics?: GraphicsSettings }>;
-    const g = p.graphics;
-    return {
-      preset: g && ['low', 'medium', 'high', 'ultra'].includes(g.preset) ? g.preset : 'medium',
-      shadows: typeof g?.shadows === 'boolean' ? g.shadows : true,
-      bloom: typeof g?.bloom === 'boolean' ? g.bloom : true,
-      rainParticles: typeof g?.rainParticles === 'number' ? g.rainParticles : 1200,
-      colorGrading: typeof g?.colorGrading === 'boolean' ? g.colorGrading : true,
-      renderScale: typeof g?.renderScale === 'number' ? g.renderScale : 1.0,
-    };
-  } catch {
-    return DEFAULT_GRAPHICS_SETTINGS;
-  }
-}
-
-function presetDefaults(preset: GraphicsPreset): GraphicsSettings {
-  switch (preset) {
-    case 'low':
-      return { preset: 'low', shadows: false, bloom: true, rainParticles: 300, colorGrading: true, renderScale: 0.75 };
-    case 'medium':
-      return { preset: 'medium', shadows: true, bloom: true, rainParticles: 800, colorGrading: true, renderScale: 1.0 };
-    case 'high':
-      return { preset: 'high', shadows: true, bloom: true, rainParticles: 1400, colorGrading: true, renderScale: 1.0 };
-    case 'ultra':
-      return { preset: 'ultra', shadows: true, bloom: true, rainParticles: 2400, colorGrading: true, renderScale: 1.25 };
-  }
-}
 
 const REMOVED_WEAPONS = new Set(['weapon-knuckles', 'weapon-knife']);
 
@@ -154,8 +118,32 @@ function loadSettings(): ControlSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const p = JSON.parse(raw) as Partial<ControlSettings>;
+    const graphicsQuality =
+      p.graphicsQuality === 'low' ||
+      p.graphicsQuality === 'medium' ||
+      p.graphicsQuality === 'high' ||
+      p.graphicsQuality === 'auto'
+        ? p.graphicsQuality
+        : 'auto';
+    const weatherMode =
+      p.weatherMode === 'auto' ||
+      p.weatherMode === 'clear' ||
+      p.weatherMode === 'cloudy' ||
+      p.weatherMode === 'rain' ||
+      p.weatherMode === 'heavy_rain' ||
+      p.weatherMode === 'fog' ||
+      p.weatherMode === 'storm'
+        ? p.weatherMode
+        : 'auto';
+    const timeScale =
+      typeof p.timeScale === 'number' && Number.isFinite(p.timeScale) && p.timeScale >= 0 && p.timeScale <= 20
+        ? p.timeScale
+        : 1.0;
     return {
       touchMode: p.touchMode === 'on' || p.touchMode === 'off' ? p.touchMode : 'auto',
+      graphicsQuality,
+      weatherMode,
+      timeScale,
       cameraSensitivity:
         typeof p.cameraSensitivity === 'number' ? p.cameraSensitivity : 1.0,
       autoFollowCamera:
@@ -177,9 +165,6 @@ function loadSettings(): ControlSettings {
 export default function App() {
   const [savedProgress, setSavedProgress] = useState<SavedProgress>(() => loadProgress());
   const [settings, setSettings] = useState<ControlSettings>(() => loadSettings());
-  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() =>
-    loadGraphicsSettings(),
-  );
   const [started, setStarted] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('autostart') === '1';
@@ -190,6 +175,7 @@ export default function App() {
   const [organBuyerOpen, setOrganBuyerOpen] = useState(false);
   const [weaponDealerOpen, setWeaponDealerOpen] = useState(false);
   const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [hooksModalOpen, setHooksModalOpen] = useState(false);
   const [craftingTableOpen, setCraftingTableOpen] = useState(false);
   const [autoShopOpen, setAutoShopOpen] = useState(false);
   const [gasShopState, setGasShopState] = useState<{ open: boolean; title: string }>({
@@ -200,11 +186,12 @@ export default function App() {
     seq: number;
     item: ConsumableItem;
   } | null>(null);
-  const [tableNpc, setTableNpc] = useState<{
-    name: string;
-    organs: OrganItem[];
-    severedLimbs: SeveredLimbMap;
+  const [timePresetTrigger, setTimePresetTrigger] = useState<{
+    seq: number;
+    minutes: number;
   } | null>(null);
+  const [tableNpc, setTableNpc] = useState<VanBodyEntry | null>(null);
+  const [hookedNpcs, setHookedNpcs] = useState<VanBodyEntry[]>([]);
 
   const [isTouchDevice] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -247,6 +234,7 @@ export default function App() {
     inGasStationShop: false,
     carryingNpc: false,
     tableHasNpc: false,
+    hookedCount: 0,
     vehicleSpeedKmh: 0,
     vanX: -124,
     vanZ: 72,
@@ -271,6 +259,7 @@ export default function App() {
     patrols: [],
     trafficCars: [],
     toastMessage: null,
+    clock: createInitialClockState(),
   });
 
   useEffect(() => {
@@ -284,14 +273,11 @@ export default function App() {
   useEffect(() => {
     soundEngine.setMuted(settings.muted);
     try {
-      localStorage.setItem(
-        SETTINGS_KEY,
-        JSON.stringify({ ...settings, graphics: graphicsSettings }),
-      );
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     } catch {
       // Ignore
     }
-  }, [settings, graphicsSettings]);
+  }, [settings]);
 
   // Prevent accidental mobile pull-to-refresh when swiping outside scrollable modal lists
   useEffect(() => {
@@ -328,6 +314,7 @@ export default function App() {
         setOrganBuyerOpen(false);
         setWeaponDealerOpen(false);
         setTableModalOpen(false);
+        setHooksModalOpen(false);
         setCraftingTableOpen(false);
         setAutoShopOpen(false);
         setGasShopState((prev) => ({ ...prev, open: false }));
@@ -337,6 +324,7 @@ export default function App() {
         else if (organBuyerOpen) setOrganBuyerOpen(false);
         else if (weaponDealerOpen) setWeaponDealerOpen(false);
         else if (craftingTableOpen) setCraftingTableOpen(false);
+        else if (hooksModalOpen) setHooksModalOpen(false);
         else if (autoShopOpen) setAutoShopOpen(false);
         else if (gasShopState.open) setGasShopState((prev) => ({ ...prev, open: false }));
         else if (tableModalOpen) {
@@ -351,6 +339,7 @@ export default function App() {
         !organBuyerOpen &&
         !weaponDealerOpen &&
         !tableModalOpen &&
+        !hooksModalOpen &&
         !craftingTableOpen &&
         !autoShopOpen &&
         !gasShopState.open &&
@@ -403,6 +392,7 @@ export default function App() {
     organBuyerOpen,
     weaponDealerOpen,
     tableModalOpen,
+    hooksModalOpen,
     craftingTableOpen,
     autoShopOpen,
     gasShopState.open,
@@ -415,11 +405,69 @@ export default function App() {
   ]);
 
   const handlePlaceNpcOnTable = useCallback(
-    (npcName: string, organs: OrganItem[], severedLimbs: SeveredLimbMap) => {
-      setTableNpc({ name: npcName, organs, severedLimbs });
+    (
+      npcName: string,
+      organs: OrganItem[],
+      severedLimbs: SeveredLimbMap,
+      style?: VanNpcStyle,
+    ) => {
+      const entry: VanBodyEntry = {
+        uid: `van-body-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: npcName,
+        organs,
+        severedLimbs,
+        style,
+      };
+      setTableNpc((prevTable) => {
+        if (!prevTable) return entry;
+        setHookedNpcs((prevHooks) =>
+          prevHooks.length < MAX_VAN_HOOKS ? [...prevHooks, entry] : prevHooks,
+        );
+        return prevTable;
+      });
     },
     [],
   );
+
+  const handleHangNpcOnHook = useCallback(
+    (
+      npcName: string,
+      organs: OrganItem[],
+      severedLimbs: SeveredLimbMap,
+      style?: VanNpcStyle,
+    ) => {
+      const entry: VanBodyEntry = {
+        uid: `van-hook-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: npcName,
+        organs,
+        severedLimbs,
+        style,
+      };
+      setHookedNpcs((prev) =>
+        prev.length < MAX_VAN_HOOKS ? [...prev, entry] : prev,
+      );
+    },
+    [],
+  );
+
+  const handleMoveHookedToTable = useCallback(
+    (uid: string) => {
+      if (tableNpc) return;
+      const target = hookedNpcs.find((h) => h.uid === uid);
+      if (!target) return;
+      soundEngine.playDoorLatch();
+      setHookedNpcs((prev) => prev.filter((h) => h.uid !== uid));
+      setTableNpc(target);
+      setHooksModalOpen(false);
+      setTableModalOpen(true);
+    },
+    [tableNpc, hookedNpcs],
+  );
+
+  const handleRemoveHookedBody = useCallback((uid: string) => {
+    soundEngine.playDoorLatch();
+    setHookedNpcs((prev) => prev.filter((h) => h.uid !== uid));
+  }, []);
 
   const handleTakeOrgan = useCallback(
     (uid: string) => {
@@ -639,6 +687,8 @@ export default function App() {
     localStorage.removeItem(SAVE_KEY);
     setSavedProgress(DEFAULT_SAVE);
     setTableNpc(null);
+    setHookedNpcs([]);
+    setHooksModalOpen(false);
     setSettingsOpen(false);
     window.location.reload();
   }, []);
@@ -649,6 +699,7 @@ export default function App() {
     organBuyerOpen ||
     weaponDealerOpen ||
     tableModalOpen ||
+    hooksModalOpen ||
     craftingTableOpen ||
     autoShopOpen ||
     gasShopState.open;
@@ -666,12 +717,14 @@ export default function App() {
         inputRef={inputRef}
         initialProgress={savedProgress}
         settings={settings}
-        graphicsSettings={graphicsSettings}
         paused={!started || anyModalOpen}
         titleMode={!started}
         hasTableNpc={Boolean(tableNpc)}
         tableSeveredLimbs={tableNpc?.severedLimbs ?? null}
+        tableNpcStyle={tableNpc?.style ?? null}
+        hookedNpcs={hookedNpcs}
         consumableTrigger={consumableTrigger}
+        timePresetTrigger={timePresetTrigger}
         onOpenOrganBuyer={() => setOrganBuyerOpen(true)}
         onOpenWeaponDealer={() => setWeaponDealerOpen(true)}
         onOpenGasShop={(_shopId, shopLabel) =>
@@ -680,9 +733,12 @@ export default function App() {
         onOpenAutoShop={() => setAutoShopOpen(true)}
         onOpenTableInventory={() => {
           if (tableNpc) setTableModalOpen(true);
+          else if (hookedNpcs.length > 0) setHooksModalOpen(true);
         }}
+        onOpenHooksModal={() => setHooksModalOpen(true)}
         onOpenCraftingTable={() => setCraftingTableOpen(true)}
         onPlaceNpcOnTable={handlePlaceNpcOnTable}
+        onHangNpcOnHook={handleHangNpcOnHook}
         onProgressChange={setSavedProgress}
         onHudUpdate={setHud}
       />
@@ -694,8 +750,10 @@ export default function App() {
           settings={settings}
           settingsOpen={settingsOpen}
           tableModalOpen={tableModalOpen}
+          hooksModalOpen={hooksModalOpen}
           craftingTableOpen={craftingTableOpen}
           tableNpc={tableNpc}
+          hookedNpcs={hookedNpcs}
           organBuyerOpen={organBuyerOpen}
           playerOrgans={savedProgress.organs}
           weaponDealerOpen={weaponDealerOpen}
@@ -714,6 +772,10 @@ export default function App() {
           onUpdateSettings={setSettings}
           onCapturingKeyChange={setCapturingKey}
           onCloseTableModal={handleCloseTableModal}
+          onOpenHooksModal={() => setHooksModalOpen(true)}
+          onCloseHooksModal={() => setHooksModalOpen(false)}
+          onMoveHookedToTable={handleMoveHookedToTable}
+          onRemoveHookedBody={handleRemoveHookedBody}
           onCloseCraftingTable={() => setCraftingTableOpen(false)}
           onCraftPistolSuppressor={handleCraftPistolSuppressor}
           onTakeOrgan={handleTakeOrgan}
@@ -732,6 +794,9 @@ export default function App() {
           onBuyAutoShopUpgrade={handleBuyAutoShopUpgrade}
           onConsumeItem={handleConsumeItem}
           onToggleAim={handleToggleAim}
+          onSelectTimePreset={(minutes) =>
+            setTimePresetTrigger((cur) => ({ seq: (cur?.seq ?? 0) + 1, minutes }))
+          }
           onResetSave={handleResetSave}
         />
       )}
@@ -779,7 +844,7 @@ export default function App() {
 
       {!started && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-start bg-gradient-to-t sm:bg-gradient-to-r from-neutral-950/92 via-neutral-950/55 to-transparent p-6 sm:p-12">
-          <div className="w-full max-w-sm rounded-2xl border border-neutral-800/90 bg-neutral-950/80 backdrop-blur-md p-6 sm:p-7 shadow-2xl">
+          <div className="w-full max-w-sm rounded-2xl border border-neutral-800/90 bg-neutral-950/92 p-6 sm:p-7 shadow-2xl">
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-400">
               Oakbridge bei Nacht
             </p>

@@ -1,5 +1,27 @@
 import * as THREE from 'three';
 
+let _maxTextureSize = 512;
+
+export function setTextureMaxSize(maxSize: number): void {
+  _maxTextureSize = Math.max(128, Math.min(1024, Math.floor(maxSize)));
+}
+
+function createScaledCanvas(
+  baseWidth: number,
+  baseHeight: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; scale: number } {
+  const maxDim = Math.max(baseWidth, baseHeight);
+  const scale = maxDim > _maxTextureSize ? _maxTextureSize / maxDim : 1;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(baseWidth * scale));
+  c.height = Math.max(1, Math.round(baseHeight * scale));
+  const ctx = c.getContext('2d')!;
+  if (scale !== 1) {
+    ctx.scale(scale, scale);
+  }
+  return { canvas: c, ctx, scale };
+}
+
 function configureTexture(
   canvas: HTMLCanvasElement,
   anisotropy: number,
@@ -11,7 +33,7 @@ function configureTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = Math.min(anisotropy, 8);
+  tex.anisotropy = Math.max(1, Math.min(anisotropy, 8));
   tex.needsUpdate = true;
   return tex;
 }
@@ -22,81 +44,77 @@ export function createAgent47FaceTexture(anisotropy: number): THREE.CanvasTextur
   c.height = 256;
   const ctx = c.getContext('2d')!;
 
-  // Schedule-I warm stylized skin base
-  ctx.fillStyle = '#f1c7a4';
+  // Smooth warm stylized skin base matching head material
+  ctx.fillStyle = '#e7b994';
   ctx.fillRect(0, 0, 256, 256);
 
-  // Stylized cel-like jaw & cheek shading
-  ctx.fillStyle = 'rgba(176, 108, 72, 0.22)';
-  ctx.fillRect(0, 185, 256, 71);
+  // Subtle lower jaw & brow warmth
+  ctx.fillStyle = 'rgba(155, 88, 56, 0.16)';
+  ctx.fillRect(0, 198, 256, 58);
 
-  ctx.fillStyle = 'rgba(165, 96, 65, 0.16)';
-  ctx.fillRect(28, 92, 200, 22);
-
-  // Expressive Schedule-style eyes with piercing ice-blue irises
+  // Expressive Schedule-I style wide eyes with dark outline, white sclera & iris
   const drawEye = (cx: number) => {
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.roundRect(cx - 24, 108, 48, 26, 7);
+    ctx.ellipse(cx, 118, 27, 18, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Bold dark Schedule-style eye outline
-    ctx.strokeStyle = '#1c1917';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 5;
     ctx.stroke();
 
     // Ice-blue iris
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#0284c7';
     ctx.beginPath();
-    ctx.arc(cx, 121, 9.5, 0, Math.PI * 2);
+    ctx.arc(cx, 119, 10, 0, Math.PI * 2);
     ctx.fill();
 
     // Dark pupil
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#09090b';
     ctx.beginPath();
-    ctx.arc(cx, 121, 5, 0, Math.PI * 2);
+    ctx.arc(cx, 119, 5.2, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(cx - 2.5, 118, 2.2, 0, Math.PI * 2);
+    ctx.arc(cx - 2.6, 115.5, 2.3, 0, Math.PI * 2);
     ctx.fill();
   };
 
-  drawEye(80);
-  drawEye(176);
+  drawEye(84);
+  drawEye(172);
 
-  // Bold furrowed Hitman eyebrows in Schedule chunky style
-  ctx.fillStyle = '#1c1917';
+  // Clean angled Hitman eyebrows
+  ctx.fillStyle = '#111827';
   ctx.save();
-  ctx.translate(80, 94);
-  ctx.rotate(0.2);
+  ctx.translate(84, 90);
+  ctx.rotate(0.18);
   ctx.beginPath();
-  ctx.roundRect(-28, -6, 56, 11, 4);
+  ctx.roundRect(-28, -5.5, 56, 10, 4);
   ctx.fill();
   ctx.restore();
 
   ctx.save();
-  ctx.translate(176, 94);
-  ctx.rotate(-0.2);
+  ctx.translate(172, 90);
+  ctx.rotate(-0.18);
   ctx.beginPath();
-  ctx.roundRect(-28, -6, 56, 11, 4);
+  ctx.roundRect(-28, -5.5, 56, 10, 4);
   ctx.fill();
   ctx.restore();
 
-  // Stylized chunky nose bridge
-  ctx.fillStyle = '#dfa983';
+  // Subtle stylized nose shadow
+  ctx.fillStyle = '#cf946d';
   ctx.beginPath();
-  ctx.roundRect(116, 128, 24, 34, 6);
+  ctx.roundRect(120, 126, 16, 26, 6);
   ctx.fill();
 
   // Stern mouth
-  ctx.strokeStyle = '#5c3428';
+  ctx.strokeStyle = '#3f2218';
   ctx.lineWidth = 5;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(98, 194);
-  ctx.lineTo(158, 194);
+  ctx.moveTo(102, 186);
+  ctx.lineTo(154, 186);
   ctx.stroke();
 
   return configureTexture(c, anisotropy);
@@ -143,130 +161,126 @@ export function createNpcFaceTexture(
   ctx.fillStyle = 'rgba(0,0,0,0.08)';
   ctx.fillRect(0, 190, 256, 66);
 
-  // Bold Schedule-style eyes
-  [80, 176].forEach((cx) => {
+  // Expressive Schedule-I stylized eyes
+  [84, 172].forEach((cx) => {
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.roundRect(cx - 22, 106, 44, 26, 7);
+    ctx.ellipse(cx, 118, 26, 17.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#1c1917';
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#09090b';
+    ctx.lineWidth = 4.5;
     ctx.stroke();
 
     ctx.fillStyle = eyeHex;
     ctx.beginPath();
-    ctx.arc(cx, 119, 8.5, 0, Math.PI * 2);
+    ctx.arc(cx, 119, 9, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#09090b';
     ctx.beginPath();
-    ctx.arc(cx, 119, 4.5, 0, Math.PI * 2);
+    ctx.arc(cx, 119, 4.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx - 2.3, 115.5, 2.2, 0, Math.PI * 2);
     ctx.fill();
   });
 
-  ctx.fillStyle = '#1c1917';
-  ctx.fillRect(58, 90, 44, 8);
-  ctx.fillRect(154, 90, 44, 8);
+  ctx.fillStyle = '#111827';
+  ctx.beginPath();
+  ctx.roundRect(56, 86, 54, 9.5, 4);
+  ctx.roundRect(146, 86, 54, 9.5, 4);
+  ctx.fill();
 
   if (hasGlasses) {
     ctx.strokeStyle = '#18181b';
-    ctx.lineWidth = 7;
-    ctx.strokeRect(52, 98, 56, 38);
-    ctx.strokeRect(148, 98, 56, 38);
+    ctx.lineWidth = 6;
+    ctx.strokeRect(54, 98, 58, 38);
+    ctx.strokeRect(144, 98, 58, 38);
     ctx.beginPath();
-    ctx.moveTo(108, 116);
-    ctx.lineTo(148, 116);
+    ctx.moveTo(112, 116);
+    ctx.lineTo(144, 116);
     ctx.stroke();
   }
 
   if (hasStache) {
-    ctx.fillStyle = '#3f3f46';
+    ctx.fillStyle = '#27272a';
     ctx.beginPath();
-    ctx.roundRect(90, 164, 76, 16, 6);
+    ctx.roundRect(90, 158, 76, 15, 6);
     ctx.fill();
   }
 
-  ctx.strokeStyle = '#4a2c22';
-  ctx.lineWidth = 4.5;
+  ctx.strokeStyle = '#3f2218';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(102, 194);
-  ctx.lineTo(154, 194);
+  ctx.moveTo(102, 186);
+  ctx.lineTo(154, 186);
   ctx.stroke();
 
   return configureTexture(c, anisotropy);
 }
 
 export function createAsphaltTexture(anisotropy: number, rx = 1, ry = 1): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#25282e';
+  const { canvas: c, ctx, scale } = createScaledCanvas(512, 512);
+  // Smooth medium-dark charcoal asphalt matching stylized street reference
+  ctx.fillStyle = '#31363e';
   ctx.fillRect(0, 0, 512, 512);
 
   // Subtle worn tire track bands
   const trackGrad = ctx.createLinearGradient(0, 0, 512, 0);
-  trackGrad.addColorStop(0, 'rgba(18, 20, 24, 0.16)');
-  trackGrad.addColorStop(0.24, 'rgba(42, 46, 54, 0.14)');
-  trackGrad.addColorStop(0.5, 'rgba(20, 22, 26, 0.18)');
-  trackGrad.addColorStop(0.76, 'rgba(42, 46, 54, 0.14)');
-  trackGrad.addColorStop(1, 'rgba(18, 20, 24, 0.16)');
+  trackGrad.addColorStop(0, 'rgba(24, 27, 32, 0.14)');
+  trackGrad.addColorStop(0.24, 'rgba(56, 62, 72, 0.12)');
+  trackGrad.addColorStop(0.5, 'rgba(26, 29, 34, 0.16)');
+  trackGrad.addColorStop(0.76, 'rgba(56, 62, 72, 0.12)');
+  trackGrad.addColorStop(1, 'rgba(24, 27, 32, 0.14)');
   ctx.fillStyle = trackGrad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Multi-scale mineral aggregate grain
-  for (let i = 0; i < 6500; i++) {
+  // Fine mineral aggregate grain
+  const grainCount = Math.round(4200 * scale);
+  for (let i = 0; i < grainCount; i++) {
     const x = (i * 97 + (i % 7) * 13) % 512;
     const y = (i * 151 + (i % 11) * 19) % 512;
-    const shade = 28 + ((i * 37) % 34);
-    ctx.fillStyle = `rgb(${shade},${shade + 2},${shade + 5})`;
+    const shade = 40 + ((i * 37) % 24);
+    ctx.fillStyle = `rgb(${shade},${shade + 3},${shade + 6})`;
     ctx.fillRect(x, y, i % 5 === 0 ? 2 : 1, i % 4 === 0 ? 2 : 1);
   }
-
-  // Fine hairline tar/wear seams
-  ctx.strokeStyle = 'rgba(12, 13, 16, 0.35)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(64, 0);
-  ctx.bezierCurveTo(92, 140, 48, 320, 74, 512);
-  ctx.moveTo(356, 0);
-  ctx.bezierCurveTo(332, 170, 384, 340, 350, 512);
-  ctx.stroke();
 
   return configureTexture(c, anisotropy, rx, ry);
 }
 
 export function createSidewalkTexture(anisotropy: number, rx = 8, ry = 8): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#aba79e';
+  const { canvas: c, ctx, scale } = createScaledCanvas(512, 512);
+  // Crisp light-gray concrete slabs matching Schedule-I street sidewalks
+  ctx.fillStyle = '#c4c1b8';
   ctx.fillRect(0, 0, 512, 512);
 
   const tiles = 4;
   const step = 512 / tiles;
   for (let ty = 0; ty < tiles; ty++) {
     for (let tx = 0; tx < tiles; tx++) {
-      const tone = 166 + ((tx * 7 + ty * 13) % 16) - 8;
-      ctx.fillStyle = `rgb(${tone},${tone - 3},${tone - 9})`;
+      const tone = 192 + ((tx * 7 + ty * 13) % 12) - 6;
+      ctx.fillStyle = `rgb(${tone},${tone - 2},${tone - 6})`;
       ctx.fillRect(tx * step + 2, ty * step + 2, step - 4, step - 4);
-      // Subtle top-left bevel highlight
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      // Clean slab bevel highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
       ctx.fillRect(tx * step + 2, ty * step + 2, step - 4, 3);
       ctx.fillRect(tx * step + 2, ty * step + 2, 3, step - 4);
     }
   }
 
-  // Fine aggregate concrete speckle
-  for (let i = 0; i < 3200; i++) {
+  // Subtle concrete micro-grain
+  const swSpeckle = Math.round(2200 * scale);
+  for (let i = 0; i < swSpeckle; i++) {
     const x = (i * 113) % 512;
     const y = (i * 197) % 512;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(60,58,54,0.16)' : 'rgba(235,232,224,0.14)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(90,88,82,0.10)' : 'rgba(250,248,242,0.14)';
     ctx.fillRect(x, y, 2, 2);
   }
 
-  ctx.strokeStyle = 'rgba(72, 70, 64, 0.72)';
+  ctx.strokeStyle = 'rgba(94, 92, 86, 0.72)';
   ctx.lineWidth = 3;
   for (let i = 0; i <= 512; i += step) {
     ctx.beginPath();
@@ -282,10 +296,7 @@ export function createSidewalkTexture(anisotropy: number, rx = 8, ry = 8): THREE
 }
 
 export function createCobbleTexture(anisotropy: number, rx = 4, ry = 4): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d')!;
+  const { canvas: c, ctx, scale } = createScaledCanvas(512, 512);
   ctx.fillStyle = '#4a4640';
   ctx.fillRect(0, 0, 512, 512);
 
@@ -305,7 +316,8 @@ export function createCobbleTexture(anisotropy: number, rx = 4, ry = 4): THREE.C
       ctx.fillRect(sx + 4, sy + 2, stoneW - 13, 3);
     }
   }
-  for (let i = 0; i < 2000; i++) {
+  const cobbleSpeckle = Math.round(2000 * scale);
+  for (let i = 0; i < cobbleSpeckle; i++) {
     const x = (i * 89) % 512;
     const y = (i * 173) % 512;
     ctx.fillStyle = i % 2 === 0 ? 'rgba(20,18,16,0.16)' : 'rgba(240,236,228,0.10)';
@@ -321,10 +333,7 @@ export function createBrickTexture(
   rx = 2,
   ry = 2,
 ): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d')!;
+  const { canvas: c, ctx, scale } = createScaledCanvas(512, 512);
   ctx.fillStyle = mortarHex;
   ctx.fillRect(0, 0, 512, 512);
 
@@ -355,7 +364,8 @@ export function createBrickTexture(
     }
   }
 
-  for (let i = 0; i < 2600; i++) {
+  const brickSpeckle = Math.round(2600 * scale);
+  for (let i = 0; i < brickSpeckle; i++) {
     const x = (i * 127) % 512;
     const y = (i * 211) % 512;
     ctx.fillStyle = i % 3 === 0 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.05)';
@@ -515,21 +525,18 @@ export function createStoneTexture(
   ctx.fillStyle = `#${col.getHexString()}`;
   ctx.fillRect(0, 0, 256, 256);
 
-  for (let i = 0; i < 180; i++) {
-    const x = (i * 71) % 256;
-    const y = (i * 113) % 256;
-    const r = 6 + (i % 9) * 3;
-    const shade = ((i * 29) % 15 - 7) * 0.014;
-    const stone = col.clone().offsetHSL(0, 0, shade);
-    ctx.fillStyle = `#${stone.getHexString()}`;
-    ctx.beginPath();
-    ctx.ellipse(x, y, r, r * 0.65, (i % 6) * 0.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  for (let i = 0; i < 1600; i++) {
+  // Subtle architectural concrete slab joints & fine grain (clean, no large dark ellipses)
+  ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, 126, 126);
+  ctx.strokeRect(129, 129, 126, 126);
+  ctx.strokeRect(129, 1, 126, 126);
+  ctx.strokeRect(1, 129, 126, 126);
+
+  for (let i = 0; i < 1400; i++) {
     const x = (i * 97) % 256;
     const y = (i * 163) % 256;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.07)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
     ctx.fillRect(x, y, 2, 2);
   }
   return configureTexture(c, anisotropy, rx, ry);
@@ -585,10 +592,7 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
 }
 
 export function createGrassTexture(anisotropy: number, rx = 12, ry = 12): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d')!;
+  const { canvas: c, ctx, scale } = createScaledCanvas(512, 512);
   // Natural sunlit meadow turf
   ctx.fillStyle = '#4c773b';
   ctx.fillRect(0, 0, 512, 512);
@@ -604,7 +608,8 @@ export function createGrassTexture(anisotropy: number, rx = 12, ry = 12): THREE.
     ctx.fill();
   }
 
-  for (let i = 0; i < 4200; i++) {
+  const grassCount = Math.round(4200 * scale);
+  for (let i = 0; i < grassCount; i++) {
     const x = (i * 101 + (i % 13) * 7) % 512;
     const y = (i * 179 + (i % 9) * 11) % 512;
     ctx.fillStyle =
@@ -627,10 +632,7 @@ export function createSignTexture(
   accentHex: string,
   anisotropy: number,
 ): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
+  const { canvas: c, ctx } = createScaledCanvas(512, 128);
 
   ctx.fillStyle = bgHex;
   ctx.fillRect(0, 0, 512, 128);
@@ -655,10 +657,7 @@ export function createNeonSignTexture(
   glowHex: string,
   anisotropy: number,
 ): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 160;
-  const ctx = c.getContext('2d')!;
+  const { canvas: c, ctx } = createScaledCanvas(512, 160);
 
   // Deep matte black acrylic backing
   ctx.fillStyle = '#05070f';
@@ -756,10 +755,7 @@ export function createTerrainDetailTexture(
   rx = 48,
   ry = 48,
 ): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d')!;
+  const { canvas: c, ctx, scale } = createScaledCanvas(512, 512);
   ctx.fillStyle = '#dde3d8';
   ctx.fillRect(0, 0, 512, 512);
 
@@ -773,7 +769,8 @@ export function createTerrainDetailTexture(
     ctx.fill();
   }
 
-  for (let i = 0; i < 5200; i++) {
+  const detailCount = Math.round(5200 * scale);
+  for (let i = 0; i < detailCount; i++) {
     const x = (i * 103 + (i % 17) * 9) % 512;
     const y = (i * 181 + (i % 11) * 13) % 512;
     ctx.fillStyle =

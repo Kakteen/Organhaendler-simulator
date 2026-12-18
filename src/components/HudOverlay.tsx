@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Anchor,
   BriefcaseMedical,
   Car,
   Check,
+  Cloud,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
   Crosshair,
   Focus,
   Hammer,
@@ -11,11 +16,16 @@ import {
   Lock,
   Map,
   MapPin,
+  Moon,
   RotateCcw,
   Settings,
   ShoppingBag,
+  Sun,
+  Sunrise,
+  Sunset,
   Swords,
   Target,
+  Trash2,
   Volume2,
   VolumeX,
   Wrench,
@@ -28,12 +38,14 @@ import {
   HudSnapshot,
   KeyAction,
   OrganItem,
+  VanBodyEntry,
   WeaponItem,
+  WeatherMode,
 } from '../types/game';
 import {
   canAimWeapon,
   isBodyDismembered,
-  type SeveredLimbMap,
+  MAX_VAN_HOOKS,
 } from '../game/combatPhysics';
 import { GAS_SHOP_ITEMS, getOwnedHotbarConsumables } from '../game/consumables';
 import {
@@ -44,6 +56,8 @@ import {
   KEY_ACTION_LABELS,
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
+import { detectMobileOrTablet, type GraphicsQualityChoice } from '../game/graphicsQuality';
+import { TIME_PRESET_MINUTES, WEATHER_LABELS } from '../game/weather';
 import { Minimap } from './Minimap';
 
 interface HudOverlayProps {
@@ -52,8 +66,10 @@ interface HudOverlayProps {
   settings: ControlSettings;
   settingsOpen: boolean;
   tableModalOpen: boolean;
+  hooksModalOpen: boolean;
   craftingTableOpen: boolean;
-  tableNpc: { name: string; organs: OrganItem[]; severedLimbs?: SeveredLimbMap } | null;
+  tableNpc: VanBodyEntry | null;
+  hookedNpcs: VanBodyEntry[];
   organBuyerOpen: boolean;
   playerOrgans: OrganItem[];
   weaponDealerOpen: boolean;
@@ -72,6 +88,10 @@ interface HudOverlayProps {
   onUpdateSettings: (next: ControlSettings) => void;
   onCapturingKeyChange?: (capturing: boolean) => void;
   onCloseTableModal: () => void;
+  onOpenHooksModal: () => void;
+  onCloseHooksModal: () => void;
+  onMoveHookedToTable: (uid: string) => void;
+  onRemoveHookedBody: (uid: string) => void;
   onCloseCraftingTable: () => void;
   onCraftPistolSuppressor: (action: 'assemble' | 'detach') => void;
   onTakeOrgan: (uid: string) => void;
@@ -90,6 +110,7 @@ interface HudOverlayProps {
   onBuyAutoShopUpgrade: (upgrade: AutoShopUpgradeItem) => void;
   onConsumeItem: (item: ConsumableItem) => void;
   onToggleAim: () => void;
+  onSelectTimePreset: (minutes: number) => void;
   onResetSave: () => void;
 }
 
@@ -165,8 +186,10 @@ export function HudOverlay({
   settings,
   settingsOpen,
   tableModalOpen,
+  hooksModalOpen,
   craftingTableOpen,
   tableNpc,
+  hookedNpcs,
   organBuyerOpen,
   playerOrgans,
   weaponDealerOpen,
@@ -185,6 +208,10 @@ export function HudOverlay({
   onUpdateSettings,
   onCapturingKeyChange,
   onCloseTableModal,
+  onOpenHooksModal: _onOpenHooksModal,
+  onCloseHooksModal,
+  onMoveHookedToTable,
+  onRemoveHookedBody,
   onCloseCraftingTable,
   onCraftPistolSuppressor,
   onTakeOrgan,
@@ -203,6 +230,7 @@ export function HudOverlay({
   onBuyAutoShopUpgrade,
   onConsumeItem,
   onToggleAim,
+  onSelectTimePreset,
   onResetSave,
 }: HudOverlayProps) {
   const [confirmReset, setConfirmReset] = useState(false);
@@ -212,6 +240,7 @@ export function HudOverlay({
   const activeMenuKey:
     | 'crafting'
     | 'table'
+    | 'hooks'
     | 'organBuyer'
     | 'weaponDealer'
     | 'gasShop'
@@ -222,15 +251,17 @@ export function HudOverlay({
       ? 'crafting'
       : tableModalOpen && tableNpc
         ? 'table'
-        : organBuyerOpen
-          ? 'organBuyer'
-          : weaponDealerOpen
-            ? 'weaponDealer'
-            : gasShopOpen
-              ? 'gasShop'
-              : autoShopOpen
-                ? 'autoShop'
-                : null;
+        : hooksModalOpen
+          ? 'hooks'
+          : organBuyerOpen
+            ? 'organBuyer'
+            : weaponDealerOpen
+              ? 'weaponDealer'
+              : gasShopOpen
+                ? 'gasShop'
+                : autoShopOpen
+                  ? 'autoShop'
+                  : null;
 
   useEffect(() => {
     setMenuFocusIdx(0);
@@ -284,6 +315,7 @@ export function HudOverlay({
   const anyOverlayModal =
     settingsOpen ||
     tableModalOpen ||
+    hooksModalOpen ||
     craftingTableOpen ||
     organBuyerOpen ||
     weaponDealerOpen ||
@@ -324,6 +356,14 @@ export function HudOverlay({
       menuActions.push({ onTrigger: onRemoveTableBody });
     }
     menuActions.push({ onTrigger: onCloseTableModal });
+  } else if (activeMenuKey === 'hooks') {
+    for (const hookNpc of hookedNpcs) {
+      menuActions.push({
+        disabled: Boolean(tableNpc),
+        onTrigger: () => onMoveHookedToTable(hookNpc.uid),
+      });
+    }
+    menuActions.push({ onTrigger: onCloseHooksModal });
   } else if (activeMenuKey === 'organBuyer') {
     for (const organ of playerOrgans) {
       menuActions.push({
@@ -489,7 +529,7 @@ export function HudOverlay({
             </div>
             <p className="text-[11px] sm:text-xs text-neutral-400 mt-0.5 truncate sm:whitespace-nowrap">
               {hud.inVanInterior
-                ? 'First-Person · Operationsliege & Crafting-Table'
+                ? `Liege: ${hud.tableHasNpc ? 'belegt' : 'frei'} · Fleischerhaken: ${hud.hookedCount}/${MAX_VAN_HOOKS}`
                 : hud.district.subtitle}
             </p>
             <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-neutral-400 font-mono-num">
@@ -497,17 +537,33 @@ export function HudOverlay({
               {hud.clock && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-cyan-300 font-semibold">
-                    {hud.clock.timeString}
-                    <span className="text-xs opacity-70">{hud.clock.timeOfDay.replace('_', ' ')}</span>
+                  <span
+                    data-testid="hud-weather-clock"
+                    className="inline-flex items-center gap-1 text-neutral-200"
+                  >
+                    {hud.clock.weather === 'storm' ? (
+                      <CloudLightning className="h-3.5 w-3.5 text-amber-300" />
+                    ) : hud.clock.weather === 'rain' || hud.clock.weather === 'heavy_rain' ? (
+                      <CloudRain className="h-3.5 w-3.5 text-sky-300" />
+                    ) : hud.clock.weather === 'fog' ? (
+                      <CloudFog className="h-3.5 w-3.5 text-slate-300" />
+                    ) : hud.clock.weather === 'cloudy' ? (
+                      <Cloud className="h-3.5 w-3.5 text-slate-300" />
+                    ) : hud.clock.timeOfDay === 'night' || hud.clock.timeOfDay === 'late_night' ? (
+                      <Moon className="h-3.5 w-3.5 text-sky-300" />
+                    ) : hud.clock.timeOfDay === 'sunrise' ? (
+                      <Sunrise className="h-3.5 w-3.5 text-amber-300" />
+                    ) : hud.clock.timeOfDay === 'sunset' ? (
+                      <Sunset className="h-3.5 w-3.5 text-orange-300" />
+                    ) : (
+                      <Sun className="h-3.5 w-3.5 text-amber-300" />
+                    )}
+                    <span>{hud.clock.timeString}</span>
+                    <span className="text-neutral-400">
+                      {WEATHER_LABELS[hud.clock.weather]}
+                    </span>
                   </span>
-                  {hud.clock.isRaining && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-blue-300 font-semibold">☁ Regen</span>
-                    </>
-                  )}
-                </>
+                  </>
               )}
               {hud.carryingNpc && (
                 <>
@@ -880,7 +936,7 @@ export function HudOverlay({
                 <span aria-hidden="true">·</span>
                 <span>Maus ziehen Umsehen</span>
                 <span aria-hidden="true">·</span>
-                <span>Crafting-Table / Liege anklicken oder {formatKeyCode(kb.interact)}</span>
+                <span>Liege / Haken / Table anklicken oder {formatKeyCode(kb.interact)}</span>
                 <span aria-hidden="true">·</span>
                 <span>{formatKeyCode(kb.interact)} an Tür Verlassen</span>
               </>
@@ -941,6 +997,157 @@ export function HudOverlay({
             </div>
 
             <div className="mt-4 space-y-4 overflow-y-auto pr-1 text-sm">
+              {/* Graphics Quality */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3.5">
+                <div>
+                  <div className="font-semibold text-white">Grafikqualität</div>
+                  <div className="text-xs text-neutral-400">
+                    {typeof window !== 'undefined' &&
+                    detectMobileOrTablet({
+                      hasCoarsePointer: window.matchMedia('(pointer: coarse)').matches,
+                      maxTouchPoints: navigator.maxTouchPoints,
+                      innerWidth: window.innerWidth,
+                      userAgent: navigator.userAgent,
+                    })
+                      ? 'Auto optimiert iPad & Mobilgeräte für flüssige 60 FPS'
+                      : 'Auflösung, Schatten und Lichter anpassen'}
+                  </div>
+                </div>
+                <div
+                  data-testid="graphics-quality-selector"
+                  className="flex items-center gap-1 rounded-lg bg-neutral-900 p-1 border border-neutral-800 self-start sm:self-auto"
+                >
+                  {(
+                    [
+                      ['auto', 'Auto'],
+                      ['low', 'Niedrig'],
+                      ['medium', 'Mittel'],
+                      ['high', 'Hoch'],
+                    ] as const satisfies readonly [GraphicsQualityChoice, string][]
+                  ).map(([q, label]) => (
+                    <button
+                      key={q}
+                      type="button"
+                      data-quality={q}
+                      onClick={() => onUpdateSettings({ ...settings, graphicsQuality: q })}
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                        settings.graphicsQuality === q
+                          ? 'bg-amber-500 text-neutral-950'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Weather & Time of Day */}
+              <div className="space-y-3 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3.5">
+                <div>
+                  <div className="font-semibold text-white">Wetter &amp; Tageszeit</div>
+                  <div className="text-xs text-neutral-400">
+                    Dynamisches Wetter, Regen und Tag-Nacht-Zyklus steuern
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-[11px] font-medium text-neutral-400">Wetter</div>
+                  <div
+                    data-testid="weather-mode-selector"
+                    className="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-900 p-1 border border-neutral-800"
+                  >
+                    {(
+                      [
+                        ['auto', 'Auto'],
+                        ['clear', 'Klar'],
+                        ['cloudy', 'Bewölkt'],
+                        ['rain', 'Regen'],
+                        ['heavy_rain', 'Starkregen'],
+                        ['fog', 'Nebel'],
+                        ['storm', 'Sturm'],
+                      ] as const satisfies readonly [WeatherMode, string][]
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        data-weather={mode}
+                        onClick={() => onUpdateSettings({ ...settings, weatherMode: mode })}
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                          settings.weatherMode === mode
+                            ? 'bg-sky-400 text-neutral-950'
+                            : 'text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <div className="mb-1 text-[11px] font-medium text-neutral-400">
+                      Tageszeit setzen
+                    </div>
+                    <div
+                      data-testid="time-preset-selector"
+                      className="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-900 p-1 border border-neutral-800"
+                    >
+                      {(
+                        [
+                          ['sunrise', 'Morgen', TIME_PRESET_MINUTES.sunrise],
+                          ['day', 'Tag', TIME_PRESET_MINUTES.day],
+                          ['sunset', 'Abend', TIME_PRESET_MINUTES.sunset],
+                          ['night', 'Nacht', TIME_PRESET_MINUTES.night],
+                        ] as const
+                      ).map(([key, label, mins]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          data-time-preset={key}
+                          onClick={() => onSelectTimePreset(mins)}
+                          className="px-2.5 py-1.5 text-xs font-semibold rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-white transition-colors cursor-pointer"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 text-[11px] font-medium text-neutral-400">Zeitverlauf</div>
+                    <div
+                      data-testid="time-scale-selector"
+                      className="flex items-center gap-1 rounded-lg bg-neutral-900 p-1 border border-neutral-800"
+                    >
+                      {(
+                        [
+                          [0, 'Pause'],
+                          [1, '1x'],
+                          [3, '3x'],
+                          [10, '10x'],
+                        ] as const
+                      ).map(([scale, label]) => (
+                        <button
+                          key={scale}
+                          type="button"
+                          data-time-scale={scale}
+                          onClick={() => onUpdateSettings({ ...settings, timeScale: scale })}
+                          className={`px-2 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                            settings.timeScale === scale
+                              ? 'bg-amber-500 text-neutral-950'
+                              : 'text-neutral-400 hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {/* Touch HUD Mode */}
               <div className="flex items-center justify-between gap-4 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3.5">
                 <div>
@@ -1440,7 +1647,11 @@ export function HudOverlay({
             <div className="mt-4 space-y-2.5 overflow-y-auto pr-1">
               {tableNpc.organs.length === 0 ? (
                 <div className="rounded-xl border border-neutral-800 bg-neutral-950/75 p-5 text-center text-sm text-neutral-300">
-                  Alle Organe wurden entnommen. Der leere Körper liegt noch auf der Operationsliege — trage ihn aus dem Van, um Platz für den nächsten zu machen.
+                  Alle Organe wurden entnommen. Der leere Körper liegt noch auf der Operationsliege —
+                  entferne ihn, um Platz für den nächsten zu machen
+                  {hookedNpcs.length > 0
+                    ? ` (noch ${hookedNpcs.length}/${MAX_VAN_HOOKS} am Fleischerhaken).`
+                    : '.'}
                 </div>
               ) : (
                 tableNpc.organs.map((organ, idx) => {
@@ -1545,6 +1756,131 @@ export function HudOverlay({
           </div>
         </div>
       )}
+
+      {/* FLEISCHERHAKEN STORAGE MODAL (MAX 5 EXTRA NPCS) */}
+      {hooksModalOpen && (() => {
+        const closeIdx = hookedNpcs.length;
+        const closeFocused = activeMenuKey === 'hooks' && clampedMenuFocusIdx === closeIdx;
+
+        return (
+          <div
+            data-testid="van-hooks-modal"
+            className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
+          >
+            <div className="w-full max-w-lg rounded-2xl border border-rose-500/45 bg-neutral-900 p-5 shadow-2xl max-h-[86vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <Anchor className="h-5 w-5 text-rose-400" />
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-white">
+                      Fleischerhaken · {hookedNpcs.length}/{MAX_VAN_HOOKS}
+                    </h2>
+                    <p className="text-xs text-neutral-400">
+                      Neben dem Crafting-Table aufgehängt — bei freier Liege umladen
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseHooksModal}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-700 text-neutral-300 hover:bg-neutral-800 hover:text-white"
+                  aria-label="Schließen"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {tableNpc && (
+                <div className="mt-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-2.5 text-xs leading-relaxed text-amber-100">
+                  <span className="font-bold text-amber-300">Operationsliege belegt:</span>{' '}
+                  „{tableNpc.name}“ liegt noch auf der Liege. Entnimm dort zuerst die Organe oder
+                  entferne den Körper, bevor du einen Körper vom Haken auflegst.
+                </div>
+              )}
+
+              <div className="mt-4 space-y-2.5 overflow-y-auto pr-1">
+                {hookedNpcs.length === 0 ? (
+                  <div className="rounded-xl border border-neutral-800 bg-neutral-950/75 p-5 text-center text-sm text-neutral-400">
+                    Alle {MAX_VAN_HOOKS} Fleischerhaken sind leer. Wenn die Operationsliege belegt ist,
+                    werden weitere eingeladene NPCs automatisch hier aufgehängt.
+                  </div>
+                ) : (
+                  hookedNpcs.map((npc, idx) => {
+                    const focused = activeMenuKey === 'hooks' && clampedMenuFocusIdx === idx;
+                    const isTorso = isBodyDismembered(npc.severedLimbs);
+                    const totalVal = npc.organs.reduce((s, o) => s + o.value, 0);
+                    return (
+                      <div
+                        key={npc.uid}
+                        data-menu-focused={focused ? 'true' : undefined}
+                        onMouseEnter={() => setMenuFocusIdx(idx)}
+                        className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${
+                          focused
+                            ? 'border-amber-400 bg-neutral-900 ring-2 ring-amber-400/70'
+                            : 'border-neutral-800 bg-neutral-950/75'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-white truncate">
+                            <span className="mr-1.5 font-mono-num text-xs text-amber-400">
+                              [{idx + 1}]
+                            </span>
+                            {npc.name}
+                            {isTorso ? ' (Torso)' : ''}
+                          </div>
+                          <div className="text-xs font-mono-num text-emerald-400">
+                            {npc.organs.length} Organe · Gesamtwert ${totalVal}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={Boolean(tableNpc)}
+                            onClick={() => onMoveHookedToTable(npc.uid)}
+                            className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                              !tableNpc
+                                ? 'bg-emerald-500 text-neutral-950 hover:bg-emerald-400'
+                                : 'bg-neutral-800 text-neutral-500 cursor-not-allowed'
+                            }`}
+                          >
+                            {tableNpc ? 'Liege belegt' : 'Auf Liege legen'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveHookedBody(npc.uid)}
+                            title="Körper vom Haken entfernen"
+                            aria-label={`${npc.name} entfernen`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-700 bg-neutral-900 text-neutral-400 hover:border-red-500/60 hover:text-red-400 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-neutral-800 pt-3">
+                <span className="text-[11px] text-neutral-500">
+                  ↑↓ / W S Wählen · Enter Auflegen · 1–{closeIdx + 1} · Esc
+                </span>
+                <button
+                  type="button"
+                  data-menu-focused={closeFocused ? 'true' : undefined}
+                  onMouseEnter={() => setMenuFocusIdx(closeIdx)}
+                  onClick={onCloseHooksModal}
+                  className={`rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white ${
+                    closeFocused ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-neutral-900' : ''
+                  }`}
+                >
+                  [{closeIdx + 1}] Schließen
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* DR. KROLL - ORGAN BUYER MODAL */}
       {organBuyerOpen && (() => {

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { AABB, InteractablePoint, OrganItem } from '../types/game';
+import { DynamicPointLightSource } from './graphicsQuality';
 import {
   createAsphaltTexture,
   createBarkTexture,
@@ -18,8 +20,9 @@ import {
   createTerrainDetailTexture,
   createWaterTexture,
   createWoodTexture,
+  setTextureMaxSize,
 } from './textures';
-import { buildNPC, buildPistolModel, CharacterRig } from './character';
+import { applyRagdollPose, buildNPC, buildPistolModel, CharacterRig } from './character';
 import {
   createRagdollState,
   PedestrianState,
@@ -159,6 +162,17 @@ export interface GasStationInterior {
   hideInVehicle?: boolean;
 }
 
+export interface WorldBuildOptions {
+  maxTextureSize?: number;
+  terrainSegments?: number;
+}
+
+export interface HookNpcSlot {
+  hookGroup: THREE.Group;
+  npcGroup: THREE.Group;
+  rig: CharacterRig;
+}
+
 export interface BuiltWorld {
   surfaceColliders: AABB[];
   undergroundColliders: AABB[];
@@ -174,6 +188,7 @@ export interface BuiltWorld {
   playerVan: PlayerVanRig;
   tableNpcGroup: THREE.Group;
   tableNpcRig: CharacterRig;
+  hookNpcSlots: HookNpcSlot[];
   workbenchPistolGroup: THREE.Group;
   workbenchSuppressorMounted: THREE.Object3D;
   workbenchSuppressorLoose: THREE.Object3D;
@@ -187,17 +202,114 @@ export interface BuiltWorld {
   surfaceGroup: THREE.Group;
   undergroundGroup: THREE.Group;
   vanInteriorGroup: THREE.Group;
-  streetLampLights: THREE.Group;
-  neonMaterials: THREE.MeshStandardMaterial[];
-  neonPointLights: THREE.PointLight[];
+  dynamicLightSources: DynamicPointLightSource[];
   asphaltMat: THREE.MeshStandardMaterial;
+  sidewalkMat: THREE.MeshStandardMaterial;
+  cobbleMat: THREE.MeshStandardMaterial;
+  windowGlassMat: THREE.MeshStandardMaterial;
+  warmWindowMat: THREE.MeshStandardMaterial;
+  lampBulbMat: THREE.MeshStandardMaterial;
   lampBulbInst: THREE.InstancedMesh;
+  puddleInst: THREE.InstancedMesh | null;
+  puddleMat: THREE.MeshStandardMaterial;
+}
+
+/**
+ * Merges static leaf Mesh children inside `rootGroup` grouped by `(material, castShadow, receiveShadow)`
+ * to cut WebGL/Metal draw calls dramatically on iPad & mobile devices.
+ */
+function mergeGroupStaticMeshes(
+  rootGroup: THREE.Group,
+  skipObjects?: Set<THREE.Object3D>,
+): void {
+  rootGroup.updateMatrixWorld(true);
+  const invRoot = rootGroup.matrixWorld.clone().invert();
+  const relMat = new THREE.Matrix4();
+
+  interface Batch {
+    material: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    geos: THREE.BufferGeometry[];
+  }
+  const batches = new Map<string, Batch>();
+  const toRemove: THREE.Mesh[] = [];
+
+  rootGroup.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (skipObjects?.has(obj)) return;
+    let cur: THREE.Object3D | null = obj;
+    while (cur && cur !== rootGroup) {
+      if (skipObjects?.has(cur) || cur.userData.noMerge) return;
+      cur = cur.parent;
+    }
+
+    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    if (!mat) return;
+
+    relMat.multiplyMatrices(invRoot, obj.matrixWorld);
+    const cloned = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+    cloned.applyMatrix4(relMat);
+
+    if (!cloned.attributes.normal) {
+      cloned.computeVertexNormals();
+    }
+    if (!cloned.attributes.uv) {
+      const count = cloned.attributes.position.count;
+      cloned.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const attrName of Object.keys(cloned.attributes)) {
+      if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+        cloned.deleteAttribute(attrName);
+      }
+    }
+    cloned.morphAttributes = {};
+
+    const key = `${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+    let batch = batches.get(key);
+    if (!batch) {
+      batch = {
+        material: mat,
+        castShadow: obj.castShadow,
+        receiveShadow: obj.receiveShadow,
+        geos: [],
+      };
+      batches.set(key, batch);
+    }
+    batch.geos.push(cloned);
+    toRemove.push(obj);
+  });
+
+  if (toRemove.length === 0) return;
+
+  for (const mesh of toRemove) {
+    mesh.parent?.remove(mesh);
+    mesh.geometry.dispose();
+  }
+
+  for (const batch of batches.values()) {
+    const merged =
+      batch.geos.length === 1 ? batch.geos[0] : mergeGeometries(batch.geos, false);
+    if (merged) {
+      const mergedMesh = new THREE.Mesh(merged, batch.material);
+      mergedMesh.castShadow = batch.castShadow;
+      mergedMesh.receiveShadow = batch.receiveShadow;
+      rootGroup.add(mergedMesh);
+    }
+    if (batch.geos.length > 1) {
+      for (const g of batch.geos) g.dispose();
+    }
+  }
 }
 
 export function buildOakbridgeWorld(
   scene: THREE.Scene,
   anisotropy: number,
+  options?: WorldBuildOptions,
 ): BuiltWorld {
+  setTextureMaxSize(options?.maxTextureSize ?? 512);
+  const terrainSegs = options?.terrainSegments ?? 104;
+  const dynamicLightSources: DynamicPointLightSource[] = [];
   const surfaceColliders: AABB[] = [];
   const undergroundColliders: AABB[] = [];
   const vanInteriorColliders: AABB[] = [];
@@ -266,7 +378,7 @@ export function buildOakbridgeWorld(
   const brickRedTex = createBrickTexture('#a44838', '#dcd1c0', anisotropy, 3, 2);
   const brickTanTex = createBrickTexture('#cca172', '#e6dccb', anisotropy, 3, 2);
   const brickGrayTex = createBrickTexture('#606873', '#9aa1ab', anisotropy, 4, 2);
-  const sewerBrickTex = createBrickTexture('#3c4a40', '#1f2922', anisotropy, 4, 2);
+  const sewerBrickTex = createBrickTexture('#586b5e', '#324036', anisotropy, 4, 2);
   const plasterTex = createPlasterTexture('#ffffff', anisotropy, 2, 2);
   const shingleTex = createShingleTexture('#ffffff', anisotropy, 3, 3);
   const woodPlankTex = createWoodTexture('#8a5e3b', anisotropy, 2, 2);
@@ -290,8 +402,7 @@ export function buildOakbridgeWorld(
   const cobbleMat = new THREE.MeshStandardMaterial({ map: cobbleTex, roughness: 0.95, color: 0x7f8c8d });
   const concreteMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0xd5d8dc, roughness: 0.95 });
   const stoneWallMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0x95a5a6, roughness: 0.95 });
-  const woodDeckMat = new THREE.MeshStandardMaterial({ map: woodPlankTex, roughness: 0.95, color: 0x8d6e63 });
-  const darkTrimMat = new THREE.MeshStandardMaterial({
+  const woodDeckMat = new THREE.MeshStandardMaterial({ map: woodPlankTex, roughness: 0.95, color: 0x8d6e63 });  const darkTrimMat = new THREE.MeshStandardMaterial({
     color: 0x1a1a2e,
     roughness: 1.0,
     metalness: 0.0,
@@ -313,8 +424,35 @@ export function buildOakbridgeWorld(
     clearcoat: 0.2,
     envMapIntensity: 0.2,
     emissive: 0xffb300,
-    emissiveIntensity: 0.5,
+    emissiveIntensity: 0.5,  });
+
+  // Shared material caches to avoid per-building shader/state duplication
+  const sillMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.72 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.85 });
+  const whiteHouseMat = new THREE.MeshStandardMaterial({ color: 0xe2dfd7, roughness: 0.68 });
+  const planterFoliageMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.85 });
+  const hvacBodyMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.6 });
+  const acBoxMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.45, metalness: 0.45 });
+  const lanternGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.95,
   });
+
+  const sharedMats = new Map<string, THREE.MeshStandardMaterial>();
+  const getColorMat = (
+    prefix: string,
+    color: number,
+    props: THREE.MeshStandardMaterialParameters,
+  ): THREE.MeshStandardMaterial => {
+    const key = `${prefix}_${color}`;
+    let m = sharedMats.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color, ...props });
+      sharedMats.set(key, m);
+    }
+    return m;
+  };
 
   // --- 3D TERRAIN ELEVATION & RIVER BASIN CARVING ---
   const riverCurve = new THREE.CatmullRomCurve3(
@@ -360,7 +498,7 @@ export function buildOakbridgeWorld(
     return c * c * (3 - 2 * c);
   };
 
-  const terrainElevationAt = (x: number, z: number): number => {
+  const computeExactTerrainElevationAt = (x: number, z: number): number => {
     // 1. River channel & East Harbor Bay carving
     let minRiverSq = Infinity;
     for (let i = 0; i < riverElevationPts.length - 1; i++) {
@@ -454,6 +592,39 @@ export function buildOakbridgeWorld(
     return landHeight * (1 - totalWaterCarve) - 1.9 * totalWaterCarve;
   };
 
+  // Pre-bake 1m resolution elevation grid over [-192, 192] for O(1) runtime ground queries
+  const TERRAIN_GRID_MIN = -192;
+  const TERRAIN_GRID_MAX = 192;
+  const TERRAIN_GRID_SIZE = TERRAIN_GRID_MAX - TERRAIN_GRID_MIN + 1;
+  const terrainHeightGrid = new Float32Array(TERRAIN_GRID_SIZE * TERRAIN_GRID_SIZE);
+  for (let gz = 0; gz < TERRAIN_GRID_SIZE; gz++) {
+    const wz = TERRAIN_GRID_MIN + gz;
+    const rowOff = gz * TERRAIN_GRID_SIZE;
+    for (let gx = 0; gx < TERRAIN_GRID_SIZE; gx++) {
+      terrainHeightGrid[rowOff + gx] = computeExactTerrainElevationAt(TERRAIN_GRID_MIN + gx, wz);
+    }
+  }
+
+  const terrainElevationAt = (x: number, z: number): number => {
+    const fx = x - TERRAIN_GRID_MIN;
+    const fz = z - TERRAIN_GRID_MIN;
+    if (fx < 0 || fx >= TERRAIN_GRID_SIZE - 1 || fz < 0 || fz >= TERRAIN_GRID_SIZE - 1) {
+      return computeExactTerrainElevationAt(x, z);
+    }
+    const ix = fx | 0;
+    const iz = fz | 0;
+    const tx = fx - ix;
+    const tz = fz - iz;
+    const idx = iz * TERRAIN_GRID_SIZE + ix;
+    const h00 = terrainHeightGrid[idx];
+    const h10 = terrainHeightGrid[idx + 1];
+    const h01 = terrainHeightGrid[idx + TERRAIN_GRID_SIZE];
+    const h11 = terrainHeightGrid[idx + TERRAIN_GRID_SIZE + 1];
+    const hx0 = h00 + (h10 - h00) * tx;
+    const hx1 = h01 + (h11 - h01) * tx;
+    return hx0 + (hx1 - hx0) * tz;
+  };
+
   // --- GROUND HEIGHT FUNCTION (5 Bridges + Underground + Van Interior + 3D Terrain) ---
   const groundHeightAt = (
     x: number,
@@ -498,13 +669,13 @@ export function buildOakbridgeWorld(
   // --- PROCEDURAL ATMOSPHERIC SKY DOME (camera-centered, inside camera.far=440) ---
   const skyDomeResult = (() => {
     const skyR = 350;
-    const skyGeo = new THREE.SphereGeometry(skyR, 36, 20);
+    const skyGeo = new THREE.SphereGeometry(skyR, 24, 14);
     const skyPos = skyGeo.attributes.position;
     const skyCols = new Float32Array(skyPos.count * 3);
-    const zenithCol = new THREE.Color(0x3a77b5);
-    const midSkyCol = new THREE.Color(0x88bbe4);
-    const horizonCol = new THREE.Color(0xdbeaf7);
-    const sunGlowCol = new THREE.Color(0xfff1d6);
+    const zenithCol = new THREE.Color(0x3882c8);
+    const midSkyCol = new THREE.Color(0x7cbcf2);
+    const horizonCol = new THREE.Color(0xd8eefc);
+    const sunGlowCol = new THREE.Color(0xfff5e0);
     const sunDir = new THREE.Vector3(-0.45, 0.32, 0.83).normalize();
     const tmpDir = new THREE.Vector3();
     const tmpCol = new THREE.Color();
@@ -540,7 +711,7 @@ export function buildOakbridgeWorld(
   })();
 
   // --- TRUE 3D DISPLACED HEIGHTFIELD TERRAIN WITH ELEVATION & BANK VERTEX COLORING ---
-  const terrainGeo = new THREE.PlaneGeometry(540, 540, 144, 144);
+  const terrainGeo = new THREE.PlaneGeometry(540, 540, terrainSegs, terrainSegs);
   terrainGeo.rotateX(-Math.PI / 2);
   const tPos = terrainGeo.attributes.position;
   const tColors = new Float32Array(tPos.count * 3);
@@ -589,26 +760,26 @@ export function buildOakbridgeWorld(
     roughness: 0.92,
     side: THREE.DoubleSide,
   });
-  const waterMat = new THREE.MeshPhysicalMaterial({
+  const waterMat = new THREE.MeshStandardMaterial({
     map: riverWaterTex,
     color: 0x38bdf8,
     emissive: 0x0369a1,
     emissiveIntensity: 0.22,
-    roughness: 0.12,
-    metalness: 0.14,
-    clearcoat: 0.88,
+    roughness: 0.14,
+    metalness: 0.2,
+    envMapIntensity: 1.25,
     transparent: true,
     opacity: 0.86,
     side: THREE.DoubleSide,
   });
-  const bayWaterMat = new THREE.MeshPhysicalMaterial({
+  const bayWaterMat = new THREE.MeshStandardMaterial({
     map: bayWaterTex,
     color: 0x38bdf8,
     emissive: 0x0369a1,
     emissiveIntensity: 0.22,
-    roughness: 0.12,
-    metalness: 0.14,
-    clearcoat: 0.88,
+    roughness: 0.14,
+    metalness: 0.2,
+    envMapIntensity: 1.25,
     transparent: true,
     opacity: 0.86,
     side: THREE.DoubleSide,
@@ -693,6 +864,12 @@ export function buildOakbridgeWorld(
   addBankStrip(132.5, 22, 1.6, 130);
 
   // --- ROAD NETWORK (Connected, Clean Grid + Roundabouts + West Forest Dirt Track) ---
+  const roadDashMatrices: THREE.Matrix4[] = [];
+  const edgeLineMatrices: THREE.Matrix4[] = [];
+  const crosswalkMatrices: THREE.Matrix4[] = [];
+  const puddleMatrices: THREE.Matrix4[] = [];
+  const markDummy = new THREE.Object3D();
+
   const addRoadSegment = (
     x1: number,
     z1: number,
@@ -731,17 +908,47 @@ export function buildOakbridgeWorld(
       surfaceGroup.add(road);
 
       if (!isDirt) {
-        const dashMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 });
         const count = Math.floor(len / 5.8);
         for (let i = 0; i < count; i++) {
           const offset = -len / 2 + 2.9 + i * 5.8;
-          const dash = new THREE.Mesh(
-            new THREE.BoxGeometry(vertical ? 0.22 : 2.4, 0.015, vertical ? 2.4 : 0.22),
-            dashMat,
-          );
-          dash.position.set(vertical ? cx : cx + offset, 0.102, vertical ? cz + offset : cz);
-          surfaceGroup.add(dash);
+          markDummy.position.set(vertical ? cx : cx + offset, 0.102, vertical ? cz + offset : cz);
+          markDummy.rotation.set(0, vertical ? Math.PI / 2 : 0, 0);
+          markDummy.scale.set(1, 1, 1);
+          markDummy.updateMatrix();
+          roadDashMatrices.push(markDummy.matrix.clone());
         }
+        // Crisp white solid edge lines along both sides of paved streets (Schedule-I style)
+        const edgeOffset = width * 0.5 - 0.28;
+        const stripeLen = Math.max(2, len - width * 0.65);
+        for (const side of [-1, 1]) {
+          markDummy.position.set(
+            vertical ? cx + side * edgeOffset : cx,
+            0.101,
+            vertical ? cz : cz + side * edgeOffset,
+          );
+          markDummy.rotation.set(0, vertical ? Math.PI / 2 : 0, 0);
+          markDummy.scale.set(stripeLen, 1, 1);
+          markDummy.updateMatrix();
+          edgeLineMatrices.push(markDummy.matrix.clone());
+        }
+        // Subtle deterministic reflective puddles spaced cleanly along paved avenues
+        const puddleCount = Math.floor(len / 24);
+        for (let pi = 0; pi < puddleCount; pi++) {
+          const offset = -len / 2 + 11 + pi * 24;
+          const seed = Math.abs(Math.sin((cx + pi * 17.3) * 0.41 + (cz + pi * 11.7) * 0.29));
+          const laneSign = pi % 2 === 0 ? 1 : -1;
+          const laneOffset = laneSign * (width * 0.19 + seed * 0.55);
+          markDummy.position.set(
+            vertical ? cx + laneOffset : cx + offset,
+            0.1,
+            vertical ? cz + offset : cz + laneOffset,
+          );
+          markDummy.rotation.set(0, seed * Math.PI, 0);
+          markDummy.scale.set(1.45 + seed * 1.15, 1, 0.95 + (1 - seed) * 0.75);
+          markDummy.updateMatrix();
+          puddleMatrices.push(markDummy.matrix.clone());
+        }
+        markDummy.scale.set(1, 1, 1);
       }
     } else {
       const road = new THREE.Mesh(
@@ -767,16 +974,66 @@ export function buildOakbridgeWorld(
     addRoadSegment(r.x1, r.z1, r.x2, r.z2, r.width, Boolean(r.isDirt));
   });
 
+  if (roadDashMatrices.length > 0) {
+    const dashMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 });
+    const dashGeo = new THREE.BoxGeometry(2.3, 0.015, 0.18);
+    const dashInst = new THREE.InstancedMesh(dashGeo, dashMat, roadDashMatrices.length);
+    for (let i = 0; i < roadDashMatrices.length; i++) {
+      dashInst.setMatrixAt(i, roadDashMatrices[i]);
+    }
+    dashInst.instanceMatrix.needsUpdate = true;
+    dashInst.computeBoundingSphere();
+    surfaceGroup.add(dashInst);
+  }
+
+  if (edgeLineMatrices.length > 0) {
+    const edgeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
+    const edgeGeo = new THREE.BoxGeometry(1, 0.014, 0.17);
+    const edgeInst = new THREE.InstancedMesh(edgeGeo, edgeMat, edgeLineMatrices.length);
+    for (let i = 0; i < edgeLineMatrices.length; i++) {
+      edgeInst.setMatrixAt(i, edgeLineMatrices[i]);
+    }
+    edgeInst.instanceMatrix.needsUpdate = true;
+    edgeInst.computeBoundingSphere();
+    surfaceGroup.add(edgeInst);
+  }
+
+  const puddleMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.04,
+    metalness: 0.72,
+    envMapIntensity: 1.75,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  let puddleInst: THREE.InstancedMesh | null = null;
+  if (puddleMatrices.length > 0) {
+    const puddleGeo = new THREE.CircleGeometry(1, 12);
+    puddleGeo.rotateX(-Math.PI / 2);
+    puddleInst = new THREE.InstancedMesh(puddleGeo, puddleMat, puddleMatrices.length);
+    for (let i = 0; i < puddleMatrices.length; i++) {
+      puddleInst.setMatrixAt(i, puddleMatrices[i]);
+    }
+    puddleInst.instanceMatrix.needsUpdate = true;
+    puddleInst.computeBoundingSphere();
+    puddleInst.visible = false;
+    surfaceGroup.add(puddleInst);
+  }
+
   // Two Road Roundabouts (Matching Map)
   const buildRoundabout = (rx: number, rz: number) => {
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.2, 0.06, 24), asphaltMat);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.2, 0.06, 20), asphaltMat);
     pad.position.set(rx, 0.073, rz);
     pad.receiveShadow = true;
-    const island = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.3, 0.32, 18), cobbleMat);
+    const island = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.3, 0.32, 14), cobbleMat);
     island.position.set(rx, 0.16, rz);
     const shrub = new THREE.Mesh(
       new THREE.DodecahedronGeometry(1.1, 1),
-      new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.85 }),
+      planterFoliageMat,
     );
     shrub.position.set(rx, 0.72, rz);
     surfaceGroup.add(pad, island, shrub);
@@ -786,15 +1043,13 @@ export function buildOakbridgeWorld(
   OAKBRIDGE_ROUNDABOUTS.forEach(([rx, rz]) => buildRoundabout(rx, rz));
 
   // Zebra Crosswalks
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
   const addCrosswalk = (cx: number, cz: number, vertical: boolean) => {
     for (let i = -3; i <= 3; i++) {
-      const s = new THREE.Mesh(
-        new THREE.BoxGeometry(vertical ? 0.55 : 2.4, 0.014, vertical ? 2.4 : 0.55),
-        stripeMat,
-      );
-      s.position.set(vertical ? cx + i * 1.05 : cx, 0.099, vertical ? cz : cz + i * 1.05);
-      surfaceGroup.add(s);
+      markDummy.position.set(vertical ? cx + i * 1.05 : cx, 0.099, vertical ? cz : cz + i * 1.05);
+      markDummy.rotation.set(0, vertical ? Math.PI / 2 : 0, 0);
+      markDummy.scale.set(1, 1, 1);
+      markDummy.updateMatrix();
+      crosswalkMatrices.push(markDummy.matrix.clone());
     }
   };
   addCrosswalk(-26, -21, true);
@@ -805,6 +1060,17 @@ export function buildOakbridgeWorld(
   addCrosswalk(-56, 15, true);
   addCrosswalk(84, 16, true);
   addCrosswalk(84, -20, true);
+  if (crosswalkMatrices.length > 0) {
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+    const stripeGeo = new THREE.BoxGeometry(2.4, 0.014, 0.55);
+    const crosswalkInst = new THREE.InstancedMesh(stripeGeo, stripeMat, crosswalkMatrices.length);
+    for (let i = 0; i < crosswalkMatrices.length; i++) {
+      crosswalkInst.setMatrixAt(i, crosswalkMatrices[i]);
+    }
+    crosswalkInst.instanceMatrix.needsUpdate = true;
+    crosswalkInst.computeBoundingSphere();
+    surfaceGroup.add(crosswalkInst);
+  }
 
   // --- FIVE ARCHED BRIDGES WITH CONCRETE RIVER PIERS ACROSS OAK RIVER ---
   const buildBridge = (
@@ -865,7 +1131,6 @@ export function buildOakbridgeWorld(
           yLift + 0.84,
           orientation === 'ns' ? bz + offset : bz + rOff,
         );
-        topRail.castShadow = true;
         bridgeGroup.add(curb, topRail);
 
         if (i % 2 === 0) {
@@ -878,7 +1143,6 @@ export function buildOakbridgeWorld(
             yLift + 0.48,
             orientation === 'ns' ? bz + offset : bz + rOff,
           );
-          post.castShadow = true;
           bridgeGroup.add(post);
         }
       });
@@ -912,6 +1176,7 @@ export function buildOakbridgeWorld(
       addSurfaceCollider(bx, bz + width / 2 - 0.2, span, 0.55, 2.5, 'Brückengeländer');
       addExclusionBox(bx, bz, span + 2.5, width + 3.0);
     }
+    mergeGroupStaticMeshes(bridgeGroup);
     surfaceGroup.add(bridgeGroup);
   };
 
@@ -968,13 +1233,10 @@ export function buildOakbridgeWorld(
     const rotY = opts.rotY ?? 0;
     g.rotation.y = rotY;
 
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: opts.trimColor ?? 0x27272a,
+    const trimMat = getColorMat('shopTrim', opts.trimColor ?? 0x27272a, {
       roughness: 0.58,
       metalness: 0.16,
     });
-    const sillMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.25, metalness: 0.85 });
 
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(opts.w + 0.42, 0.42, opts.d + 0.42),
@@ -1000,7 +1262,6 @@ export function buildOakbridgeWorld(
     ].forEach(([px, pz]) => {
       const pil = new THREE.Mesh(pilasterGeo, stoneWallMat);
       pil.position.set(px, 0.42 + opts.h / 2, pz);
-      pil.castShadow = true;
       g.add(pil);
     });
 
@@ -1026,7 +1287,7 @@ export function buildOakbridgeWorld(
     parapet.position.y = 0.42 + opts.h + 0.38;
     const roof = new THREE.Mesh(
       new THREE.BoxGeometry(opts.w - 0.3, 0.22, opts.d - 0.3),
-      new THREE.MeshStandardMaterial({ map: shingleTex, color: opts.roofColor, roughness: 0.78 }),
+      getColorMat('shingle', opts.roofColor, { map: shingleTex, roughness: 0.78 }),
     );
     roof.position.y = 0.42 + opts.h + 0.48;
     g.add(parapet, roof);
@@ -1034,12 +1295,11 @@ export function buildOakbridgeWorld(
     // Rooftop HVAC & exhaust vent
     const hvac = new THREE.Mesh(
       new THREE.BoxGeometry(1.5, 0.78, 1.25),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.6 }),
+      hvacBodyMat,
     );
     hvac.position.set(opts.w * 0.22, 0.42 + opts.h + 0.94, -opts.d * 0.18);
-    hvac.castShadow = true;
     const hvacFan = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.42, 0.08, 12),
+      new THREE.CylinderGeometry(0.42, 0.42, 0.08, 10),
       darkTrimMat,
     );
     hvacFan.position.set(opts.w * 0.22, 0.42 + opts.h + 1.35, -opts.d * 0.18);
@@ -1105,11 +1365,10 @@ export function buildOakbridgeWorld(
     }
 
     if (opts.awningColor !== undefined) {
-      const awMat = new THREE.MeshStandardMaterial({ color: opts.awningColor, roughness: 0.7 });
+      const awMat = getColorMat('awning', opts.awningColor, { roughness: 0.7 });
       const awning = new THREE.Mesh(new THREE.BoxGeometry(opts.w * 0.74, 0.16, 1.65), awMat);
       awning.position.set(0, 2.98, faceZ + signDir * 0.78);
       awning.rotation.x = signDir * 0.26;
-      awning.castShadow = true;
       const valance = new THREE.Mesh(new THREE.BoxGeometry(opts.w * 0.74, 0.24, 0.06), awMat);
       valance.position.set(0, 2.66, faceZ + signDir * 1.54);
       g.add(awning, valance);
@@ -1144,11 +1403,14 @@ export function buildOakbridgeWorld(
       g.add(signMesh);
     }
 
+    mergeGroupStaticMeshes(g);
     surfaceGroup.add(g);
     const cw = Math.abs(Math.cos(rotY)) * opts.w + Math.abs(Math.sin(rotY)) * opts.d;
     const cd = Math.abs(Math.sin(rotY)) * opts.w + Math.abs(Math.cos(rotY)) * opts.d;
     addSurfaceCollider(opts.x, opts.z, cw, cd, opts.h + 1, opts.signTitle);
   };
+
+  const chimneyBrickMat = new THREE.MeshStandardMaterial({ map: brickRedTex, roughness: 0.85 });
 
   // --- REWORKED SUBURBAN HOUSES (Textured Plaster, Pitched Gable Shingle Roof, Porch, 360° Windows, Chimneys & Planters) ---
   const buildSuburbanHouse = (
@@ -1176,7 +1438,6 @@ export function buildOakbridgeWorld(
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
     const shutterMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 1.0 });
     const brassMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.8, metalness: 0.1 });
-
     const hw = 10.6 * scale;
     const hh = 5.8 * scale;
     const hd = 8.6 * scale;
@@ -1242,7 +1503,7 @@ export function buildOakbridgeWorld(
       new THREE.ExtrudeGeometry(roofShape, {
         depth: hw + overX * 2,
         bevelEnabled: true,
-        bevelSegments: 2,
+        bevelSegments: 1,
         bevelSize: 0.04,
         bevelThickness: 0.04,
       }),
@@ -1266,7 +1527,7 @@ export function buildOakbridgeWorld(
       hGroup.add(gutter);
     });
     const downspout = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055 * scale, 0.055 * scale, hh, 8),
+      new THREE.CylinderGeometry(0.055 * scale, 0.055 * scale, hh, 6),
       darkTrimMat,
     );
     downspout.position.set(-hw / 2 + 0.18 * scale, 0.4 + hh / 2, hd / 2 + 0.09 * scale);
@@ -1275,10 +1536,9 @@ export function buildOakbridgeWorld(
     // Brick Chimney + Stone Crown
     const chimney = new THREE.Mesh(
       new THREE.BoxGeometry(0.95 * scale, 2.75 * scale, 0.95 * scale),
-      new THREE.MeshStandardMaterial({ map: brickRedTex, roughness: 0.85 }),
+      chimneyBrickMat,
     );
     chimney.position.set(2.7 * scale, eaveY + 1.55 * scale, -1.6 * scale);
-    chimney.castShadow = true;
     const chimneyCap = new THREE.Mesh(
       new THREE.BoxGeometry(1.16 * scale, 0.16 * scale, 1.16 * scale),
       stoneWallMat,
@@ -1305,7 +1565,6 @@ export function buildOakbridgeWorld(
     );
     porchRoof.position.set(0, 3.05 * scale, hd / 2 + 0.85 * scale);
     porchRoof.rotation.x = 0.18;
-    porchRoof.castShadow = true;
 
     const porchTrim = new THREE.Mesh(
       new THREE.BoxGeometry(4.8 * scale, 0.12 * scale, 0.12 * scale),
@@ -1319,7 +1578,6 @@ export function buildOakbridgeWorld(
         whiteMat,
       );
       post.position.set(px, 0.34 + 1.28 * scale, hd / 2 + 1.48 * scale);
-      post.castShadow = true;
       hGroup.add(post);
     });
     [-1.4 * scale, 1.4 * scale].forEach((rx) => {
@@ -1342,15 +1600,11 @@ export function buildOakbridgeWorld(
       woodDeckMat,
     );
     door.position.set(0, 0.38 + 1.13 * scale, hd / 2 + 0.06);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06 * scale, 8, 8), brassMat);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06 * scale, 6, 6), brassMat);
     knob.position.set(0.42 * scale, 0.38 + 1.1 * scale, hd / 2 + 0.19);
     const lantern = new THREE.Mesh(
       new THREE.BoxGeometry(0.18 * scale, 0.28 * scale, 0.18 * scale),
-      new THREE.MeshStandardMaterial({
-        color: 0xfef08a,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.95,
-      }),
+      lanternGlowMat,
     );
     lantern.position.set(1.0 * scale, 2.35 * scale, hd / 2 + 0.16);
 
@@ -1396,7 +1650,7 @@ export function buildOakbridgeWorld(
         planter.position.set(0, -0.88 * scale, 0.16 * scale);
         const foliage = new THREE.Mesh(
           new THREE.BoxGeometry(1.56 * scale, 0.22 * scale, 0.22 * scale),
-          new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.85 }),
+          planterFoliageMat,
         );
         foliage.position.set(0, -0.72 * scale, 0.16 * scale);
         wg.add(planter, foliage);
@@ -1421,7 +1675,7 @@ export function buildOakbridgeWorld(
     // Side AC condenser unit
     const acBox = new THREE.Mesh(
       new THREE.BoxGeometry(0.48 * scale, 0.72 * scale, 0.82 * scale),
-      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.45, metalness: 0.45 }),
+      acBoxMat,
     );
     acBox.position.set(hw / 2 + 0.26 * scale, 0.78 * scale, -1.2 * scale);
 
@@ -1442,6 +1696,7 @@ export function buildOakbridgeWorld(
       lantern,
       acBox,
     );
+    mergeGroupStaticMeshes(hGroup);
     surfaceGroup.add(hGroup);
     const cw = Math.abs(Math.cos(rotY)) * (hw + 0.4) + Math.abs(Math.sin(rotY)) * (hd + 1.8);
     const cd = Math.abs(Math.sin(rotY)) * (hw + 0.4) + Math.abs(Math.cos(rotY)) * (hd + 1.8);
@@ -1521,9 +1776,8 @@ export function buildOakbridgeWorld(
     // Low vehicle-blocking bollards outside doorway (1.86m clear walkway for people, stops Van)
     const bollardMat = new THREE.MeshStandardMaterial({ color: 0xff9800, roughness: 1.0 });
     [-1.05, 1.05].forEach((bx) => {
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.78, 10), bollardMat);
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.78, 8), bollardMat);
       b.position.set(bx, 0.48, -0.35);
-      b.castShadow = true;
       gs.add(b);
     });
 
@@ -1539,21 +1793,18 @@ export function buildOakbridgeWorld(
     kioskTrim.position.set(0, 4.24, -3.4);
     const kioskAc = new THREE.Mesh(
       new THREE.BoxGeometry(2.0, 0.65, 1.4),
-      new THREE.MeshStandardMaterial({ color: 0x90a4ae, roughness: 1.0, metalness: 0.0 }),
-    );
+      new THREE.MeshStandardMaterial({ color: 0x90a4ae, roughness: 1.0, metalness: 0.0 }),    );
     kioskAc.position.set(2.8, 4.78, -3.6);
     roofGroup.add(shopRoof, kioskTrim, kioskAc);
     gs.add(roofGroup);
 
-    // Interior Warm Ceiling Light
+    // Interior Warm Ceiling Light (emissive fixture + pooled dynamic light)
     const shopBulb = new THREE.Mesh(
       new THREE.BoxGeometry(2.8, 0.08, 0.45),
       new THREE.MeshBasicMaterial({ color: 0xfef9c3 }),
     );
     shopBulb.position.set(0, 3.78, -3.3);
-    const shopLight = new THREE.PointLight(0xfef3c7, 7.5, 13, 1.4);
-    shopLight.position.set(0, 3.45, -3.2);
-    gs.add(shopBulb, shopLight);
+    gs.add(shopBulb);
 
     // --- INTERIOR FURNISHINGS & STOCKED PRODUCTS (Bier, Cola, Bananen, Chips, Donuts, Zigaretten) ---
     // 1. Back Wall Beverage Coolers (Bier & Cola) at lx = -2.6, lz = -5.25
@@ -1706,9 +1957,8 @@ export function buildOakbridgeWorld(
     const pillarMat = new THREE.MeshStandardMaterial({ color: 0xd5d8dc, metalness: 0.0, roughness: 1.0 });
     [-5.9, -3.35, 3.35, 5.9].forEach((px) => {
       [0.45, 5.35].forEach((pz) => {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 4.55, 10), pillarMat);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 4.55, 8), pillarMat);
         col.position.set(px, 2.32, pz);
-        col.castShadow = true;
         gs.add(col);
       });
     });
@@ -1724,10 +1974,8 @@ export function buildOakbridgeWorld(
       island.position.set(ix, 0.18, 2.9);
       const pumpBody = new THREE.Mesh(
         new THREE.BoxGeometry(0.86, 1.55, 0.6),
-        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 }),
-      );
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 }),      );
       pumpBody.position.set(ix, 1.04, 2.9);
-      pumpBody.castShadow = true;
       const pumpTop = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.32, 0.66), canopyRedMat);
       pumpTop.position.set(ix, 1.94, 2.9);
       const pumpScreen = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.36, 0.64), pumpScreenMat);
@@ -1735,6 +1983,20 @@ export function buildOakbridgeWorld(
       gs.add(island, pumpBody, pumpTop, pumpScreen);
     });
 
+    const [lightWx, lightWz] = toWorld(0, -3.2);
+    dynamicLightSources.push({
+      x: lightWx,
+      y: 3.45,
+      z: lightWz,
+      color: 0xfef3c7,
+      dayIntensity: 2.8,
+      nightIntensity: 6.5,
+      distance: 11,
+      decay: 1.5,
+    });
+
+    mergeGroupStaticMeshes(roofGroup);
+    mergeGroupStaticMeshes(gs, new Set([roofGroup]));
     surfaceGroup.add(gs);
 
     const addLocalCollider = (
@@ -1836,9 +2098,8 @@ export function buildOakbridgeWorld(
     // 4 Neoclassical columns with plinths & capitals + extruded triangular pediment
     const colMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
     [-4.2, -1.4, 1.4, 4.2].forEach((cx) => {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 5.75, 14), colMat);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 5.75, 10), colMat);
       col.position.set(cx, 3.6, 5.55);
-      col.castShadow = true;
       const cap = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.32, 0.9), colMat);
       cap.position.set(cx, 6.62, 5.55);
       const base = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.28, 0.92), stoneWallMat);
@@ -1871,8 +2132,7 @@ export function buildOakbridgeWorld(
     cupolaBase.castShadow = true;
     const clockFace = new THREE.Mesh(
       new THREE.CylinderGeometry(0.96, 0.96, 0.16, 18),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd600, emissiveIntensity: 0.5 }),
-    );
+      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd600, emissiveIntensity: 0.5 }),    );
     clockFace.rotation.x = Math.PI / 2;
     clockFace.position.set(0, 9.8, 1.35);
     const clockHand1 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.62, 0.06), darkTrimMat);
@@ -1905,6 +2165,7 @@ export function buildOakbridgeWorld(
     sign.position.set(0, 6.2, 5.65);
     th.add(door, sign);
 
+    mergeGroupStaticMeshes(th);
     surfaceGroup.add(th);
     addSurfaceCollider(tx, tz, 15.6, 12.0, 14, 'Rathaus');
   };
@@ -2326,9 +2587,17 @@ export function buildOakbridgeWorld(
     bayBulb.position.set(-4.1, 4.25, 0);
     const officeBulb = bayBulb.clone();
     officeBulb.position.set(4.8, 4.25, 0);
-    const shopLight = new THREE.PointLight(0xfef3c7, 8.5, 16, 1.35);
-    shopLight.position.set(0, 3.85, 0);
-    shop.add(bayBulb, officeBulb, shopLight);
+    shop.add(bayBulb, officeBulb);
+    dynamicLightSources.push({
+      x: ax,
+      y: 3.85,
+      z: az,
+      color: 0xfef3c7,
+      dayIntensity: 8.5,
+      nightIntensity: 10.0,
+      distance: 16,
+      decay: 1.35,
+    });
 
     const roofGroup = new THREE.Group();
     const shopRoof = new THREE.Mesh(
@@ -2340,7 +2609,9 @@ export function buildOakbridgeWorld(
     const roofRim = new THREE.Mesh(new THREE.BoxGeometry(16.9, 0.24, 9.7), orangeMat);
     roofRim.position.set(0, 4.74, 0);
     roofGroup.add(shopRoof, roofRim);
+    mergeGroupStaticMeshes(roofGroup);
     shop.add(roofGroup);
+    mergeGroupStaticMeshes(shop, new Set([roofGroup]));
 
     surfaceGroup.add(shop);
 
@@ -2415,13 +2686,14 @@ export function buildOakbridgeWorld(
     cGroup.rotation.y = rotY;
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(7.2, 2.7, 2.7),
-      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6, metalness: 0.25 }),
+      getColorMat('cont', colorHex, { roughness: 0.6, metalness: 0.25 }),
     );
     body.position.y = 1.35;
     body.castShadow = true;
     const frame = new THREE.Mesh(new THREE.BoxGeometry(7.3, 2.74, 0.25), darkTrimMat);
     frame.position.set(0, 1.35, 0);
     cGroup.add(body, frame);
+    mergeGroupStaticMeshes(cGroup);
     surfaceGroup.add(cGroup);
     if (stackY === 0) {
       const w = Math.abs(Math.cos(rotY)) * 7.2 + Math.abs(Math.sin(rotY)) * 2.7;
@@ -2470,10 +2742,11 @@ export function buildOakbridgeWorld(
   cLiftDeck.position.set(0, 0.08, 0);
   cLiftDeck.receiveShadow = true;
   // Subtle yellow edge warning stripes along the lift deck
+  const yardStripeMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 });
   [-1.92, 1.92].forEach((sz) => {
     const stripe = new THREE.Mesh(
       new THREE.BoxGeometry(10.6, 0.03, 0.14),
-      new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 }),
+      yardStripeMat,
     );
     stripe.position.set(0, 0.145, sz);
     containerYard.add(stripe);
@@ -2508,11 +2781,9 @@ export function buildOakbridgeWorld(
   const doorN = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.35, 2.0), openContMat);
   doorN.position.set(-6.15, 1.75, -2.95);
   doorN.rotation.y = Math.PI * 0.34;
-  doorN.castShadow = true;
   const doorS = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.35, 2.0), openContMat);
   doorS.position.set(-6.15, 1.75, 2.95);
   doorS.rotation.y = -Math.PI * 0.34;
-  doorS.castShadow = true;
 
   // Dim industrial work bulb inside the open container
   const innerBulb = new THREE.Mesh(
@@ -2520,8 +2791,16 @@ export function buildOakbridgeWorld(
     new THREE.MeshBasicMaterial({ color: 0xfef08a }),
   );
   innerBulb.position.set(0.8, 3.28, 0);
-  const innerLight = new THREE.PointLight(0xfbbf24, 5.5, 10, 1.6);
-  innerLight.position.set(0.8, 3.1, 0);
+  dynamicLightSources.push({
+    x: 104.8,
+    y: 3.1,
+    z: 54,
+    color: 0xfbbf24,
+    dayIntensity: 5.5,
+    nightIntensity: 7.5,
+    distance: 10,
+    decay: 1.6,
+  });
 
   containerYard.add(
     cLiftDeck,
@@ -2533,8 +2812,8 @@ export function buildOakbridgeWorld(
     doorN,
     doorS,
     innerBulb,
-    innerLight,
   );
+  mergeGroupStaticMeshes(containerYard);
   surfaceGroup.add(containerYard);
 
   // Flanking closed shipping containers so the open container blends naturally into the harbor yard
@@ -2543,13 +2822,14 @@ export function buildOakbridgeWorld(
     g.position.set(cx, stackY, cz);
     const box = new THREE.Mesh(
       new THREE.BoxGeometry(11.2, 2.8, 3.2),
-      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.62, metalness: 0.28 }),
+      getColorMat('ycont', colorHex, { roughness: 0.62, metalness: 0.28 }),
     );
     box.position.y = 1.4;
     box.castShadow = true;
     const band = new THREE.Mesh(new THREE.BoxGeometry(11.3, 2.84, 0.3), darkTrimMat);
     band.position.y = 1.4;
     g.add(box, band);
+    mergeGroupStaticMeshes(g);
     surfaceGroup.add(g);
   };
   addYardContainer(104, 49.8, 0xb45309, 0); // Rust-orange container North of open container
@@ -2586,6 +2866,7 @@ export function buildOakbridgeWorld(
   const craneCab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.0, 2.4), darkTrimMat);
   craneCab.position.set(0, 12.1, -0.4);
   crane.add(craneMast, craneBoom, craneCab);
+  mergeGroupStaticMeshes(crane);
   surfaceGroup.add(crane);
   addSurfaceCollider(128, 12, 2.2, 2.2, 14, 'Hafenkran');
 
@@ -2609,7 +2890,7 @@ export function buildOakbridgeWorld(
   hullGeo.rotateX(Math.PI / 2);
   const hull = new THREE.Mesh(
     hullGeo,
-    new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.35, clearcoat: 0.7 }),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.1, envMapIntensity: 1.25 }),
   );
   hull.position.y = 0.85;
   hull.castShadow = true;
@@ -2642,14 +2923,15 @@ export function buildOakbridgeWorld(
   sail.rotation.y = Math.PI / 2;
   sail.position.set(-0.03, 2.2, 0.35);
   boatMesh.add(hull, sheerStripe, deck, cabin, cabinGlass, mast, sail);
+  mergeGroupStaticMeshes(boatMesh);
   surfaceGroup.add(boatMesh);
 
   // --- WEST-WALDSTÜCK (Black Van Forest Track Clearing at x: -136..-112, z: 62..86) ---
-  const clearingPad = new THREE.Mesh(new THREE.CircleGeometry(11, 24), dirtMat);
+  const clearingPad = new THREE.Mesh(new THREE.CircleGeometry(11, 20), dirtMat);
   clearingPad.rotation.x = -Math.PI / 2;
   clearingPad.position.set(-124, 0.03, 72);
   clearingPad.receiveShadow = true;
-  const clearingRim = new THREE.Mesh(new THREE.RingGeometry(10.2, 11.8, 24), stoneWallMat);
+  const clearingRim = new THREE.Mesh(new THREE.RingGeometry(10.2, 11.8, 20), stoneWallMat);
   clearingRim.rotation.x = -Math.PI / 2;
   clearingRim.position.set(-124, 0.025, 72);
   clearingRim.receiveShadow = true;
@@ -2670,11 +2952,10 @@ export function buildOakbridgeWorld(
     const rock = new THREE.Mesh(rockGeo, stoneWallMat);
     rock.position.set(rx, groundHeightAt(rx, rz, false) + rs * 0.25, rz);
     rock.rotation.set(ri * 0.4, ri * 1.3, ri * 0.2);
-    rock.castShadow = true;
     rock.receiveShadow = true;
     surfaceGroup.add(rock);
   });
-  const logGeo = new THREE.CylinderGeometry(0.14, 0.15, 1.45, 8);
+  const logGeo = new THREE.CylinderGeometry(0.14, 0.15, 1.45, 7);
   logGeo.rotateZ(Math.PI / 2);
   const barkPropMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.9 });
   for (let li = 0; li < 5; li++) {
@@ -2682,7 +2963,6 @@ export function buildOakbridgeWorld(
     const col = li >= 3 ? li - 3 : li;
     const log = new THREE.Mesh(logGeo, barkPropMat);
     log.position.set(-131.6 + col * 0.28 + row * 0.14, 0.15 + row * 0.22, 82.9);
-    log.castShadow = true;
     surfaceGroup.add(log);
   }
 
@@ -2713,7 +2993,7 @@ export function buildOakbridgeWorld(
   shedRoofGeo.rotateY(Math.PI / 2);
   const shedRoof = new THREE.Mesh(
     shedRoofGeo,
-    new THREE.MeshStandardMaterial({ map: shingleTex, color: 0x365314, roughness: 0.82 }),
+    getColorMat('shingle', 0x365314, { map: shingleTex, roughness: 0.82 }),
   );
   shedRoof.position.y = 2.98;
   shedRoof.castShadow = true;
@@ -2722,6 +3002,7 @@ export function buildOakbridgeWorld(
   const shedWin = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.8, 0.14), warmWindowMat);
   shedWin.position.set(1.45, 1.75, 1.94);
   shedGroup.add(shedPlinth, shedBody, shedRoof, shedDoor, shedWin);
+  mergeGroupStaticMeshes(shedGroup);
   surfaceGroup.add(shedGroup);
   addSurfaceCollider(-134, 85, 5.0, 4.0, 4.5, 'Waldhütte');
 
@@ -2743,41 +3024,55 @@ export function buildOakbridgeWorld(
     roughness: 0.42,
     metalness: 0.78,
   });
+  interface WheelGeoSet {
+    tireGeo: THREE.BufferGeometry;
+    rimGeo: THREE.BufferGeometry;
+    rotorGeo: THREE.BufferGeometry;
+    alloyGeo: THREE.BufferGeometry;
+  }
+  const wheelGeoCache = new Map<string, WheelGeoSet>();
+
   const buildDetailedWheel = (radius: number, width: number): THREE.Mesh => {
-    const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 20);
-    tireGeo.rotateZ(Math.PI / 2);
-    const tire = new THREE.Mesh(tireGeo, tireMat);
-    tire.castShadow = true;
+    const cacheKey = `${radius.toFixed(3)}_${width.toFixed(3)}`;
+    let cached = wheelGeoCache.get(cacheKey);
+    if (!cached) {
+      const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 16);
+      tireGeo.rotateZ(Math.PI / 2);
 
-    const rimR = radius * 0.62;
-    const rimGeo = new THREE.CylinderGeometry(rimR, rimR, width * 0.84, 16);
-    rimGeo.rotateZ(Math.PI / 2);
-    const rimInner = new THREE.Mesh(rimGeo, darkTrimMat);
-    tire.add(rimInner);
+      const rimR = radius * 0.62;
+      const rimGeo = new THREE.CylinderGeometry(rimR, rimR, width * 0.84, 14);
+      rimGeo.rotateZ(Math.PI / 2);
 
-    // Ventilated brake disc rotor visible behind spokes
-    const rotorGeo = new THREE.CylinderGeometry(rimR * 0.76, rimR * 0.76, width * 0.56, 16);
-    rotorGeo.rotateZ(Math.PI / 2);
-    const rotor = new THREE.Mesh(rotorGeo, rotorMat);
-    tire.add(rotor);
+      const rotorGeo = new THREE.CylinderGeometry(rimR * 0.76, rimR * 0.76, width * 0.56, 12);
+      rotorGeo.rotateZ(Math.PI / 2);
 
-    // Outer metallic rim lip + 5 radial spokes on both faces
-    const lipGeo = new THREE.CylinderGeometry(rimR * 1.01, rimR * 1.01, width + 0.015, 18, 1, true);
-    lipGeo.rotateZ(Math.PI / 2);
-    const lip = new THREE.Mesh(lipGeo, alloyMat);
-    tire.add(lip);
+      const lipGeo = new THREE.CylinderGeometry(rimR * 1.01, rimR * 1.01, width + 0.015, 14, 1, true);
+      lipGeo.rotateZ(Math.PI / 2);
+      const spokeBase = new THREE.BoxGeometry(width + 0.025, rimR * 1.82, radius * 0.11);
+      const hubGeo = new THREE.CylinderGeometry(radius * 0.17, radius * 0.17, width + 0.036, 10);
+      hubGeo.rotateZ(Math.PI / 2);
 
-    const spokeGeo = new THREE.BoxGeometry(width + 0.025, rimR * 1.82, radius * 0.11);
-    for (let si = 0; si < 5; si++) {
-      const spoke = new THREE.Mesh(spokeGeo, alloyMat);
-      spoke.rotation.x = (si * Math.PI) / 5;
-      tire.add(spoke);
+      const alloyParts: THREE.BufferGeometry[] = [lipGeo.toNonIndexed(), hubGeo.toNonIndexed()];
+      for (let si = 0; si < 5; si++) {
+        const s = spokeBase.toNonIndexed();
+        s.rotateX((si * Math.PI) / 5);
+        alloyParts.push(s);
+      }
+      const alloyGeo = mergeGeometries(alloyParts, false) ?? lipGeo;
+      lipGeo.dispose();
+      spokeBase.dispose();
+      hubGeo.dispose();
+      for (const p of alloyParts) p.dispose();
+
+      cached = { tireGeo, rimGeo, rotorGeo, alloyGeo };
+      wheelGeoCache.set(cacheKey, cached);
     }
 
-    const hubGeo = new THREE.CylinderGeometry(radius * 0.17, radius * 0.17, width + 0.036, 12);
-    hubGeo.rotateZ(Math.PI / 2);
-    const hub = new THREE.Mesh(hubGeo, alloyMat);
-    tire.add(hub);
+    const tire = new THREE.Mesh(cached.tireGeo, tireMat);
+    const rimInner = new THREE.Mesh(cached.rimGeo, darkTrimMat);
+    const rotor = new THREE.Mesh(cached.rotorGeo, rotorMat);
+    const alloyMesh = new THREE.Mesh(cached.alloyGeo, alloyMat);
+    tire.add(rimInner, rotor, alloyMesh);
     return tire;
   };
 
@@ -2799,23 +3094,19 @@ export function buildOakbridgeWorld(
     const bodyPivot = new THREE.Group();
     van.add(bodyPivot);
 
-    const vanPaint = new THREE.MeshPhysicalMaterial({
+    const vanPaint = new THREE.MeshStandardMaterial({
       color: 0x111318,
-      roughness: 0.2,
-      metalness: 0.48,
-      clearcoat: 0.88,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 1.4,
+      roughness: 0.22,
+      metalness: 0.45,
+      envMapIntensity: 1.35,
     });
     const bumperMat = new THREE.MeshStandardMaterial({ color: 0x22252c, roughness: 0.62, metalness: 0.28 });
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.18, metalness: 0.92, envMapIntensity: 1.3 });
-    const tintGlassMat = new THREE.MeshPhysicalMaterial({
+    const tintGlassMat = new THREE.MeshStandardMaterial({
       color: 0x0b1524,
-      roughness: 0.08,
-      metalness: 0.78,
-      clearcoat: 0.94,
-      clearcoatRoughness: 0.05,
-      envMapIntensity: 1.4,
+      roughness: 0.1,
+      metalness: 0.72,
+      envMapIntensity: 1.3,
     });
     const plateMat = new THREE.MeshStandardMaterial({ map: vanPlateTex, roughness: 0.45 });
 
@@ -2902,10 +3193,8 @@ export function buildOakbridgeWorld(
     // Heavy front & rear bumpers, twin exhaust tips, slatted grille & plates
     const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.28, 0.24), bumperMat);
     frontBumper.position.set(0, 0.44, 2.66);
-    frontBumper.castShadow = true;
     const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.28, 0.24), bumperMat);
     rearBumper.position.set(0, 0.44, -2.36);
-    rearBumper.castShadow = true;
 
     const grilleBacking = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.34, 0.08), bumperMat);
     grilleBacking.position.set(0, 0.8, 2.66);
@@ -2943,8 +3232,8 @@ export function buildOakbridgeWorld(
     // Headlights (outer lens + amber turn signal) & multi-bar Taillights
     const headlights: THREE.Mesh[] = [];
     const hlMat = new THREE.MeshStandardMaterial({
-      color: 0xfef9c3,
-      emissive: 0xfef08a,
+      color: 0xfef08a,
+      emissive: 0xfde047,
       emissiveIntensity: 0.3,
     });
     const amberMat = new THREE.MeshStandardMaterial({
@@ -3001,7 +3290,6 @@ export function buildOakbridgeWorld(
     });
     const bullBar = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.14, 0.16), bumperMat);
     bullBar.position.set(0, 0.48, 2.79);
-    bullBar.castShadow = true;
     frontSpikesGroup.add(bullBar);
 
     const spikeGeo = new THREE.ConeGeometry(0.085, 0.46, 6);
@@ -3009,7 +3297,6 @@ export function buildOakbridgeWorld(
     [-0.96, -0.64, -0.32, 0, 0.32, 0.64, 0.96].forEach((sx, idx) => {
       const spike = new THREE.Mesh(spikeGeo, spikeSteelMat);
       spike.position.set(sx, 0.49, 3.04);
-      spike.castShadow = true;
       frontSpikesGroup.add(spike);
 
       if (idx % 2 === 0) {
@@ -3019,6 +3306,7 @@ export function buildOakbridgeWorld(
         frontSpikesGroup.add(lowerSpike);
       }
     });
+    mergeGroupStaticMeshes(frontSpikesGroup);
     frontSpikesGroup.visible = false;
 
     bodyPivot.add(
@@ -3033,6 +3321,7 @@ export function buildOakbridgeWorld(
       rearPlate,
       frontSpikesGroup,
     );
+    mergeGroupStaticMeshes(bodyPivot, new Set([frontSpikesGroup, ...headlights]));
     surfaceGroup.add(van);
 
     return {
@@ -3092,11 +3381,11 @@ export function buildOakbridgeWorld(
 
   const carBumperMat = new THREE.MeshStandardMaterial({ color: 0x1e222a, roughness: 0.65, metalness: 0.25 });
   const carChromeMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.2, metalness: 0.9 });
-  const carPoliceWhiteMat = new THREE.MeshPhysicalMaterial({
+  const carPoliceWhiteMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
-    roughness: 0.24,
-    metalness: 0.15,
-    clearcoat: 0.72,
+    roughness: 0.26,
+    metalness: 0.16,
+    envMapIntensity: 1.25,
   });
   const carArchShape = new THREE.Shape();
   carArchShape.absarc(0, 0, 0.49, 0, Math.PI, false);
@@ -3110,13 +3399,10 @@ export function buildOakbridgeWorld(
     const bodyPivot = new THREE.Group();
     car.add(bodyPivot);
 
-    const paint = new THREE.MeshPhysicalMaterial({
-      color: colorHex,
-      roughness: 0.2,
-      metalness: 0.4,
-      clearcoat: 0.88,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 1.35,
+    const paint = getColorMat('carPaint', colorHex, {
+      roughness: 0.22,
+      metalness: 0.38,
+      envMapIntensity: 1.3,
     });
 
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 4.9), carShadowMat);
@@ -3254,6 +3540,7 @@ export function buildOakbridgeWorld(
     });
 
     bodyPivot.add(chassis, cabin, frontGlass, rearGlass, fBumper, rBumper, grille, grilleBar, fPlate, rPlate);
+    mergeGroupStaticMeshes(bodyPivot);
     return { car, bodyPivot, wheels };
   };
 
@@ -3409,13 +3696,14 @@ export function buildOakbridgeWorld(
   const poleInst = new THREE.InstancedMesh(poleGeo, darkTrimMat, lampCoords.length);
   const armInst = new THREE.InstancedMesh(armGeo, darkTrimMat, lampCoords.length);
   const headInst = new THREE.InstancedMesh(headGeo, darkTrimMat, lampCoords.length);
+  const lampBulbMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xfde047,
+    emissiveIntensity: 0.15,
+  });
   const bulbInst = new THREE.InstancedMesh(
     bulbGeo,
-    new THREE.MeshStandardMaterial({
-      color: 0xfef3c7,
-      emissive: 0xfde047,
-      emissiveIntensity: 0.78,
-    }),
+    lampBulbMat,
     lampCoords.length,
   );
   lampCoords.forEach(([lx, lz], i) => {
@@ -3441,17 +3729,22 @@ export function buildOakbridgeWorld(
   bulbInst.computeBoundingSphere();
   surfaceGroup.add(poleInst, armInst, headInst, bulbInst);
 
-  // Dynamic PointLights for Streetlamps that illuminate wet streets at night
-  const streetLampLights = new THREE.Group();
+  // Register streetlamp positions as pooled dynamic lights (active at night / in title view)
   lampCoords.forEach(([lx, lz]) => {
     const groundY = groundHeightAt(lx, lz, false);
-    const sl = new THREE.PointLight(0xfef08a, 0, 24, 1.6);
-    sl.position.set(lx + (lx < 0 ? 0.84 : -0.84), groundY + 4.5, lz);
-    streetLampLights.add(sl);
+    dynamicLightSources.push({
+      x: lx + (lx < 0 ? 0.84 : -0.84),
+      y: groundY + 4.5,
+      z: lz,
+      color: 0xfef08a,
+      dayIntensity: 0,
+      nightIntensity: 10,
+      distance: 24,
+      decay: 1.6,
+    });
   });
-  surfaceGroup.add(streetLampLights);
 
-  // Cyberpunk Neon Signs & Localized Volumetric Pools
+  // Cyberpunk Neon Signs & Pooled Accent Light Sources
   const neonSignsGroup = new THREE.Group();
   const neonConfigs = [
     {
@@ -3510,29 +3803,32 @@ export function buildOakbridgeWorld(
     },
   ];
 
-  const neonMaterials: THREE.MeshStandardMaterial[] = [];
-  const neonPointLights: THREE.PointLight[] = [];
-
   neonConfigs.forEach((cfg) => {
     const tex = createNeonSignTexture(cfg.text, cfg.sub, cfg.col, cfg.glow, anisotropy);
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
       emissive: new THREE.Color(cfg.col),
-      emissiveIntensity: 1.4,
-      roughness: 0.15,
-      metalness: 0.2,
+      emissiveIntensity: 0.52,
+      roughness: 0.28,
+      metalness: 0.15,
     });
-    neonMaterials.push(mat);
 
     const signMesh = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.4, 0.18), mat);
     signMesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
     signMesh.rotation.y = cfg.rotY;
 
-    const nLight = new THREE.PointLight(cfg.lightCol, 14, 18, 1.45);
-    nLight.position.set(cfg.pos[0], cfg.pos[1] - 0.2, cfg.pos[2]);
-    neonPointLights.push(nLight);
+    dynamicLightSources.push({
+      x: cfg.pos[0],
+      y: cfg.pos[1] - 0.2,
+      z: cfg.pos[2],
+      color: cfg.lightCol,
+      dayIntensity: 5.5,
+      nightIntensity: 9.0,
+      distance: 15,
+      decay: 1.5,
+    });
 
-    neonSignsGroup.add(signMesh, nLight);
+    neonSignsGroup.add(signMesh);
   });
   surfaceGroup.add(neonSignsGroup);
 
@@ -3951,8 +4247,8 @@ export function buildOakbridgeWorld(
   const pineLeafMat = new THREE.MeshStandardMaterial({ map: leafTex, color: 0xffffff, roughness: 0.84 });
   const oakLeafMat = new THREE.MeshStandardMaterial({ map: leafTex, color: 0xffffff, roughness: 0.82 });
 
-  // Conifer species: 8-seg bark trunk + 3 overlapping sculpted foliage tiers
-  const pineTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 3.1, 8);
+  // Conifer species: 7-seg bark trunk + merged 3-tier foliage InstancedMesh
+  const pineTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 3.1, 7);
   pineTrunkGeo.translate(0, 1.55, 0);
   const tier1Geo = new THREE.ConeGeometry(1.42, 2.35, 8);
   tier1Geo.translate(0, 2.65, 0);
@@ -3960,14 +4256,19 @@ export function buildOakbridgeWorld(
   tier2Geo.translate(0, 3.9, 0);
   const tier3Geo = new THREE.ConeGeometry(0.76, 1.7, 7);
   tier3Geo.translate(0, 5.0, 0);
+  const pineFoliageParts = [tier1Geo, tier2Geo, tier3Geo].map((g) =>
+    g.index ? g.toNonIndexed() : g.clone(),
+  );
+  const pineFoliageGeo = mergeGeometries(pineFoliageParts, false) ?? tier1Geo;
+  tier1Geo.dispose();
+  tier2Geo.dispose();
+  tier3Geo.dispose();
+  for (const p of pineFoliageParts) p.dispose();
 
   const pineTrunkInst = new THREE.InstancedMesh(pineTrunkGeo, barkMat, pineTrees.length);
-  const pineTier1Inst = new THREE.InstancedMesh(tier1Geo, pineLeafMat, pineTrees.length);
-  const pineTier2Inst = new THREE.InstancedMesh(tier2Geo, pineLeafMat, pineTrees.length);
-  const pineTier3Inst = new THREE.InstancedMesh(tier3Geo, pineLeafMat, pineTrees.length);
+  const pineFoliageInst = new THREE.InstancedMesh(pineFoliageGeo, pineLeafMat, pineTrees.length);
 
   const cColor = new THREE.Color();
-  const cColor2 = new THREE.Color();
   for (let i = 0; i < pineTrees.length; i++) {
     const t = pineTrees[i];
     const ty = groundHeightAt(t.x, t.z, false) - 0.1;
@@ -3976,35 +4277,37 @@ export function buildOakbridgeWorld(
     dummy.scale.set(t.scale, t.scale, t.scale);
     dummy.updateMatrix();
     pineTrunkInst.setMatrixAt(i, dummy.matrix);
-    pineTier1Inst.setMatrixAt(i, dummy.matrix);
-    pineTier2Inst.setMatrixAt(i, dummy.matrix);
-    pineTier3Inst.setMatrixAt(i, dummy.matrix);
-    cColor.setHSL(0.29 + (t.tintIdx % 5) * 0.012, 0.44, 0.22 + (t.tintIdx % 4) * 0.032);
-    cColor2.copy(cColor).offsetHSL(0.01, 0.02, 0.04);
-    pineTier1Inst.setColorAt(i, cColor);
-    pineTier2Inst.setColorAt(i, cColor2);
-    pineTier3Inst.setColorAt(i, cColor2);
+    pineFoliageInst.setMatrixAt(i, dummy.matrix);
+    cColor.setHSL(0.29 + (t.tintIdx % 5) * 0.012, 0.44, 0.24 + (t.tintIdx % 4) * 0.032);
+    pineFoliageInst.setColorAt(i, cColor);
   }
-  [pineTrunkInst, pineTier1Inst, pineTier2Inst, pineTier3Inst].forEach((inst) => {
+  [pineTrunkInst, pineFoliageInst].forEach((inst) => {
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.computeBoundingSphere();
   });
-  surfaceGroup.add(pineTrunkInst, pineTier1Inst, pineTier2Inst, pineTier3Inst);
+  surfaceGroup.add(pineTrunkInst, pineFoliageInst);
 
-  // Broadleaf Oak species: textured bark trunk + 3 organic icosahedron canopy lobes
+  // Broadleaf Oak species: textured bark trunk + merged organic icosahedron canopy lobes
   if (oakTrees.length > 0) {
-    const oakTrunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 2.7, 8);
+    const oakTrunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 2.7, 7);
     oakTrunkGeo.translate(0, 1.35, 0);
     const oakCrownMainGeo = new THREE.IcosahedronGeometry(1.55, 1);
     oakCrownMainGeo.scale(1.12, 0.85, 1.08);
     oakCrownMainGeo.translate(0, 3.55, 0);
     const oakCrownSideGeo = new THREE.IcosahedronGeometry(1.1, 1);
     oakCrownSideGeo.translate(0.68, 3.25, 0.35);
+    oakCrownSideGeo.rotateY(2.2);
+    const oakFoliageParts = [oakCrownMainGeo, oakCrownSideGeo].map((g) =>
+      g.index ? g.toNonIndexed() : g.clone(),
+    );
+    const oakFoliageGeo = mergeGeometries(oakFoliageParts, false) ?? oakCrownMainGeo;
+    oakCrownMainGeo.dispose();
+    oakCrownSideGeo.dispose();
+    for (const p of oakFoliageParts) p.dispose();
 
     const oakTrunkInst = new THREE.InstancedMesh(oakTrunkGeo, barkMat, oakTrees.length);
-    const oakCrown1Inst = new THREE.InstancedMesh(oakCrownMainGeo, oakLeafMat, oakTrees.length);
-    const oakCrown2Inst = new THREE.InstancedMesh(oakCrownSideGeo, oakLeafMat, oakTrees.length);
+    const oakCrownInst = new THREE.InstancedMesh(oakFoliageGeo, oakLeafMat, oakTrees.length);
 
     for (let i = 0; i < oakTrees.length; i++) {
       const t = oakTrees[i];
@@ -4014,20 +4317,16 @@ export function buildOakbridgeWorld(
       dummy.scale.set(t.scale, t.scale, t.scale);
       dummy.updateMatrix();
       oakTrunkInst.setMatrixAt(i, dummy.matrix);
-      oakCrown1Inst.setMatrixAt(i, dummy.matrix);
-      dummy.rotation.y = t.yaw + 2.2;
-      dummy.updateMatrix();
-      oakCrown2Inst.setMatrixAt(i, dummy.matrix);
+      oakCrownInst.setMatrixAt(i, dummy.matrix);
       cColor.setHSL(0.23 + (t.tintIdx % 5) * 0.018, 0.48, 0.27 + (t.tintIdx % 4) * 0.036);
-      oakCrown1Inst.setColorAt(i, cColor);
-      oakCrown2Inst.setColorAt(i, cColor.clone().offsetHSL(0.015, 0, 0.03));
+      oakCrownInst.setColorAt(i, cColor);
     }
-    [oakTrunkInst, oakCrown1Inst, oakCrown2Inst].forEach((inst) => {
+    [oakTrunkInst, oakCrownInst].forEach((inst) => {
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       inst.computeBoundingSphere();
     });
-    surfaceGroup.add(oakTrunkInst, oakCrown1Inst, oakCrown2Inst);
+    surfaceGroup.add(oakTrunkInst, oakCrownInst);
   }
 
   // Sculpted riverbanks & hillside boulders via InstancedMesh
@@ -4058,15 +4357,15 @@ export function buildOakbridgeWorld(
   // UNDERGROUND KANALISATION & SCHWARZMARKT-HALLE (y = -14)
   // =========================================================================
   const UY = -14;
-  const sewerWallMat = new THREE.MeshStandardMaterial({ map: sewerBrickTex, roughness: 0.88 });
-  const sewerFloorMat = new THREE.MeshStandardMaterial({ color: 0x333a37, roughness: 0.9 });
-  const sewerWaterMat = new THREE.MeshPhysicalMaterial({
+  const sewerWallMat = new THREE.MeshStandardMaterial({ map: sewerBrickTex, roughness: 0.82 });
+  const sewerFloorMat = new THREE.MeshStandardMaterial({ color: 0x4b5552, roughness: 0.85 });
+  const sewerWaterMat = new THREE.MeshStandardMaterial({
     color: 0x3f6212,
     emissive: 0x1a2e05,
     emissiveIntensity: 0.45,
     roughness: 0.16,
-    metalness: 0.1,
-    clearcoat: 0.8,
+    metalness: 0.2,
+    envMapIntensity: 1.2,
   });
   const rustPipeMat = new THREE.MeshStandardMaterial({
     color: 0x7c2d12,
@@ -4326,24 +4625,38 @@ export function buildOakbridgeWorld(
     hallArchTop,
   );
 
-  const sewerPointCoords: [number, number, number, number][] = [
-    [0, UY + 3.8, -20, 0xfbbf24],
-    [0, UY + 3.8, -34, 0x84cc16],
-    [0, UY + 3.8, -47, 0xfbbf24],
-    [-6, UY + 5.2, -59, 0xf59e0b],
-    [6, UY + 5.2, -59, 0xf59e0b],
-    [0, UY + 5.2, -68, 0x10b981],
-    [20, UY + 5.2, -62, 0x38bdf8],
+  const sewerPointCoords: [number, number, number, number, number, number][] = [
+    [0, UY + 3.8, -20, 0xfef3c7, 28, 28],
+    [0, UY + 3.8, -34, 0xd9f99d, 30, 30],
+    [0, UY + 3.8, -47, 0xfef3c7, 32, 30],
+    [-6.5, UY + 5.3, -59, 0xfef3c7, 56, 38],
+    [6.5, UY + 5.3, -59, 0xfef3c7, 56, 38],
+    [0, UY + 5.3, -68, 0xecfdf5, 62, 40],
+    [20, UY + 5.3, -62, 0xe0f2fe, 58, 38],
   ];
-  sewerPointCoords.forEach(([lx, ly, lz, col]) => {
+  sewerPointCoords.forEach(([lx, ly, lz, col, intensity, distance]) => {
     const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 8, 8),
+      new THREE.SphereGeometry(0.26, 8, 8),
       new THREE.MeshBasicMaterial({ color: col }),
     );
     bulb.position.set(lx, ly, lz);
-    const pLight = new THREE.PointLight(col, 18, 22, 1.5);
+    undergroundGroup.add(bulb);
+    const pLight = new THREE.PointLight(col, intensity, distance, 1.12);
     pLight.position.set(lx, ly - 0.3, lz);
-    undergroundGroup.add(bulb, pLight);
+    undergroundGroup.add(pLight);
+  });
+
+  // Bright industrial fluorescent light bars across Schwarzmarkt ceiling & Garage Bay
+  const bmFluorescentMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  [
+    [-6, UY + 6.08, -66],
+    [6, UY + 6.08, -66],
+    [0, UY + 6.08, -56],
+    [20, UY + 6.08, -62],
+  ].forEach(([fx, fy, fz]) => {
+    const fixture = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.1, 0.38), bmFluorescentMat);
+    fixture.position.set(fx, fy, fz);
+    undergroundGroup.add(fixture);
   });
 
   const bmSignTex = createSignTexture(
@@ -4700,27 +5013,27 @@ export function buildOakbridgeWorld(
     metalness: 0.85,
   });
 
-  // Narrow cargo box: width 3.2m (x: -1.6..1.6), length 5.8m (z: -2.9..2.9), height 2.35m
-  const vFloor = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.2, 6.0), vanFloorMat);
+  // Cargo box: width 3.8m (x: -1.9..1.9), length 6.4m (z: -3.2..3.2), height 2.55m
+  const vFloor = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.2, 6.6), vanFloorMat);
   vFloor.position.set(0, VY - 0.1, 0);
-  const vCeil = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.2, 6.0), vanSteelWallMat);
-  vCeil.position.set(0, VY + 2.45, 0);
-  const vWallL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.5, 6.0), vanSteelWallMat);
-  vWallL.position.set(-1.68, VY + 1.2, 0);
-  const vWallR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.5, 6.0), vanSteelWallMat);
-  vWallR.position.set(1.68, VY + 1.2, 0);
-  const vWallFront = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.5, 0.18), vanSteelWallMat);
-  vWallFront.position.set(0, VY + 1.2, -2.95);
+  const vCeil = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.2, 6.6), vanSteelWallMat);
+  vCeil.position.set(0, VY + 2.65, 0);
+  const vWallL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.7, 6.6), vanSteelWallMat);
+  vWallL.position.set(-1.98, VY + 1.3, 0);
+  const vWallR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.7, 6.6), vanSteelWallMat);
+  vWallR.position.set(1.98, VY + 1.3, 0);
+  const vWallFront = new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.7, 0.18), vanSteelWallMat);
+  vWallFront.position.set(0, VY + 1.3, -3.25);
   const vRearDoors = new THREE.Mesh(
-    new THREE.BoxGeometry(3.4, 2.5, 0.18),
+    new THREE.BoxGeometry(4.0, 2.7, 0.18),
     new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.55, metalness: 0.4 }),
   );
-  vRearDoors.position.set(0, VY + 1.2, 2.95);
+  vRearDoors.position.set(0, VY + 1.3, 3.25);
   // Center seam & handle bars on rear double doors
-  const doorSeam = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.35, 0.08), darkTrimMat);
-  doorSeam.position.set(0, VY + 1.2, 2.84);
+  const doorSeam = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.5, 0.08), darkTrimMat);
+  doorSeam.position.set(0, VY + 1.25, 3.14);
   const doorHandleL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.08), stainlessMat);
-  doorHandleL.position.set(-0.22, VY + 1.1, 2.82);
+  doorHandleL.position.set(-0.22, VY + 1.1, 3.12);
   const doorHandleR = doorHandleL.clone();
   doorHandleR.position.x = 0.22;
 
@@ -4729,27 +5042,27 @@ export function buildOakbridgeWorld(
     new THREE.BoxGeometry(1.1, 0.36, 0.08),
     new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.8 }),
   );
-  cabWindow.position.set(0, VY + 1.94, -2.84);
+  cabWindow.position.set(-0.62, VY + 2.06, -3.14);
 
   // Ribbed interior wall struts
-  for (let rz = -2.2; rz <= 2.2; rz += 1.1) {
-    [-1.57, 1.57].forEach((rx) => {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.35, 0.12), darkTrimMat);
-      rib.position.set(rx, VY + 1.2, rz);
+  for (let rz = -2.4; rz <= 2.4; rz += 1.2) {
+    [-1.87, 1.87].forEach((rx) => {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.55, 0.12), darkTrimMat);
+      rib.position.set(rx, VY + 1.28, rz);
       vanInteriorGroup.add(rib);
     });
   }
 
   // Overhead LED light strips + point lights
   const ledStrip1 = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.06, 2.8),
+    new THREE.BoxGeometry(0.24, 0.06, 3.0),
     new THREE.MeshBasicMaterial({ color: 0xf0fdf4 }),
   );
-  ledStrip1.position.set(0, VY + 2.32, -0.35);
-  const vanLight1 = new THREE.PointLight(0xe0f2fe, 14, 9, 1.4);
-  vanLight1.position.set(0, VY + 2.15, -0.4);
-  const vanLight2 = new THREE.PointLight(0xfef3c7, 9, 7, 1.4);
-  vanLight2.position.set(0, VY + 2.05, 1.8);
+  ledStrip1.position.set(0, VY + 2.52, -0.35);
+  const vanLight1 = new THREE.PointLight(0xe0f2fe, 18, 10, 1.3);
+  vanLight1.position.set(0, VY + 2.35, -0.4);
+  const vanLight2 = new THREE.PointLight(0xfef3c7, 12, 8, 1.3);
+  vanLight2.position.set(0, VY + 2.25, 2.0);
 
   vanInteriorGroup.add(
     vFloor,
@@ -4769,7 +5082,7 @@ export function buildOakbridgeWorld(
 
   // --- CENTRAL OPERATING TABLE ("Operationsliege") ---
   const opTable = new THREE.Group();
-  opTable.position.set(-0.24, VY, 0.05);
+  opTable.position.set(-0.62, VY, 0.15);
   [
     [-0.38, -0.85],
     [0.38, -0.85],
@@ -4794,24 +5107,24 @@ export function buildOakbridgeWorld(
   headRest.position.set(0, 0.96, -0.82);
 
   // Overhead surgical lamp arm above table
-  const lampMount = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.45, 8), stainlessMat);
-  lampMount.position.set(0, 2.15, 0);
+  const lampMount = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.55, 8), stainlessMat);
+  lampMount.position.set(0, 2.25, 0);
   const lampHead = new THREE.Mesh(
     new THREE.CylinderGeometry(0.28, 0.34, 0.12, 14),
     stainlessMat,
   );
-  lampHead.position.set(0, 1.92, 0);
+  lampHead.position.set(0, 1.98, 0);
   const lampGlow = new THREE.Mesh(
     new THREE.CylinderGeometry(0.24, 0.24, 0.04, 14),
     new THREE.MeshBasicMaterial({ color: 0xffffff }),
   );
-  lampGlow.position.set(0, 1.85, 0);
+  lampGlow.position.set(0, 1.91, 0);
   opTable.add(tableFrame, tablePad, headRest, lampMount, lampHead, lampGlow);
   vanInteriorGroup.add(opTable);
 
   // Lying NPC placeholder on the operating table (shown when an NPC is placed on it)
   const tableNpcGroup = new THREE.Group();
-  tableNpcGroup.position.set(-0.24, VY + 1.06, 0.05);
+  tableNpcGroup.position.set(-0.62, VY + 1.06, 0.15);
   const tableNpcDummy = buildNPC(
     {
       skinHex: '#f1c7a4',
@@ -4835,9 +5148,9 @@ export function buildOakbridgeWorld(
   tablePad.userData.isTableNpc = true;
   tableFrame.userData.isTableNpc = true;
 
-  // --- WAFFEN-WERKBANK / CRAFTING-TABLE (Front wall inside Van Rear) ---
+  // --- WAFFEN-WERKBANK / CRAFTING-TABLE (Front-left wall inside Van Rear) ---
   const craftBench = new THREE.Group();
-  craftBench.position.set(0.25, VY, -2.38);
+  craftBench.position.set(-0.68, VY, -2.65);
 
   const benchFrameMat = new THREE.MeshStandardMaterial({
     color: 0x1e2228,
@@ -4953,77 +5266,198 @@ export function buildOakbridgeWorld(
   });
   vanInteriorGroup.add(craftBench);
 
-  // --- HANDWERKER-WERKZEUGE AN DEN WÄNDEN (Pegboards + Tools) ---
-  const buildToolWall = (wx: number, dir: 1 | -1) => {
+  // --- FLEISCHERHAKEN-SCHIENE (Max. 5 extra NPCs right next to the Crafting-Table) ---
+  const hookRailBar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.032, 0.032, 3.3, 10),
+    stainlessMat,
+  );
+  hookRailBar.rotation.x = Math.PI / 2;
+  hookRailBar.position.set(1.32, VY + 2.42, -1.15);
+  vanInteriorGroup.add(hookRailBar);
+
+  [-2.68, -1.15, 0.38].forEach((bz) => {
+    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 0.08), benchFrameMat);
+    bracket.position.set(1.32, VY + 2.48, bz);
+    const sideArm = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 0.06), benchFrameMat);
+    sideArm.position.set(1.6, VY + 2.42, bz);
+    vanInteriorGroup.add(bracket, sideArm);
+  });
+
+  // Stainless drip tray below the 5 meat hooks
+  const dripTray = new THREE.Mesh(
+    new THREE.BoxGeometry(0.96, 0.04, 3.35),
+    new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.32, metalness: 0.78 }),
+  );
+  dripTray.position.set(1.32, VY + 0.02, -1.15);
+  dripTray.userData.isMeatHook = true;
+  vanInteriorGroup.add(dripTray);
+
+  const hookSignTex = createSignTexture(
+    'FLEISCHERHAKEN (5x)',
+    '#450a0a',
+    '#fecaca',
+    '#ef4444',
+    anisotropy,
+  );
+  const hookSign = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, 0.28, 0.04),
+    new THREE.MeshStandardMaterial({
+      map: hookSignTex,
+      emissive: 0x7f1d1d,
+      emissiveIntensity: 0.5,
+    }),
+  );
+  hookSign.position.set(1.12, VY + 2.15, -3.12);
+  hookSign.userData.isMeatHook = true;
+  vanInteriorGroup.add(hookSign);
+
+  const hookZPositions = [-2.55, -1.85, -1.15, -0.45, 0.25];
+  const hookNpcSlots: HookNpcSlot[] = hookZPositions.map((hz, idx) => {
+    const hookGroup = new THREE.Group();
+    hookGroup.position.set(1.32, VY + 2.42, hz);
+
+    const trolley = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.1, 0.09), benchFrameMat);
+    trolley.position.set(0, 0, 0);
+    const chainRod = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014, 0.014, 0.44, 8),
+      toolSteelMat,
+    );
+    chainRod.position.set(0, -0.22, 0);
+    const hookBendTop = new THREE.Mesh(
+      new THREE.TorusGeometry(0.055, 0.014, 8, 12, Math.PI * 1.25),
+      toolSteelMat,
+    );
+    hookBendTop.position.set(0, -0.47, 0);
+    hookBendTop.rotation.y = Math.PI / 2;
+    const hookTip = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.08, 8), toolSteelMat);
+    hookTip.position.set(-0.048, -0.43, 0);
+    hookTip.rotation.z = -0.35;
+
+    // Invisible generous hit-target along the hook & hanging body column for easy clicking
+    const hitBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 2.0, 0.56),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    hitBox.position.set(0, -1.1, 0);
+
+    const npcGroup = new THREE.Group();
+    npcGroup.position.set(0, -2.02, 0);
+
+    const hookRig = buildNPC(
+      {
+        skinHex: '#f1c7a4',
+        shirtHex: '#0284c7',
+        pantsHex: '#1e293b',
+        hairHex: '#451a03',
+      },
+      anisotropy,
+    );
+    hookRig.root.rotation.y = -Math.PI / 2;
+    applyRagdollPose(hookRig, {
+      torsoPitch: 0.08,
+      torsoRoll: 0,
+      headX: 0.42,
+      headZ: 0.06,
+      leftArmX: 0.14,
+      leftArmZ: 0.12,
+      rightArmX: 0.14,
+      rightArmZ: -0.12,
+      leftElbowX: -0.18,
+      rightElbowX: -0.18,
+      leftLegX: 0.1,
+      leftLegZ: 0.05,
+      rightLegX: 0.16,
+      rightLegZ: -0.05,
+      leftKneeX: 0.25,
+      rightKneeX: 0.32,
+    });
+    if (hookRig.contactShadow) hookRig.contactShadow.visible = false;
+    npcGroup.add(hookRig.root);
+    npcGroup.visible = false;
+
+    hookGroup.add(trolley, chainRod, hookBendTop, hookTip, hitBox, npcGroup);
+    hookGroup.traverse((obj) => {
+      obj.userData.isMeatHook = true;
+      obj.userData.hookSlotIndex = idx;
+    });
+    vanInteriorGroup.add(hookGroup);
+
+    return { hookGroup, npcGroup, rig: hookRig };
+  });
+
+  // --- HANDWERKER-WERKZEUGE AN DEN WÄNDEN (Pegboard on left wall + rear right) ---
+  const buildToolWall = (wx: number, dir: 1 | -1, zCenter = -0.2) => {
     const board = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.95, 2.6), pegboardMat);
-    board.position.set(wx, VY + 1.48, -0.2);
+    board.position.set(wx, VY + 1.48, zCenter);
     vanInteriorGroup.add(board);
 
     const tx = wx + dir * 0.06;
 
     // 1. Big Wrench (Schraubenschlüssel)
     const wrenchShaft = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.06), toolSteelMat);
-    wrenchShaft.position.set(tx, VY + 1.52, -1.05);
+    wrenchShaft.position.set(tx, VY + 1.52, zCenter - 0.85);
     const wrenchJaw = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.11, 0.14), toolSteelMat);
-    wrenchJaw.position.set(tx, VY + 1.74, -1.05);
+    wrenchJaw.position.set(tx, VY + 1.74, zCenter - 0.85);
     vanInteriorGroup.add(wrenchShaft, wrenchJaw);
 
     // 2. Hammer
     const hammerHandle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.44, 0.05), woodDeckMat);
-    hammerHandle.position.set(tx, VY + 1.48, -0.6);
+    hammerHandle.position.set(tx, VY + 1.48, zCenter - 0.4);
     const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 0.22), toolSteelMat);
-    hammerHead.position.set(tx, VY + 1.72, -0.6);
+    hammerHead.position.set(tx, VY + 1.72, zCenter - 0.4);
     vanInteriorGroup.add(hammerHandle, hammerHead);
 
     // 3. Hand Saw (Fuchsschwanz-Säge)
     const sawBlade = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.56, 0.16), toolSteelMat);
-    sawBlade.position.set(tx, VY + 1.44, -0.05);
+    sawBlade.position.set(tx, VY + 1.44, zCenter + 0.15);
     const sawGrip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.16, 0.18), toolRedMat);
-    sawGrip.position.set(tx, VY + 1.78, -0.05);
+    sawGrip.position.set(tx, VY + 1.78, zCenter + 0.15);
     vanInteriorGroup.add(sawBlade, sawGrip);
 
     // 4. Screwdrivers (Schraubendreher)
-    [0.43, 0.63].forEach((sz, idx) => {
+    [0.63, 0.83].forEach((sz, idx) => {
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.28, 8), toolSteelMat);
-      shaft.position.set(tx, VY + 1.42, sz);
+      shaft.position.set(tx, VY + 1.42, zCenter + sz);
       const grip = new THREE.Mesh(
         new THREE.CylinderGeometry(0.028, 0.024, 0.14, 8),
         idx === 0 ? toolYellowMat : toolRedMat,
       );
-      grip.position.set(tx, VY + 1.62, sz);
+      grip.position.set(tx, VY + 1.62, zCenter + sz);
       vanInteriorGroup.add(shaft, grip);
     });
 
     // 5. Pliers (Zange)
     const pGripL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.03), toolRedMat);
-    pGripL.position.set(tx, VY + 1.45, 0.93);
+    pGripL.position.set(tx, VY + 1.45, zCenter + 1.13);
     pGripL.rotation.x = 0.18;
     const pGripR = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.03), toolRedMat);
-    pGripR.position.set(tx, VY + 1.45, 1.0);
+    pGripR.position.set(tx, VY + 1.45, zCenter + 1.2);
     pGripR.rotation.x = -0.18;
     const pHead = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.12, 0.09), toolSteelMat);
-    pHead.position.set(tx, VY + 1.62, 0.965);
+    pHead.position.set(tx, VY + 1.62, zCenter + 1.165);
     vanInteriorGroup.add(pGripL, pGripR, pHead);
   };
 
-  buildToolWall(-1.55, 1);
-  buildToolWall(1.55, -1);
+  buildToolWall(-1.85, 1, -0.1);
+  buildToolWall(1.85, -1, 1.85);
 
-  // Red craftsman toolbox on the van floor front-left
-  const toolBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.66), toolRedMat);
-  toolBox.position.set(-1.16, VY + 0.17, -2.34);
+  // Red craftsman toolbox on the van floor front-left beside Crafting-Table
+  const toolBox = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.34, 0.56), toolRedMat);
+  toolBox.position.set(-1.62, VY + 0.17, -2.55);
   vanInteriorGroup.add(toolBox);
 
-  // Colliders inside Van Interior (keep player inside narrow walls, around operating table & crafting bench)
+  // Colliders inside Van Interior (keep player inside walls, around operating table, crafting bench & meat hooks)
   vanInteriorColliders.push(
-    { minX: -2.0, maxX: -1.42, minZ: -3.2, maxZ: 3.2, maxY: -28 },
-    { minX: 1.42, maxX: 2.0, minZ: -3.2, maxZ: 3.2, maxY: -28 },
-    { minX: -2.0, maxX: 2.0, minZ: -3.2, maxZ: -2.65, maxY: -28 },
-    { minX: -2.0, maxX: 2.0, minZ: 2.65, maxZ: 3.2, maxY: -28 },
-    // Operating table collider (shifted slightly left so right aisle reaches the Crafting-Table)
-    { minX: -0.78, maxX: 0.26, minZ: -1.12, maxZ: 1.22, maxY: -28 },
-    // Crafting-Table collider at the front wall
-    { minX: -0.52, maxX: 1.02, minZ: -2.74, maxZ: -2.0, maxY: -28 },
+    { minX: -2.2, maxX: -1.72, minZ: -3.5, maxZ: 3.5, maxY: -28 },
+    { minX: 1.72, maxX: 2.2, minZ: -3.5, maxZ: 3.5, maxY: -28 },
+    { minX: -2.2, maxX: 2.2, minZ: -3.5, maxZ: -2.95, maxY: -28 },
+    { minX: -2.2, maxX: 2.2, minZ: 2.95, maxZ: 3.5, maxY: -28 },
+    // Operating table collider (left-center, leaving spacious central aisle)
+    { minX: -1.16, maxX: -0.1, minZ: -1.02, maxZ: 1.32, maxY: -28 },
+    // Crafting-Table collider at front-left wall
+    { minX: -1.46, maxX: 0.1, minZ: -3.05, maxZ: -2.28, maxY: -28 },
+    // Fleischerhaken rack collider along right side beside Crafting-Table
+    { minX: 0.92, maxX: 1.95, minZ: -2.95, maxZ: 0.65, maxY: -28 },
   );
 
   vanInteriorGroup.visible = false;
@@ -5043,6 +5477,7 @@ export function buildOakbridgeWorld(
     playerVan,
     tableNpcGroup,
     tableNpcRig: tableNpcDummy,
+    hookNpcSlots,
     workbenchPistolGroup: wbPistol,
     workbenchSuppressorMounted: wbSuppMounted,
     workbenchSuppressorLoose: wbSuppLoose,
@@ -5056,10 +5491,15 @@ export function buildOakbridgeWorld(
     surfaceGroup,
     undergroundGroup,
     vanInteriorGroup,
-    streetLampLights,
-    neonMaterials,
-    neonPointLights,
+    dynamicLightSources,
     asphaltMat,
+    sidewalkMat,
+    cobbleMat,
+    windowGlassMat,
+    warmWindowMat,
+    lampBulbMat,
     lampBulbInst: bulbInst,
+    puddleInst,
+    puddleMat,
   };
 }

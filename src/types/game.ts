@@ -1,3 +1,5 @@
+import type { GraphicsQualityChoice } from '../game/graphicsQuality';
+
 export type DistrictId =
   | 'marktplatz'
   | 'pinehurst'
@@ -47,6 +49,26 @@ export interface OrganItem {
   value: number;
 }
 
+export interface VanNpcStyle {
+  skinHex: string;
+  shirtHex: string;
+  pantsHex: string;
+  hairHex?: string;
+  eyeHex?: string;
+  hatHex?: string;
+  hasStache?: boolean;
+  hasGlasses?: boolean;
+  isPolice?: boolean;
+}
+
+export interface VanBodyEntry {
+  uid: string;
+  name: string;
+  organs: OrganItem[];
+  severedLimbs: Record<'head' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg', boolean>;
+  style?: VanNpcStyle;
+}
+
 export interface WeaponItem {
   id: string;
   name: string;
@@ -94,6 +116,7 @@ export interface InteractablePoint {
     | 'van_rear'
     | 'van_exit'
     | 'van_table'
+    | 'van_hooks'
     | 'van_craft'
     | 'npc_knocked'
     | 'business'
@@ -126,8 +149,13 @@ export interface TrafficCarState {
   color: string;
 }
 
+export type WeatherMode = 'auto' | WeatherType;
+
 export interface ControlSettings {
   touchMode: 'auto' | 'on' | 'off';
+  graphicsQuality: GraphicsQualityChoice;
+  weatherMode: WeatherMode;
+  timeScale: number;
   cameraSensitivity: number;
   autoFollowCamera: boolean;
   autoAim: boolean;
@@ -297,6 +325,7 @@ export interface HudSnapshot {
   vanInAutoShop: boolean;
   carryingNpc: boolean;
   tableHasNpc: boolean;
+  hookedCount: number;
   vehicleSpeedKmh: number;
   vanX: number;
   vanZ: number;
@@ -323,6 +352,7 @@ export interface HudSnapshot {
       | 'van'
       | 'npc'
       | 'table'
+      | 'hooks'
       | 'craft'
       | 'business'
       | 'wardrobe'

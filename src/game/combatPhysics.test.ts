@@ -7,6 +7,7 @@ import {
   applyVanCollisionRagdoll,
   canAimWeapon,
   canAttachSuppressor,
+  canPlaceNpcInVan,
   craftPistolWithSuppressor,
   createRagdollState,
   createTorsoOnlySeveredLimbs,
@@ -15,6 +16,7 @@ import {
   isBodyDismembered,
   isShopWorkerAvailable,
   launchRagdoll,
+  MAX_VAN_HOOKS,
   NPC_GRAVITY,
   resolveVehicleDriveOverAndWheels,
   SEVERED_LIMB_LIFETIME_SEC,
@@ -502,4 +504,15 @@ test('NPC gravity uses realistic 9.81 m/s² Earth acceleration and triggers ragd
   assert.equal(fallRes.triggeredFallRagdoll, true);
   assert.equal(ped.state, 'ragdoll_recover');
 });
+
+test('Van allows loading onto empty Liege or up to 5 Fleischerhaken when Liege is occupied', () => {
+  assert.equal(MAX_VAN_HOOKS, 5);
+  assert.equal(canPlaceNpcInVan(false, false, 0), false);
+  assert.equal(canPlaceNpcInVan(true, false, 0), true);
+  assert.equal(canPlaceNpcInVan(true, false, 5), true);
+  assert.equal(canPlaceNpcInVan(true, true, 0), true);
+  assert.equal(canPlaceNpcInVan(true, true, 4), true);
+  assert.equal(canPlaceNpcInVan(true, true, 5), false);
+});
+
 
