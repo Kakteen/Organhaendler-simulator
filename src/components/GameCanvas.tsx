@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   BusinessState,
   CharacterCustomization,
@@ -68,10 +64,13 @@ import {
 import { soundEngine } from '../game/audio';
 import {
   createInitialClockState,
-  getLightingForClock,
-  RainParticleSystem,
   stepWorldClock,
 } from '../game/weather';
+import {
+  type DeviceEnvironmentInfo,
+  resolveGraphicsProfile,
+  selectNearestPointLightIndices,
+} from '../game/graphicsQuality';
 import {
   createInitialPoliceAlertState,
   updateSuspicionAndAlerts,
@@ -118,6 +117,9 @@ const _ndc = new THREE.Vector2();
 const _tmpVec = new THREE.Vector3();
 const _tmpHeadVec = new THREE.Vector3();
 const _shotDir = new THREE.Vector3();
+const _carWheelY = [0, 0, 0, 0];
+const _selectedLightIndices = [-1, -1, -1, -1];
+const _selectedLightDists = [0, 0, 0, 0];
 
 function dampAngle(current: number, target: number, lambda: number, dt: number): number {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -215,20 +217,38 @@ export function GameCanvas({
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const getDeviceEnv = (): DeviceEnvironmentInfo => ({
+      hasCoarsePointer:
+        typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
+      maxTouchPoints: navigator.maxTouchPoints ?? 0,
+      innerWidth: container.clientWidth || window.innerWidth,
+      innerHeight: container.clientHeight || window.innerHeight,
+      userAgent: navigator.userAgent,
+      deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+    });
+
+    let activeProfile = resolveGraphicsProfile(
+      settingsRef.current.graphicsQuality,
+      getDeviceEnv(),
+      isSoftwareGl,
+      window.devicePixelRatio,
+    );
+
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: activeProfile.antialias,
       powerPreference: 'high-performance',
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.toneMappingExposure = 1.0;
+    renderer.setPixelRatio(activeProfile.pixelRatio);
     renderer.setSize(
       container.clientWidth || window.innerWidth,
       container.clientHeight || window.innerHeight,
     );
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = activeProfile.shadowsEnabled;
+    renderer.shadowMap.type =
+      activeProfile.shadowType === 'pcfsoft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     renderer.domElement.style.touchAction = 'none';
     renderer.domElement.style.display = 'block';
     container.appendChild(renderer.domElement);
@@ -244,13 +264,13 @@ export function GameCanvas({
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const scene = new THREE.Scene();
-    const surfaceSkyColor = new THREE.Color(0x9fcbe5);
-    const nightSkyColor = new THREE.Color(0x050812);
+    const surfaceSkyColor = new THREE.Color(0x82c4f8);
+    const nightSkyColor = new THREE.Color(0x050a14);
     const sewerBgColor = new THREE.Color(0x0c120e);
     const vanBgColor = new THREE.Color(0x111317);
     scene.background = surfaceSkyColor.clone();
-    const surfaceFog = new THREE.FogExp2(0xa8cfe6, 0.0038);
-    const nightFog = new THREE.FogExp2(0x060a14, 0.0145);
+    const surfaceFog = new THREE.FogExp2(0xbfdcf0, 0.0028);
+    const nightFog = new THREE.FogExp2(0x080f1c, 0.0155);
     const sewerFog = new THREE.FogExp2(0x0c120e, 0.032);
     scene.fog = surfaceFog;
 
@@ -259,18 +279,18 @@ export function GameCanvas({
     scene.environment = envTex;
     pmremGenerator.dispose();
 
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x4b5344, 0.74);
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x58634e, 0.72);
     hemiLight.position.set(0, 60, 0);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.85);
+    const sunLight = new THREE.DirectionalLight(0xfff6e5, 1.54);
     sunLight.position.set(-70, 72, 145);
-    sunLight.castShadow = !isSoftwareGl;
-    sunLight.shadow.mapSize.width = 2048;
-    sunLight.shadow.mapSize.height = 2048;
+    sunLight.castShadow = activeProfile.shadowsEnabled;
+    sunLight.shadow.mapSize.width = activeProfile.shadowMapSize;
+    sunLight.shadow.mapSize.height = activeProfile.shadowMapSize;
     sunLight.shadow.camera.near = 5;
     sunLight.shadow.camera.far = 220;
-    const d = 88;
+    const d = activeProfile.shadowDistance;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
@@ -280,7 +300,7 @@ export function GameCanvas({
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.44);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.42);
     rimLight.position.set(-40, 28, -45);
     scene.add(rimLight);
 
@@ -292,36 +312,43 @@ export function GameCanvas({
       440,
     );
 
-    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+    const rawMaxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+    const effectiveAnisotropy = Math.min(rawMaxAnisotropy, activeProfile.maxAnisotropy);
 
-    const world = buildOakbridgeWorld(scene, maxAnisotropy);
-    const agent47 = buildAgent47(maxAnisotropy);
+    const world = buildOakbridgeWorld(scene, effectiveAnisotropy, {
+      maxTextureSize: activeProfile.maxTextureSize,
+      terrainSegments: activeProfile.terrainSegments,
+    });
+    const agent47 = buildAgent47(effectiveAnisotropy);
     scene.add(agent47.root);
 
-    // Nighttime lighting accents for the Stadt-Screen (dark city + Black Van)
+    // Pre-allocated pooled surface point lights (avoids dozens of active shader lights on iPad/mobile)
+    const surfaceLightPool: THREE.PointLight[] = [0, 1, 2, 3].map(() => {
+      const pl = new THREE.PointLight(0xfbbf24, 0, 16, 1.5);
+      pl.visible = false;
+      world.surfaceGroup.add(pl);
+      return pl;
+    });
+    let lastPoolX = Infinity;
+    let lastPoolZ = Infinity;
+    let lastPoolLimit = -1;
+
+    // Nighttime lighting accents for the Title Screen (dark street + Black Van headlights)
     const titleNightGroup = new THREE.Group();
     titleNightGroup.visible = false;
-    const titleVanHeadlight = new THREE.SpotLight(0xfef3c7, 36, 32, Math.PI * 0.24, 0.55, 1.3);
+    const titleVanHeadlight = new THREE.SpotLight(0xfef3c7, 42, 34, Math.PI * 0.25, 0.52, 1.25);
     titleVanHeadlight.position.set(-2.9, 1.05, -28.3);
     titleVanHeadlight.target.position.set(-8.5, 0, -33.2);
     titleNightGroup.add(titleVanHeadlight, titleVanHeadlight.target);
 
-    const titleVanRim = new THREE.PointLight(0x60a5fa, 14, 18, 1.35);
+    const titleVanRim = new THREE.PointLight(0x60a5fa, 12, 18, 1.35);
     titleVanRim.position.set(1.8, 3.2, -23.5);
     titleNightGroup.add(titleVanRim);
 
-    const titleLampCoords: [number, number, number][] = [
-      [-21, -33, 0xfbbf24],
-      [27, -33, 0xfbbf24],
-      [-21, 19, 0xfbbf24],
-      [27, 19, 0xfbbf24],
-      [-10, -14.2, 0x3b82f6],
-    ];
-    for (const [lx, lz, col] of titleLampCoords) {
-      const pl = new THREE.PointLight(col, 14, 24, 1.5);
-      pl.position.set(lx, 4.3, lz);
-      titleNightGroup.add(pl);
-    }
+    const titleLamp = new THREE.PointLight(0xfbbf24, 15, 24, 1.45);
+    titleLamp.position.set(-21, 4.3, -33);
+    titleNightGroup.add(titleLamp);
+
     scene.add(titleNightGroup);
     let wasTitleMode = false;
 
@@ -484,16 +511,16 @@ export function GameCanvas({
         scene.background = surfaceSkyColor.clone();
         scene.fog = surfaceFog;
         world.skyDome.visible = true;
-        sunLight.intensity = 1.85;
-        hemiLight.intensity = 0.74;
-        rimLight.intensity = 0.44;
+        sunLight.intensity = 1.54;
+        hemiLight.intensity = 0.72;
+        rimLight.intensity = 0.36;
       }
     };
 
     const setVanHeadlights = (active: boolean) => {
       for (const hl of world.playerVan.headlights) {
         const mat = hl.material as THREE.MeshStandardMaterial;
-        mat.emissiveIntensity = active ? 0.95 : 0.25;
+        mat.emissiveIntensity = active ? 2.6 : 0.25;
       }
     };
 
@@ -847,6 +874,33 @@ export function GameCanvas({
       const dt = Math.min(rawDt, 0.06);
       const elapsed = clock.elapsedTime;
 
+      const curSettings = settingsRef.current;
+      if (curSettings.graphicsQuality !== activeProfile.choice) {
+        activeProfile = resolveGraphicsProfile(
+          curSettings.graphicsQuality,
+          getDeviceEnv(),
+          isSoftwareGl,
+          window.devicePixelRatio,
+        );
+        renderer.setPixelRatio(activeProfile.pixelRatio);
+        renderer.shadowMap.enabled = activeProfile.shadowsEnabled;
+        renderer.shadowMap.type =
+          activeProfile.shadowType === 'pcfsoft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+        sunLight.castShadow = activeProfile.shadowsEnabled;
+        if (sunLight.shadow.mapSize.width !== activeProfile.shadowMapSize) {
+          sunLight.shadow.mapSize.set(activeProfile.shadowMapSize, activeProfile.shadowMapSize);
+          sunLight.shadow.map?.dispose();
+          sunLight.shadow.map = null;
+        }
+        const sd = activeProfile.shadowDistance;
+        sunLight.shadow.camera.left = -sd;
+        sunLight.shadow.camera.right = sd;
+        sunLight.shadow.camera.top = sd;
+        sunLight.shadow.camera.bottom = -sd;
+        sunLight.shadow.camera.updateProjectionMatrix();
+        lastPoolLimit = -1;
+      }
+
       if (titleModeRef.current) {
         if (!wasTitleMode) {
           wasTitleMode = true;
@@ -865,6 +919,9 @@ export function GameCanvas({
           renderer.toneMappingExposure = 1.04;
           titleNightGroup.visible = true;
           agent47.root.visible = false;
+          for (let i = 0; i < surfaceLightPool.length; i++) {
+            surfaceLightPool[i].visible = false;
+          }
 
           world.playerVan.x = -1.2;
           world.playerVan.z = -26.8;
@@ -898,16 +955,56 @@ export function GameCanvas({
         world.playerVan.mesh.rotation.y = Math.PI * 0.45;
         vanPhys.chassisY = spawnY;
         setVanHeadlights(false);
-        sunLight.color.setHex(0xfff0d4);
-        renderer.toneMappingExposure = 1.12;
+        sunLight.color.setHex(0xfff6e5);
+        renderer.toneMappingExposure = 1.0;
         setEnvironmentLayer('surface');
         agent47.root.visible = true;
         cameraSnapped = false;
+        lastPoolLimit = -1;
       }
 
       const inp = inputRef.current;
-      const curSettings = settingsRef.current;
       const kb = curSettings.keyBindings;
+
+      // Update pooled dynamic surface lights based on player proximity and active profile
+      if (isUnderground || inVanInterior || activeProfile.maxPointLights <= 0) {
+        if (lastPoolLimit !== 0) {
+          for (let i = 0; i < surfaceLightPool.length; i++) {
+            surfaceLightPool[i].visible = false;
+          }
+          lastPoolLimit = 0;
+        }
+      } else {
+        const moveSq = (playerX - lastPoolX) * (playerX - lastPoolX) + (playerZ - lastPoolZ) * (playerZ - lastPoolZ);
+        if (moveSq > 0.5625 || lastPoolLimit !== activeProfile.maxPointLights) {
+          lastPoolX = playerX;
+          lastPoolZ = playerZ;
+          lastPoolLimit = activeProfile.maxPointLights;
+          const count = selectNearestPointLightIndices(
+            world.dynamicLightSources,
+            playerX,
+            playerZ,
+            false,
+            activeProfile.maxPointLights,
+            _selectedLightIndices,
+            _selectedLightDists,
+          );
+          for (let i = 0; i < surfaceLightPool.length; i++) {
+            const pl = surfaceLightPool[i];
+            if (i < count) {
+              const src = world.dynamicLightSources[_selectedLightIndices[i]];
+              pl.color.setHex(src.color);
+              pl.intensity = src.dayIntensity;
+              pl.distance = src.distance;
+              pl.decay = src.decay;
+              pl.position.set(src.x, src.y, src.z);
+              pl.visible = true;
+            } else {
+              pl.visible = false;
+            }
+          }
+        }
+      }
 
       // Sync table NPC (torso-only if dismembered!), Van front spikes & crafting-table props
       world.tableNpcGroup.visible = hasTableNpcRef.current;
@@ -1795,7 +1892,7 @@ export function GameCanvas({
                 world.goreSystem.spawnSeveredLimb(
                   npc.rig.style,
                   limbId,
-                  maxAnisotropy,
+                  effectiveAnisotropy,
                   npc.x,
                   gY + 0.42,
                   npc.z,
@@ -1866,7 +1963,7 @@ export function GameCanvas({
               world.goreSystem.spawnSeveredLimb(
                 npc.rig.style,
                 limbId,
-                maxAnisotropy,
+                effectiveAnisotropy,
                 ev.wheelX,
                 wGroundY + 0.22,
                 ev.wheelZ,
@@ -2385,12 +2482,17 @@ export function GameCanvas({
           // Traffic Car 4-wheel bridge slope + spring-damper chassis suspension
           const sinC = Math.sin(car.yaw);
           const cosC = Math.cos(car.yaw);
-          const wY = CAR_WHEEL_OFFSETS.map((off) =>
-            world.groundHeightAt(car.x + off.x * cosC + off.z * sinC, car.z - off.x * sinC + off.z * cosC, false),
-          );
-          const carY = (wY[0] + wY[1] + wY[2] + wY[3]) * 0.25;
-          const slopePitch = ((wY[2] + wY[3]) * 0.5 - (wY[0] + wY[1]) * 0.5) / 2.6;
-          const slopeRoll = ((wY[0] + wY[2]) * 0.5 - (wY[1] + wY[3]) * 0.5) / 2.0;
+          for (let wi = 0; wi < CAR_WHEEL_OFFSETS.length; wi++) {
+            const off = CAR_WHEEL_OFFSETS[wi];
+            _carWheelY[wi] = world.groundHeightAt(
+              car.x + off.x * cosC + off.z * sinC,
+              car.z - off.x * sinC + off.z * cosC,
+              false,
+            );
+          }
+          const carY = (_carWheelY[0] + _carWheelY[1] + _carWheelY[2] + _carWheelY[3]) * 0.25;
+          const slopePitch = ((_carWheelY[2] + _carWheelY[3]) * 0.5 - (_carWheelY[0] + _carWheelY[1]) * 0.5) / 2.6;
+          const slopeRoll = ((_carWheelY[0] + _carWheelY[2]) * 0.5 - (_carWheelY[1] + _carWheelY[3]) * 0.5) / 2.0;
           const accelLong = (car.currentSpeed - prevSpd) / Math.max(dt, 0.008);
           const tgtPitch = slopePitch + THREE.MathUtils.clamp(-accelLong * 0.009, -0.09, 0.09);
           const tgtRoll = slopeRoll + THREE.MathUtils.clamp(car.currentSpeed * car.angVelY * 0.015, -0.1, 0.1);
@@ -2859,7 +2961,7 @@ export function GameCanvas({
           }
         }
 
-        if (elapsed - lastHudEmit > 0.07) {
+        if (elapsed - lastHudEmit > activeProfile.hudUpdateIntervalSec) {
           lastHudEmit = elapsed;
           const vanInAutoShop = isVanInAutoShopBay(van.x, van.z, vanUnderground);
           onHudRef.current({

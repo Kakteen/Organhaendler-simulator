@@ -49,6 +49,7 @@ const DEFAULT_SAVE: SavedProgress = {
 
 const DEFAULT_SETTINGS: ControlSettings = {
   touchMode: 'auto',
+  graphicsQuality: 'auto',
   cameraSensitivity: 1.0,
   autoFollowCamera: true,
   autoAim: true,
@@ -111,8 +112,16 @@ function loadSettings(): ControlSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const p = JSON.parse(raw) as Partial<ControlSettings>;
+    const graphicsQuality =
+      p.graphicsQuality === 'low' ||
+      p.graphicsQuality === 'medium' ||
+      p.graphicsQuality === 'high' ||
+      p.graphicsQuality === 'auto'
+        ? p.graphicsQuality
+        : 'auto';
     return {
       touchMode: p.touchMode === 'on' || p.touchMode === 'off' ? p.touchMode : 'auto',
+      graphicsQuality,
       cameraSensitivity:
         typeof p.cameraSensitivity === 'number' ? p.cameraSensitivity : 1.0,
       autoFollowCamera:
@@ -729,7 +738,7 @@ export default function App() {
 
       {!started && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-start bg-gradient-to-t sm:bg-gradient-to-r from-neutral-950/92 via-neutral-950/55 to-transparent p-6 sm:p-12">
-          <div className="w-full max-w-sm rounded-2xl border border-neutral-800/90 bg-neutral-950/80 backdrop-blur-md p-6 sm:p-7 shadow-2xl">
+          <div className="w-full max-w-sm rounded-2xl border border-neutral-800/90 bg-neutral-950/92 p-6 sm:p-7 shadow-2xl">
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-400">
               Oakbridge bei Nacht
             </p>

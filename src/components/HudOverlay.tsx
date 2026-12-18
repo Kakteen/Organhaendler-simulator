@@ -44,6 +44,7 @@ import {
   KEY_ACTION_LABELS,
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
+import { detectMobileOrTablet, type GraphicsQualityChoice } from '../game/graphicsQuality';
 import { Minimap } from './Minimap';
 
 interface HudOverlayProps {
@@ -926,6 +927,51 @@ export function HudOverlay({
             </div>
 
             <div className="mt-4 space-y-4 overflow-y-auto pr-1 text-sm">
+              {/* Graphics Quality */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3.5">
+                <div>
+                  <div className="font-semibold text-white">Grafikqualität</div>
+                  <div className="text-xs text-neutral-400">
+                    {typeof window !== 'undefined' &&
+                    detectMobileOrTablet({
+                      hasCoarsePointer: window.matchMedia('(pointer: coarse)').matches,
+                      maxTouchPoints: navigator.maxTouchPoints,
+                      innerWidth: window.innerWidth,
+                      userAgent: navigator.userAgent,
+                    })
+                      ? 'Auto optimiert iPad & Mobilgeräte für flüssige 60 FPS'
+                      : 'Auflösung, Schatten und Lichter anpassen'}
+                  </div>
+                </div>
+                <div
+                  data-testid="graphics-quality-selector"
+                  className="flex items-center gap-1 rounded-lg bg-neutral-900 p-1 border border-neutral-800 self-start sm:self-auto"
+                >
+                  {(
+                    [
+                      ['auto', 'Auto'],
+                      ['low', 'Niedrig'],
+                      ['medium', 'Mittel'],
+                      ['high', 'Hoch'],
+                    ] as const satisfies readonly [GraphicsQualityChoice, string][]
+                  ).map(([q, label]) => (
+                    <button
+                      key={q}
+                      type="button"
+                      data-quality={q}
+                      onClick={() => onUpdateSettings({ ...settings, graphicsQuality: q })}
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                        settings.graphicsQuality === q
+                          ? 'bg-amber-500 text-neutral-950'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Touch HUD Mode */}
               <div className="flex items-center justify-between gap-4 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3.5">
                 <div>

@@ -1,3 +1,5 @@
+import type { GraphicsQualityChoice } from '../game/graphicsQuality';
+
 export type DistrictId =
   | 'marktplatz'
   | 'pinehurst'
@@ -128,6 +130,7 @@ export interface TrafficCarState {
 
 export interface ControlSettings {
   touchMode: 'auto' | 'on' | 'off';
+  graphicsQuality: GraphicsQualityChoice;
   cameraSensitivity: number;
   autoFollowCamera: boolean;
   autoAim: boolean;
