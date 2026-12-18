@@ -251,6 +251,67 @@ export function createAsphaltTexture(anisotropy: number, rx = 1, ry = 1): THREE.
   return configureTexture(c, anisotropy, rx, ry);
 }
 
+/**
+ * Normal map for asphalt roads. Encodes fine tire/aggregate grain as subtle
+ * surface bumps so dry asphalt reads as rough and catches light realistically.
+ * Flat areas encode to the standard (127, 127, 255) normal; grain perturbs X/Y.
+ */
+export function createAsphaltNormalMap(anisotropy: number, rx = 4, ry = 4): THREE.CanvasTexture {
+  const { canvas: c, ctx, scale } = createScaledCanvas(512, 512);
+  const size = 512;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+
+  // Coherent height field (smooth tire/aggregate texture, no sharp spikes)
+  const hmap = new Float32Array(size * size);
+  const octaves = 3;
+  for (let o = 0; o < octaves; o++) {
+    const freq = Math.pow(2, o) * 0.014;
+    const amp = Math.pow(0.5, o) * 0.45;
+    for (let y = 0; y < size; y++) {
+      const base = y * size;
+      for (let x = 0; x < size; x++) {
+        hmap[base + x] +=
+          amp *
+          (Math.sin(x * freq + y * freq * 0.7) +
+            Math.cos(x * freq * 1.3 - y * freq) +
+            Math.sin((x + y) * freq * 0.9));
+      }
+    }
+  }
+
+  // Clamp bump amplitude
+  let hMax = 1e-6;
+  for (let i = 0; i < hmap.length; i++) {
+    const v = Math.abs(hmap[i]);
+    if (v > hMax) hMax = v;
+  }
+  const hScale = 0.3 / hMax;
+
+  for (let y = 0; y < size; y++) {
+    const base = y * size;
+    for (let x = 0; x < size; x++) {
+      const idx = base + x;
+      const h = hmap[idx] * hScale;
+      const hx =
+        x > 0 && x < size - 1 ? ((hmap[idx + 1] - hmap[idx - 1]) * hScale) * 0.5 : 0;
+      const hy =
+        y > 0 && y < size - 1 ? ((hmap[idx + size] - hmap[idx - size]) * hScale) * 0.5 : 0;
+      // Normal = normalize(-hx, -hy, 1)
+      const len = Math.sqrt(hx * hx + hy * hy + 1);
+      const nx = -hx / len;
+      const ny = -hy / len;
+      const nz = 1 / len;
+      data[idx * 4] = Math.round((nx + 1) * 127.5);
+      data[idx * 4 + 1] = Math.round((ny + 1) * 127.5);
+      data[idx * 4 + 2] = Math.round((nz + 1) * 127.5);
+      data[idx * 4 + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return configureTexture(c, anisotropy, rx, ry);
+}
+
 export function createSidewalkTexture(anisotropy: number, rx = 8, ry = 8): THREE.CanvasTexture {
   const { canvas: c, ctx, scale } = createScaledCanvas(512, 512);
   // Crisp light-gray concrete slabs matching Schedule-I street sidewalks

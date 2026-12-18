@@ -57,7 +57,7 @@ import {
   stepVanDrivingPhysics,
   VAN_WHEEL_OFFSETS,
 } from '../game/worldPhysics';
-import { buildOakbridgeWorld, WorldPatrol, WorldPedestrian } from '../game/world';
+import { buildOakbridgeWorld, carCollider, colliderContains, WorldPatrol, WorldPedestrian } from '../game/world';
 import {
   formatKeyCode,
   generateNpcOrgans,
@@ -857,7 +857,7 @@ export function GameCanvas({
         const r = 0.28;
         for (let i = 0; i < world.vanInteriorColliders.length; i++) {
           const c = world.vanInteriorColliders[i];
-          if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
+          if (colliderContains(c, nx, nz, r)) {
             return true;
           }
         }
@@ -870,7 +870,7 @@ export function GameCanvas({
       for (let i = 0; i < list.length; i++) {
         const c = list[i];
         if (!isUnderground && py >= c.maxY - 0.1) continue;
-        if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
+        if (colliderContains(c, nx, nz, r)) {
           return true;
         }
       }
@@ -879,12 +879,7 @@ export function GameCanvas({
           return true;
         }
         for (const car of world.trafficCars) {
-          if (Math.hypot(nx - car.x, nz - car.z) < 2.15) {
-            return true;
-          }
-        }
-        for (const pc of world.parkedCars) {
-          if (Math.hypot(nx - pc.x, nz - pc.z) < 2.15) {
+          if (colliderContains(carCollider(car.x, car.z, car.yaw), nx, nz, r)) {
             return true;
           }
         }
@@ -979,13 +974,18 @@ export function GameCanvas({
         const cz = vz + cosY * off;
         for (let i = 0; i < colliderList.length; i++) {
           const c = colliderList[i];
-          if (cx + r > c.minX && cx - r < c.maxX && cz + r > c.minZ && cz - r < c.maxZ) {
+          if (colliderContains(c, cx, cz, r)) {
             return true;
           }
         }
         if (!underground) {
           if (world.treeHash.collides(cx, cz, r)) {
             return true;
+          }
+          for (const car of world.trafficCars) {
+            if (colliderContains(carCollider(car.x, car.z, car.yaw), cx, cz, r)) {
+              return true;
+            }
           }
         }
       }
@@ -998,11 +998,19 @@ export function GameCanvas({
       for (let i = 0; i < world.surfaceColliders.length; i++) {
         const c = world.surfaceColliders[i];
         if (c.maxY < 0.7) continue;
-        if (cx + r > c.minX && cx - r < c.maxX && cz + r > c.minZ && cz - r < c.maxZ) {
+        if (colliderContains(c, cx, cz, r)) {
           return true;
         }
       }
-      return world.treeHash.collides(cx, cz, r);
+      if (world.treeHash.collides(cx, cz, r)) {
+        return true;
+      }
+      for (const car of world.trafficCars) {
+        if (colliderContains(carCollider(car.x, car.z, car.yaw), cx, cz, r)) {
+          return true;
+        }
+      }
+      return false;
     };
 
     const npcCollidesAt = (nx: number, nz: number, ignoreVehicles = false): boolean => {
@@ -1014,7 +1022,7 @@ export function GameCanvas({
       for (let i = 0; i < world.surfaceColliders.length; i++) {
         const c = world.surfaceColliders[i];
         if (c.maxY < 0.8) continue;
-        if (nx + r > c.minX && nx - r < c.maxX && nz + r > c.minZ && nz - r < c.maxZ) {
+        if (colliderContains(c, nx, nz, r)) {
           return true;
         }
       }
@@ -1022,8 +1030,8 @@ export function GameCanvas({
         return true;
       }
       if (!ignoreVehicles) {
-        for (const pc of world.parkedCars) {
-          if (Math.hypot(nx - pc.x, nz - pc.z) < 2.05) {
+        for (const car of world.trafficCars) {
+          if (colliderContains(carCollider(car.x, car.z, car.yaw), nx, nz, r)) {
             return true;
           }
         }

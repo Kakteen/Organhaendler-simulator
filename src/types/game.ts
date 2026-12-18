@@ -29,6 +29,14 @@ export interface AABB {
   maxY: number;
   minY?: number;
   label?: string;
+  // Optional oriented extents. When rotY is set, the collider is an OBB centered
+  // at (cx, cz) with half-extents (hw, hd) rotated rotY radians around Y. This
+  // makes collision boxes match rotated meshes exactly instead of an oversized AABB.
+  rotY?: number;
+  cx?: number;
+  cz?: number;
+  hw?: number;
+  hd?: number;
 }
 
 export type KeyAction =

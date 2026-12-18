@@ -4,6 +4,7 @@ import { AABB, DistrictId, InteractablePoint, OrganItem, WealthTier } from '../t
 import { DynamicPointLightSource } from './graphicsQuality';
 import {
   createAsphaltTexture,
+  createAsphaltNormalMap,
   createBarkTexture,
   createBrickTexture,
   createCobbleTexture,
@@ -309,6 +310,45 @@ function mergeGroupStaticMeshes(
   }
 }
 
+/**
+ * Tests whether (px, pz) padded by radius r lies inside collider c.
+ * Uses an exact Oriented Bounding Box test when rotY is set, so rotated
+ * meshes (houses, gas stations, containers) collide tightly to their visual
+ * shape instead of an oversized axis-aligned box.
+ */
+export function colliderContains(c: AABB, px: number, pz: number, r: number): boolean {
+  if (c.rotY && Math.abs(c.rotY) > 1e-4 && c.cx != null && c.hw != null) {
+    const cos = Math.cos(-c.rotY);
+    const sin = Math.sin(-c.rotY);
+    const lx = (px - c.cx!) * cos - (pz - c.cz!) * sin;
+    const lz = (px - c.cx!) * sin + (pz - c.cz!) * cos;
+    return Math.abs(lx) < c.hw! + r && Math.abs(lz) < c.hd! + r;
+  }
+  return px + r > c.minX && px - r < c.maxX && pz + r > c.minZ && pz - r < c.maxZ;
+}
+
+// Accurate oriented hitboxes for traffic & parked sedans.
+// Matches the visual sedan footprint (shadow plane 2.8 m wide × 4.9 m long).
+export const CAR_OBB_HW = 1.4; // local X half-width
+export const CAR_OBB_HD = 2.45; // local Z half-length
+export const CAR_OBB_MAXY = 2.05; // covers roof, lightbar & antenna
+
+export function carCollider(x: number, z: number, yaw: number): AABB {
+  return {
+    minX: x - CAR_OBB_HW,
+    maxX: x + CAR_OBB_HW,
+    minZ: z - CAR_OBB_HD,
+    maxZ: z + CAR_OBB_HD,
+    maxY: CAR_OBB_MAXY,
+    label: 'Fahrzeug',
+    rotY: yaw,
+    cx: x,
+    cz: z,
+    hw: CAR_OBB_HW,
+    hd: CAR_OBB_HD,
+  };
+}
+
 export function buildOakbridgeWorld(
   scene: THREE.Scene,
   anisotropy: number,
@@ -353,6 +393,7 @@ export function buildOakbridgeWorld(
     d: number,
     maxY: number,
     label?: string,
+    rotY = 0,
   ) => {
     surfaceColliders.push({
       minX: cx - w / 2,
@@ -361,8 +402,17 @@ export function buildOakbridgeWorld(
       maxZ: cz + d / 2,
       maxY,
       label,
+      rotY,
+      cx,
+      cz,
+      hw: w / 2,
+      hd: d / 2,
     });
-    addExclusionBox(cx, cz, w + 1.6, d + 1.6);
+    // Exclusion box uses the rotated AABB so it stays conservative (larger than
+    // the actual rotated shape) for NPC spawning / placement avoidance.
+    const cw = Math.abs(Math.cos(rotY)) * w + Math.abs(Math.sin(rotY)) * d;
+    const cd = Math.abs(Math.sin(rotY)) * w + Math.abs(Math.cos(rotY)) * d;
+    addExclusionBox(cx, cz, cw + 1.6, cd + 1.6);
   };
 
   const addUndergroundCollider = (
@@ -380,6 +430,7 @@ export function buildOakbridgeWorld(
   const dirtTex = createDirtTexture(anisotropy, 14, 14);
   const leafTex = createLeafTexture(anisotropy);
   const asphaltTex = createAsphaltTexture(anisotropy, 4, 4);
+  const asphaltNormTex = createAsphaltNormalMap(anisotropy, 4, 4);
   const sidewalkTex = createSidewalkTexture(anisotropy, 18, 18);
   const cobbleTex = createCobbleTexture(anisotropy, 10, 10);
   const brickRedTex = createBrickTexture('#a44838', '#dcd1c0', anisotropy, 3, 2);
@@ -404,7 +455,13 @@ export function buildOakbridgeWorld(
     color: 0x2e7d32,
   });
   const dirtMat = new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 1.0, color: 0x8d6e63 });
-  const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.85, color: 0x2c3e50 });
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    map: asphaltTex,
+    normalMap: asphaltNormTex,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughness: 0.88,
+    color: 0x2c3e50,
+  });
   const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 0.95, color: 0xd5d8dc });
   const cobbleMat = new THREE.MeshStandardMaterial({ map: cobbleTex, roughness: 0.95, color: 0x7f8c8d });
   const concreteMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0xd5d8dc, roughness: 0.95 });
@@ -859,6 +916,7 @@ export function buildOakbridgeWorld(
     const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.18, d + 0.16), concreteMat);
     cap.position.set(bx, 0.42, bz);
     surfaceGroup.add(bank, cap);
+    addSurfaceCollider(bx, bz, w + 0.16, d + 0.16, 1.6, 'Ufermauer');
   };
   addBankStrip(55.4, -84, 1.3, 98);
   addBankStrip(70.6, -84, 1.3, 98);
@@ -1401,9 +1459,7 @@ export function buildOakbridgeWorld(
 
     mergeGroupStaticMeshes(g);
     surfaceGroup.add(g);
-    const cw = Math.abs(Math.cos(rotY)) * opts.w + Math.abs(Math.sin(rotY)) * opts.d;
-    const cd = Math.abs(Math.sin(rotY)) * opts.w + Math.abs(Math.cos(rotY)) * opts.d;
-    addSurfaceCollider(opts.x, opts.z, cw, cd, opts.h + 1, opts.signTitle);
+    addSurfaceCollider(opts.x, opts.z, opts.w, opts.d, opts.h + 1, opts.signTitle, rotY);
   };
 
   const chimneyBrickMat = new THREE.MeshStandardMaterial({ map: brickRedTex, roughness: 0.85 });
@@ -1694,9 +1750,7 @@ export function buildOakbridgeWorld(
     );
     mergeGroupStaticMeshes(hGroup);
     surfaceGroup.add(hGroup);
-    const cw = Math.abs(Math.cos(rotY)) * (hw + 0.4) + Math.abs(Math.sin(rotY)) * (hd + 1.8);
-    const cd = Math.abs(Math.sin(rotY)) * (hw + 0.4) + Math.abs(Math.cos(rotY)) * (hd + 1.8);
-    addSurfaceCollider(hx, hz, cw, cd, hh + 3.2, 'Wohnhaus');
+    addSurfaceCollider(hx, hz, hw + 0.4, hd + 1.8, hh + 3.2, 'Wohnhaus', rotY);
   };
 
   // --- COMPOSITE HERO LANDMARK BUILDERS (WALK-IN GAS STATIONS WITH CLERKS & SHELVES) ---
@@ -2010,9 +2064,7 @@ export function buildOakbridgeWorld(
       colLabel: string,
     ) => {
       const [wx, wz] = toWorld(lx, lz);
-      const cw = Math.abs(Math.cos(rotY)) * lw + Math.abs(Math.sin(rotY)) * ld;
-      const cd = Math.abs(Math.sin(rotY)) * lw + Math.abs(Math.cos(rotY)) * ld;
-      addSurfaceCollider(wx, wz, cw, cd, maxY, colLabel);
+      addSurfaceCollider(wx, wz, lw, ld, maxY, colLabel, rotY);
     };
 
     // Walk-in wall colliders (center doorway lx: -1.25..1.25 stays open for people!)
@@ -2760,9 +2812,7 @@ export function buildOakbridgeWorld(
     mergeGroupStaticMeshes(cGroup);
     surfaceGroup.add(cGroup);
     if (stackY === 0) {
-      const w = Math.abs(Math.cos(rotY)) * 7.2 + Math.abs(Math.sin(rotY)) * 2.7;
-      const d = Math.abs(Math.sin(rotY)) * 7.2 + Math.abs(Math.cos(rotY)) * 2.7;
-      addSurfaceCollider(cx, cz, w, d, 5.5, 'Container');
+      addSurfaceCollider(cx, cz, 7.2, 2.7, 5.5, 'Container', rotY);
     }
   };
   OAKBRIDGE_CONTAINERS.forEach((c) => {
@@ -3628,6 +3678,10 @@ export function buildOakbridgeWorld(
     car.position.set(cx, 0, cz);
     car.rotation.y = rotY;
     surfaceGroup.add(car);
+    // Accurate oriented hitbox (matches the sedan mesh footprint, not a circle).
+    surfaceColliders.push(
+      carCollider(cx, cz, rotY),
+    );
     parkedCars.push({
       id: `parked-${parkedIdx++}`,
       mesh: car,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AABB } from '../types/game';
+import { colliderContains, carCollider } from './world';
 import { buildSeveredLimbMesh, NpcStyle } from './character';
 import {
   computeGunshotBloodProfile,
@@ -535,7 +536,7 @@ export function stepDynamicProps(
     for (let i = 0; i < surfaceColliders.length; i++) {
       const c = surfaceColliders[i];
       if (c.maxY < 0.7) continue;
-      if (px + r > c.minX && px - r < c.maxX && pz + r > c.minZ && pz - r < c.maxZ) {
+      if (colliderContains(c, px, pz, r)) {
         return true;
       }
     }
@@ -581,8 +582,10 @@ export function stepDynamicProps(
       const car = trafficCars[ci];
       const cdx = p.x - car.x;
       const cdz = p.z - car.z;
-      if (Math.abs(cdx) > 3.2 || Math.abs(cdz) > 3.2) continue;
-      if (Math.hypot(cdx, cdz) < 1.85 + p.radius && car.currentSpeed > 0.5) {
+      if (
+        car.currentSpeed > 0.5 &&
+        colliderContains(carCollider(car.x, car.z, car.yaw), p.x, p.z, p.radius)
+      ) {
         p.sleeping = false;
         const cLen = Math.hypot(cdx, cdz) || 1;
         p.vx = Math.sin(car.yaw) * car.currentSpeed * 1.2 + (cdx / cLen) * 3.0;
