@@ -233,25 +233,19 @@ export const ColorGradingShader = {
 
 /**
  * Cartoon/Toon shader pass.
- * Applies cel shading (light quantization), black outlines (Sobel on depth+normals),
- * and boosted saturation/contrast for a cartoon look.
+ * Applies cel shading (light quantization), black outlines (Sobel on color),
+ * and boosted saturation/contrast for a clean cartoon look.
+ * Uses color-based edge detection only - no depth/normal render targets needed.
  */
 export const ToonShader = {
   uniforms: {
     tDiffuse: { value: null },
-    tDepth: { value: null },
-    tNormal: { value: null },
-    cameraNear: { value: 0.1 },
-    cameraFar: { value: 440 },
-    cameraProjectionMatrix: { value: new THREE.Matrix4() },
-    cameraInverseProjectionMatrix: { value: new THREE.Matrix4() },
-    cameraInverseViewMatrix: { value: new THREE.Matrix4() },
     aspect: { value: 1 },
     // Toon parameters - Schedule I style: flat colors + outlines
     lightBands: { value: 4 },        // flat shading bands
-    outlineWidth: { value: 1.5 },    // outline thickness in pixels
+    outlineWidth: { value: 2.0 },    // outline thickness in pixels
     outlineColor: { value: new THREE.Color(0x000000) },
-    outlineThreshold: { value: 0.15 }, // edge detection sensitivity
+    outlineThreshold: { value: 0.35 }, // edge detection sensitivity (higher = fewer false edges)
     saturationBoost: { value: 1.5 }, // color saturation multiplier
     contrastBoost: { value: 1.1 },   // moderate contrast (flat look)
   },
@@ -264,16 +258,7 @@ export const ToonShader = {
   `,
   fragmentShader: `
     uniform sampler2D tDiffuse;
-    uniform sampler2D tDepth;
-    uniform sampler2D tNormal;
-    uniform float cameraNear;
-    uniform float cameraFar;
-    uniform mat4 cameraProjectionMatrix;
-    uniform mat4 cameraInverseProjectionMatrix;
-    uniform mat4 cameraInverseViewMatrix;
     uniform float aspect;
-    uniform float texWidth;
-    uniform float texHeight;
     uniform int lightBands;
     uniform float outlineWidth;
     uniform vec3 outlineColor;
@@ -283,61 +268,32 @@ export const ToonShader = {
 
     varying vec2 vUv;
 
-    float unpackRGBAToDepth(const in vec4 v) {
-      const vec4 bitShift = vec4(
-        1.0 / (256.0 * 256.0 * 256.0),
-        1.0 / (256.0 * 256.0),
-        1.0 / 256.0,
-        1.0
-      );
-      return dot(bitShift, v);
-    }
-
-    float getDepth(const in vec2 uv) {
-      return unpackRGBAToDepth(texture2D(tDepth, uv));
-    }
-
-    vec3 getNormal(const in vec2 uv) {
-      return texture2D(tNormal, uv).rgb * 2.0 - 1.0;
-    }
-
-    // Sobel edge detection on depth + normal
+    // Sobel edge detection on color luminance
     float getOutline(const in vec2 uv, const in float pixelSize) {
-      float depth = getDepth(uv);
-      if (depth >= 1.0) return 0.0;
-      
-      vec3 normal = getNormal(uv);
-      
-      // Sample neighbors for Sobel
-      float d00 = getDepth(uv + vec2(-pixelSize, -pixelSize));
-      float d01 = getDepth(uv + vec2(0.0, -pixelSize));
-      float d02 = getDepth(uv + vec2(pixelSize, -pixelSize));
-      float d10 = getDepth(uv + vec2(-pixelSize, 0.0));
-      float d12 = getDepth(uv + vec2(pixelSize, 0.0));
-      float d20 = getDepth(uv + vec2(-pixelSize, pixelSize));
-      float d21 = getDepth(uv + vec2(0.0, pixelSize));
-      float d22 = getDepth(uv + vec2(pixelSize, pixelSize));
+      vec3 c00 = texture2D(tDiffuse, uv + vec2(-pixelSize, -pixelSize)).rgb;
+      vec3 c01 = texture2D(tDiffuse, uv + vec2(0.0, -pixelSize)).rgb;
+      vec3 c02 = texture2D(tDiffuse, uv + vec2(pixelSize, -pixelSize)).rgb;
+      vec3 c10 = texture2D(tDiffuse, uv + vec2(-pixelSize, 0.0)).rgb;
+      vec3 c12 = texture2D(tDiffuse, uv + vec2(pixelSize, 0.0)).rgb;
+      vec3 c20 = texture2D(tDiffuse, uv + vec2(-pixelSize, pixelSize)).rgb;
+      vec3 c21 = texture2D(tDiffuse, uv + vec2(0.0, pixelSize)).rgb;
+      vec3 c22 = texture2D(tDiffuse, uv + vec2(pixelSize, pixelSize)).rgb;
 
-      vec3 n00 = getNormal(uv + vec2(-pixelSize, -pixelSize));
-      vec3 n01 = getNormal(uv + vec2(0.0, -pixelSize));
-      vec3 n02 = getNormal(uv + vec2(pixelSize, -pixelSize));
-      vec3 n10 = getNormal(uv + vec2(-pixelSize, 0.0));
-      vec3 n12 = getNormal(uv + vec2(pixelSize, 0.0));
-      vec3 n20 = getNormal(uv + vec2(-pixelSize, pixelSize));
-      vec3 n21 = getNormal(uv + vec2(0.0, pixelSize));
-      vec3 n22 = getNormal(uv + vec2(pixelSize, pixelSize));
+      float l00 = dot(c00, vec3(0.2126, 0.7152, 0.0722));
+      float l01 = dot(c01, vec3(0.2126, 0.7152, 0.0722));
+      float l02 = dot(c02, vec3(0.2126, 0.7152, 0.0722));
+      float l10 = dot(c10, vec3(0.2126, 0.7152, 0.0722));
+      float l12 = dot(c12, vec3(0.2126, 0.7152, 0.0722));
+      float l20 = dot(c20, vec3(0.2126, 0.7152, 0.0722));
+      float l21 = dot(c21, vec3(0.2126, 0.7152, 0.0722));
+      float l22 = dot(c22, vec3(0.2126, 0.7152, 0.0722));
 
-      // Depth Sobel (normalized to [0,1] range)
-      float depthGx = (d02 + 2.0 * d12 + d22) - (d00 + 2.0 * d10 + d20);
-      float depthGy = (d20 + 2.0 * d21 + d22) - (d00 + 2.0 * d01 + d02);
-      float depthEdge = length(vec2(depthGx, depthGy)) * 8.0;
+      // Sobel X and Y on luminance
+      float gx = (l02 + 2.0 * l12 + l22) - (l00 + 2.0 * l10 + l20);
+      float gy = (l20 + 2.0 * l21 + l22) - (l00 + 2.0 * l01 + l02);
+      float edge = length(vec2(gx, gy));
 
-      // Normal Sobel
-      vec3 normalGx = (n02 + 2.0 * n12 + n22) - (n00 + 2.0 * n10 + n20);
-      vec3 normalGy = (n20 + 2.0 * n21 + n22) - (n00 + 2.0 * n01 + n02);
-      float normalEdge = max(length(normalGx), length(normalGy)) * 2.0;
-
-      return min(1.0, max(depthEdge, normalEdge));
+      return min(1.0, edge);
     }
 
     void main() {
@@ -345,23 +301,24 @@ export const ToonShader = {
       vec4 tex = texture2D(tDiffuse, uv);
       vec3 color = tex.rgb;
 
-      // 1. Strong color saturation for solid flat colors
+      // 1. Color saturation for solid flat colors
       float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
       color = mix(vec3(lum), color, saturationBoost);
 
-      // 2. Cel shading - quantize luminance into minimal bands (flat look)
+      // 2. Cel shading - quantize luminance into flat bands
       float banded = floor(lum * float(lightBands)) / float(lightBands);
       color = color * (banded / max(lum, 0.001));
 
       // 3. Mild contrast boost
       color = (color - 0.5) * contrastBoost + 0.5;
 
-      // 4. Bold black outline detection (depth + normal Sobel)
-      float pixelSize = 1.0 / min(texWidth, texHeight);
+      // 4. Black outline detection (color Sobel)
+      // Use a larger sampling distance to avoid texture-noise false positives
+      float pixelSize = 2.0 / min(aspect * 1080.0, 1080.0);
       float outline = getOutline(uv, pixelSize * outlineWidth);
-      outline = smoothstep(outlineThreshold, outlineThreshold + 0.02, outline);
+      outline = smoothstep(outlineThreshold, outlineThreshold + 0.05, outline);
 
-      // 5. Apply bold outline
+      // 5. Apply outline
       color = mix(color, outlineColor, outline);
 
       gl_FragColor = vec4(clamp(color, 0.0, 1.0), tex.a);
@@ -378,34 +335,4 @@ export function createQuadMesh(): THREE.Mesh {
   return new THREE.Mesh(geo, mat);
 }
 
-/**
- * Creates a depth texture render target matching the given size.
- */
-export function createDepthRenderTarget(width: number, height: number): THREE.WebGLRenderTarget {
-  const rt = new THREE.WebGLRenderTarget(width, height, {
-    minFilter: THREE.NearestFilter,
-    magFilter: THREE.NearestFilter,
-    format: THREE.RGBAFormat,
-    type: THREE.UnsignedByteType,
-    depthBuffer: false,
-    stencilBuffer: false,
-  });
-  rt.texture.generateMipmaps = false;
-  return rt;
-}
 
-/**
- * Creates a normal texture render target matching the given size.
- */
-export function createNormalRenderTarget(width: number, height: number): THREE.WebGLRenderTarget {
-  const rt = new THREE.WebGLRenderTarget(width, height, {
-    minFilter: THREE.NearestFilter,
-    magFilter: THREE.NearestFilter,
-    format: THREE.RGBAFormat,
-    type: THREE.UnsignedByteType,
-    depthBuffer: false,
-    stencilBuffer: false,
-  });
-  rt.texture.generateMipmaps = false;
-  return rt;
-}

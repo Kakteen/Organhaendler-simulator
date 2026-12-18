@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { ColorGradingShader, ToonShader, createDepthRenderTarget, createNormalRenderTarget } from '../game/postProcessing';
+import { ColorGradingShader, ToonShader } from '../game/postProcessing';
 import {
   BusinessState,
   CharacterCustomization,
@@ -357,32 +357,8 @@ export function GameCanvas({
     // Render scale (render resolution)
     const renderScale = gs.renderScale;
 
-    // Depth & normal render targets for toon outline detection (full resolution, matches composer)
-    const depthRenderTarget = createDepthRenderTarget(
-      container.clientWidth || window.innerWidth,
-      container.clientHeight || window.innerHeight,
-    );
-    const normalRenderTarget = createNormalRenderTarget(
-      container.clientWidth || window.innerWidth,
-      container.clientHeight || window.innerHeight,
-    );
-    const depthMaterial = new THREE.MeshDepthMaterial({
-      depthPacking: THREE.RGBADepthPacking,
-    });
-    const normalMaterial = new THREE.MeshNormalMaterial();
-
-    // Initialize toon pass uniforms now that render targets exist
-    toonPass.uniforms['tDepth'].value = depthRenderTarget.texture;
-    toonPass.uniforms['tNormal'].value = normalRenderTarget.texture;
-    toonPass.uniforms['cameraNear'].value = camera.near;
-    toonPass.uniforms['cameraFar'].value = camera.far;
-    toonPass.uniforms['cameraProjectionMatrix'].value = camera.projectionMatrix;
-    toonPass.uniforms['cameraInverseProjectionMatrix'].value = camera.projectionMatrixInverse;
-    toonPass.uniforms['cameraInverseViewMatrix'].value = camera.matrixWorldInverse;
+    // Initialize toon pass uniforms
     toonPass.uniforms['aspect'].value = camera.aspect;
-    // Pass actual texture dimensions for correct pixel size calculation
-    toonPass.uniforms['texWidth'].value = container.clientWidth || window.innerWidth;
-    toonPass.uniforms['texHeight'].value = container.clientHeight || window.innerHeight;
 
     // Rain particle system
     const rainSystem = new RainParticleSystem(gs.rainParticles);
@@ -3273,25 +3249,7 @@ export function GameCanvas({
       // Bloom intensity by weather/time - reduced for cartoon style
       bloomPass.strength = weatherInfo.isRaining ? 0.8 : 0.5;
 
-      // Depth & normal passes for toon outline detection
-      const overrideMaterial = scene.overrideMaterial;
-      scene.overrideMaterial = depthMaterial;
-      renderer.setRenderTarget(depthRenderTarget);
-      renderer.render(scene, camera);
-      scene.overrideMaterial = normalMaterial;
-      renderer.setRenderTarget(normalRenderTarget);
-      renderer.render(scene, camera);
-      scene.overrideMaterial = overrideMaterial;
-      renderer.setRenderTarget(null);
-
       // Toon pass: update uniforms each frame
-      toonPass.uniforms['tDepth'].value = depthRenderTarget.texture;
-      toonPass.uniforms['tNormal'].value = normalRenderTarget.texture;
-      toonPass.uniforms['cameraNear'].value = camera.near;
-      toonPass.uniforms['cameraFar'].value = camera.far;
-      toonPass.uniforms['cameraProjectionMatrix'].value = camera.projectionMatrix;
-      toonPass.uniforms['cameraInverseProjectionMatrix'].value = camera.projectionMatrixInverse;
-      toonPass.uniforms['cameraInverseViewMatrix'].value = camera.matrixWorldInverse;
       toonPass.uniforms['aspect'].value = camera.aspect;
 
       // Render the post-processing pipeline (Bloom + Color Grading + Toon)
