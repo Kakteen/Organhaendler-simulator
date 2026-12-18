@@ -19,6 +19,7 @@ import {
   createStoneTexture,
   createTerrainDetailTexture,
   createWaterTexture,
+  createWaterNormalTexture,
   createWoodTexture,
   setTextureMaxSize,
 } from './textures';
@@ -195,6 +196,8 @@ export interface BuiltWorld {
   boatMesh: THREE.Group;
   sewerBeacons: THREE.Mesh[];
   waterTextures: THREE.CanvasTexture[];
+  riverMat: THREE.MeshStandardMaterial;
+  riverFoamPads: { mesh: THREE.Mesh; baseOpacity: number }[];
   groundHeightAt: (x: number, z: number, underground: boolean, vanInterior?: boolean) => number;
   staticInteractables: InteractablePoint[];
   skyDome: THREE.Mesh;
@@ -751,46 +754,53 @@ export function buildOakbridgeWorld(
   ground.receiveShadow = true;
   surfaceGroup.add(ground);
 
-  // --- CURVED OAK RIVER & EAST HARBOR WATER BASIN (Recessed 3D Channel at y = -0.22m) ---
+  // --- CURVED OAK RIVER & EAST HARBOR WATER BASIN (animated flowing 3D water) ---
   const WATER_Y = -0.22;
   const riverWaterTex = createWaterTexture(anisotropy, 2, 34);
+  const riverNormalTex = createWaterNormalTexture(anisotropy);
   const bayWaterTex = createWaterTexture(anisotropy, 12, 28);
+  const bayNormalTex = createWaterNormalTexture(anisotropy);
   const riverBedMat = new THREE.MeshStandardMaterial({
-    color: 0x0b3648,
-    roughness: 0.92,
+    color: 0x113648,
+    roughness: 0.94,
     side: THREE.DoubleSide,
   });
   const waterMat = new THREE.MeshStandardMaterial({
     map: riverWaterTex,
-    color: 0x38bdf8,
-    emissive: 0x0369a1,
-    emissiveIntensity: 0.22,
-    roughness: 0.14,
-    metalness: 0.2,
-    envMapIntensity: 1.25,
+    normalMap: riverNormalTex,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    color: 0x2fb3d6,
+    emissive: 0x0b6a90,
+    emissiveIntensity: 0.18,
+    roughness: 0.10,
+    metalness: 0.14,
+    envMapIntensity: 1.35,
     transparent: true,
-    opacity: 0.86,
+    opacity: 0.88,
     side: THREE.DoubleSide,
   });
   const bayWaterMat = new THREE.MeshStandardMaterial({
     map: bayWaterTex,
+    normalMap: bayNormalTex,
+    normalScale: new THREE.Vector2(1.6, 1.6),
     color: 0x38bdf8,
     emissive: 0x0369a1,
     emissiveIntensity: 0.22,
-    roughness: 0.14,
-    metalness: 0.2,
-    envMapIntensity: 1.25,
+    roughness: 0.08,
+    metalness: 0.14,
+    envMapIntensity: 1.35,
     transparent: true,
-    opacity: 0.86,
+    opacity: 0.88,
     side: THREE.DoubleSide,
   });
 
   const buildRiverRibbon = (halfWidth: number, yPos: number, mat: THREE.Material) => {
-    const steps = 140;
+    const steps = 220;
     const pts = riverCurve.getPoints(steps);
     const positions: number[] = [];
     const indices: number[] = [];
     const uvs: number[] = [];
+    const bendSignals: number[] = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
       const tan = riverCurve.getTangent(i / steps).normalize();
@@ -799,6 +809,18 @@ export function buildOakbridgeWorld(
       positions.push(p.x - perpX * halfWidth, yPos, p.z - perpZ * halfWidth);
       positions.push(p.x + perpX * halfWidth, yPos, p.z + perpZ * halfWidth);
       uvs.push(0, i / steps, 1, i / steps);
+      // Track bend tightness so foam pads sit on sharp turns
+      if (i > 0 && i < pts.length - 1) {
+        const prevTan = riverCurve.getTangent((i - 1) / steps).normalize();
+        const nextTan = riverCurve.getTangent((i + 1) / steps).normalize();
+        const bend = Math.abs(Math.atan2(
+          nextTan.x * prevTan.z - nextTan.z * prevTan.x,
+          nextTan.x * prevTan.x + nextTan.z * prevTan.z,
+        ));
+        bendSignals.push(bend);
+      } else {
+        bendSignals.push(0);
+      }
       if (i < pts.length - 1) {
         const a = i * 2;
         const b = a + 1;
@@ -814,11 +836,14 @@ export function buildOakbridgeWorld(
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
+    // Expose bend data for animated foam pads
+    (mesh as any).userData.bendSignals = bendSignals;
+    (mesh as any).userData.waterY = yPos;
     surfaceGroup.add(mesh);
   };
 
-  buildRiverRibbon(8.3, -1.82, riverBedMat);
-  buildRiverRibbon(8.2, WATER_Y, waterMat);
+  buildRiverRibbon(8.4, -1.82, riverBedMat);
+  const riverMesh = buildRiverRibbon(8.2, WATER_Y, waterMat);
 
   const riverExclPts = riverCurve.getPoints(44);
   for (let i = 0; i < riverExclPts.length - 1; i++) {
@@ -827,8 +852,36 @@ export function buildOakbridgeWorld(
       z1: riverExclPts[i].z,
       x2: riverExclPts[i + 1].x,
       z2: riverExclPts[i + 1].z,
-      halfWidth: 10.8,
+      halfWidth: 9.2,
     });
+  }
+
+  // Animated white foam pads on sharp river bends
+  const foamGeo = new THREE.PlaneGeometry(1.4, 1.4);
+  const foamMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    depthTest: false,
+  });
+  const foamPads: { mesh: THREE.Mesh; x: number; z: number; baseOpacity: number }[] = [];
+  const bendPts = riverCurve.getPoints(60);
+  for (let i = 1; i < bendPts.length - 1; i++) {
+    const prevTan = riverCurve.getTangent((i - 1) / 59).normalize();
+    const nextTan = riverCurve.getTangent((i + 1) / 59).normalize();
+    const bend = Math.abs(Math.atan2(
+      nextTan.x * prevTan.z - nextTan.z * prevTan.x,
+      nextTan.x * prevTan.x + nextTan.z * prevTan.z,
+    ));
+    if (bend < 0.06) continue;
+    const p = bendPts[i];
+    const foam = new THREE.Mesh(foamGeo, foamMat);
+    foam.rotation.x = -Math.PI / 2;
+    foam.position.set(p.x, WATER_Y + 0.02, p.z);
+    foam.renderOrder = 1;
+    surfaceGroup.add(foam);
+    foamPads.push({ mesh: foam, x: p.x, z: p.z, baseOpacity: Math.min(0.72, bend * 1.6) });
   }
 
   // East Harbor open water bay beyond the pier (x = 134..260, z = -120..160)
@@ -863,7 +916,11 @@ export function buildOakbridgeWorld(
   addBankStrip(-31, 62.6, 38, 1.3);
   addBankStrip(132.5, 22, 1.6, 130);
 
-  // --- ROAD NETWORK (Connected, Clean Grid + Roundabouts + West Forest Dirt Track) ---
+  // River foam pads stored for animation (attached below to keep closure over foams)
+  const foamPadsRef: { mesh: THREE.Mesh; baseOpacity: number }[] = foamPads.map(
+    (p) => ({ mesh: p.mesh, baseOpacity: p.baseOpacity }),
+  );
+
   const roadDashMatrices: THREE.Matrix4[] = [];
   const edgeLineMatrices: THREE.Matrix4[] = [];
   const crosswalkMatrices: THREE.Matrix4[] = [];
@@ -5471,6 +5528,8 @@ export function buildOakbridgeWorld(
     boatMesh,
     sewerBeacons,
     waterTextures: [riverWaterTex, bayWaterTex],
+    riverMat: waterMat,
+    riverFoamPads: foamPadsRef,
     groundHeightAt,
     staticInteractables,
     skyDome: skyDomeResult.mesh,

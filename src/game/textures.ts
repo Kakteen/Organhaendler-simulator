@@ -746,6 +746,43 @@ export function createWaterTexture(
   return configureTexture(c, anisotropy, rx, ry);
 }
 
+export function createWaterNormalTexture(
+  anisotropy: number,
+  size = 256,
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  // Start flat (128,128,255 = neutral normal)
+  ctx.fillStyle = 'rgb(128, 128, 255)';
+  ctx.fillRect(0, 0, size, size);
+
+  // Fine flowing wave normals (long diagonal streaks)
+  const gradient = ctx.createLinearGradient(0, 0, size, size);
+  gradient.addColorStop(0, 'rgba(140, 160, 255, 0.35)');
+  gradient.addColorStop(0.5, 'rgba(100, 120, 255, 0.2)');
+  gradient.addColorStop(1, 'rgba(140, 160, 255, 0.35)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, size, size);
+
+  // High-frequency ripple normals for sparkle
+  for (let i = 0; i < 40; i++) {
+    const x = (i * 97 + 37) % size;
+    const y = (i * 143 + 11) % size;
+    const rx = 10 + (i % 4) * 6;
+    const ry = 28 + (i % 5) * 8;
+    ctx.fillStyle =
+      i % 4 === 0 ? 'rgba(190, 210, 255, 0.34)' : 'rgba(100, 120, 255, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return configureTexture(c, anisotropy);
+}
+
 /**
  * High-value neutral grassy/mineral grain texture designed to multiply cleanly
  * with 3D terrain biome vertexColors without muddying rock, shore, or meadow hues.

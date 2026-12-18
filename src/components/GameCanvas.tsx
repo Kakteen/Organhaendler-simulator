@@ -3626,6 +3626,19 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           if (world.waterTextures[1]) {
             world.waterTextures[1].offset.x = (world.waterTextures[1].offset.x + dt * 0.08) % 1;
           }
+
+          // Animate river water normals for flowing look + foam pads on bends
+          const riverMat = world.riverMat;
+          if (riverMat) {
+            riverMat.normalScale.x = 1.0 + Math.sin(elapsed * 0.9) * 0.25;
+            riverMat.normalScale.y = 1.0 + Math.sin(elapsed * 0.9 + 1) * 0.25;
+          }
+          for (const foam of world.riverFoamPads) {
+            const t = elapsed * 2.0 + foam.mesh.position.x * 0.7 + foam.mesh.position.z * 0.5;
+            const foamMat = foam.mesh.material as THREE.MeshBasicMaterial;
+            foamMat.opacity = foam.baseOpacity * (0.5 + 0.5 * Math.sin(t));
+            foam.mesh.scale.setScalar(0.85 + Math.sin(elapsed * 3.0) * 0.1);
+          }
         }
 
         if (clockHudDirty || elapsed - lastHudEmit > activeProfile.hudUpdateIntervalSec) {
