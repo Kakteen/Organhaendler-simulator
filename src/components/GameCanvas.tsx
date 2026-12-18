@@ -1656,7 +1656,11 @@ export function GameCanvas({
             (vx, vz, vyaw) => vanCollidesAt(vx, vz, vyaw, isUnderground),
           );
           if (wallCrashIntensity > 0.16 && crashSoundCooldown <= 0) {
-            soundEngine.playCarCrash(wallCrashIntensity);
+            soundEngine.playCarCrash(
+              wallCrashIntensity,
+              { x: van.x, y: vanPhys.chassisY, z: van.z },
+              vanUnderground ? 'underground' : 'street',
+            );
             crashSoundCooldown = 0.24;
             camShake = Math.max(camShake, wallCrashIntensity * 0.26);
           }
@@ -1843,8 +1847,16 @@ export function GameCanvas({
             playerYaw = dampAngle(playerYaw, camYaw, 20, dt);
           }
 
-          if (moveSpeed > 0.25) {
-            if (!isAiming) {
+          const stepSurface = inVanInterior
+          ? 'metal'
+          : isUnderground
+            ? 'concrete'
+            : getDistrictAt(playerX, playerZ, false).id === 'waldstueck'
+              ? 'grass'
+              : 'asphalt';
+
+        if (moveSpeed > 0.25) {
+          if (!isAiming) {
               const targetYaw = Math.atan2(vx, vz);
               playerYaw = dampAngle(playerYaw, targetYaw, 14, dt);
 
@@ -1860,7 +1872,13 @@ export function GameCanvas({
             stepTimer += dt * (isSprinting ? 2.8 : isCrouching ? 1.4 : 2.0);
             if (stepTimer >= 1 && isGrounded) {
               stepTimer = 0;
-              soundEngine.playFootstep(isSprinting && !isAiming, isCrouching, isUnderground);
+              soundEngine.playFootstep(
+                isSprinting && !isAiming,
+                isCrouching,
+                isUnderground,
+                stepSurface,
+                inVanInterior,
+              );
             }
           }
 
@@ -1876,7 +1894,11 @@ export function GameCanvas({
           playerY += playerVelY * dt;
           if (playerY <= groundH) {
             if (!isGrounded && playerVelY < -3.2) {
-              soundEngine.playLand(Math.min(1, Math.abs(playerVelY) / 11));
+              soundEngine.playLand(
+                Math.min(1, Math.abs(playerVelY) / 11),
+                stepSurface,
+                isUnderground ? 'underground' : inVanInterior ? 'room' : 'street',
+              );
             }
             playerY = groundH;
             playerVelY = 0;
@@ -1944,16 +1966,6 @@ export function GameCanvas({
                 equippedWeapon === 'weapon-pistol' &&
                 progressRef.current.pistolSuppressed &&
                 progressRef.current.ownedWeapons.includes('item-suppressor');
-
-              if (isRanged) {
-                if (equippedWeapon === 'weapon-revolver') {
-                  soundEngine.playRevolverShot();
-                } else if (equippedWeapon === 'weapon-pistol' && !pistolHasSuppressor) {
-                  soundEngine.playPistolShot();
-                } else {
-                  soundEngine.playSilencedShot();
-                }
-              }
 
               const fX = Math.sin(playerYaw);
               const fZ = Math.cos(playerYaw);
@@ -2040,6 +2052,18 @@ export function GameCanvas({
                 const muzzleX = _muzzleWorldPos.x;
                 const muzzleY = _muzzleWorldPos.y;
                 const muzzleZ = _muzzleWorldPos.z;
+
+                if (isRanged) {
+                  const shotSpace: 'street' | 'room' = inVanInterior ? 'room' : 'street';
+                  const muzzlePos = { x: muzzleX, y: muzzleY, z: muzzleZ };
+                  if (equippedWeapon === 'weapon-revolver') {
+                    soundEngine.playRevolverShot(muzzlePos, shotSpace);
+                  } else if (equippedWeapon === 'weapon-pistol' && !pistolHasSuppressor) {
+                    soundEngine.playPistolShot(muzzlePos, shotSpace);
+                  } else {
+                    soundEngine.playSilencedShot(muzzlePos, shotSpace);
+                  }
+                }
 
                 tracerStart.set(muzzleX, muzzleY, muzzleZ);
                 if (bestPed) {
@@ -2181,23 +2205,40 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                     equippedWeapon,
                     world.groundHeightAt,
                   );
-                  soundEngine.playBulletFleshImpact(outcome.headshot);
+                  soundEngine.playBulletFleshImpact(outcome.headshot, {
+                    x: bestPed.x,
+                    y: bestPed.y,
+                    z: bestPed.z,
+                  }, inVanInterior ? 'room' : 'street');
                   camShake = Math.max(camShake, outcome.headshot ? 0.14 : 0.07);
                 }
                 if (outcome.knockedOut) {
-                  soundEngine.playKnockout();
+                  soundEngine.playKnockout(
+                    { x: bestPed.x, y: bestPed.y, z: bestPed.z },
+                    inVanInterior ? 'room' : 'street',
+                  );
                   showToast(
                     outcome.headshot
                       ? `Kopftreffer! ${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`
                       : `${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`,
                   );
                 } else if (outcome.knockdownOnly) {
-                  if (!isRanged) soundEngine.playPunch(true);
+                  if (!isRanged)
+                    soundEngine.playPunch(
+                      true,
+                      { x: bestPed.x, y: bestPed.y, z: bestPed.z },
+                      inVanInterior ? 'room' : 'street',
+                    );
                   showToast(
                     `${bestPed.name} umgeworfen — richtet sich wieder auf (1/${outcome.hitsNeeded})`,
                   );
                 } else {
-                  if (!isRanged) soundEngine.playPunch(true);
+                  if (!isRanged)
+                    soundEngine.playPunch(
+                      true,
+                      { x: bestPed.x, y: bestPed.y, z: bestPed.z },
+                      inVanInterior ? 'room' : 'street',
+                    );
                   showToast(`${bestPed.name}: Treffer (${outcome.hits}/${outcome.hitsNeeded})`);
                 }
               } else if (downedShotPed && isRanged) {
@@ -2217,7 +2258,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 downedShotPed.vx += _shotDir.x * 1.4;
                 downedShotPed.vz += _shotDir.z * 1.4;
                 downedShotPed.hitFlash = 0.35;
-                soundEngine.playBulletFleshImpact(false);
+                soundEngine.playBulletFleshImpact(false, {
+                  x: downedShotPed.x,
+                  y: downedShotPed.y,
+                  z: downedShotPed.z,
+                }, inVanInterior ? 'room' : 'street');
               } else if (!isRanged) {
                 soundEngine.playPunch(false);
               }
@@ -2314,7 +2359,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               car.stunTimer = Math.max(car.stunTimer, 2.6);
               car.currentSpeed = car.vx * Math.sin(car.yaw) + car.vz * Math.cos(car.yaw);
               if (imp > 0.12 && crashSoundCooldown <= 0) {
-                soundEngine.playCarCrash(imp);
+                soundEngine.playCarCrash(
+                imp,
+                { x: van.x, y: vanPhys.chassisY, z: van.z },
+                'street',
+              );
                 crashSoundCooldown = 0.22;
                 camShake = Math.max(camShake, imp * 0.28);
               }
@@ -2323,7 +2372,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           for (const pc of world.parkedCars) {
             const imp = resolveVehicleCollision(van, vanPhys, pc, 1450, true);
             if (imp > 0.12 && crashSoundCooldown <= 0) {
-              soundEngine.playCarCrash(imp * 0.85);
+              soundEngine.playCarCrash(
+                imp * 0.85,
+                { x: van.x, y: vanPhys.chassisY, z: van.z },
+                'street',
+              );
               crashSoundCooldown = 0.22;
               camShake = Math.max(camShake, imp * 0.22);
             }
@@ -2382,7 +2435,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               const hit = applyVanCollisionRagdoll(npc, vx, vz, vvx, vvz, vspeed, Math.random());
               if (hit) {
                 npc.vanImpactCooldown = 0.5;
-                soundEngine.playPunch(true);
+                soundEngine.playPunch(
+                  true,
+                  { x: npc.x, y: npc.y, z: npc.z },
+                  vanUnderground ? 'underground' : 'street',
+                );
                 if (isPlayerVan && vanBumpSoundCooldown <= 0) {
                   vanPhys.chassisVelY += 0.16;
                   soundEngine.playSuspensionBump(0.45);
@@ -2419,7 +2476,10 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               }
               vanPhys.chassisVelY += 0.24;
               camShake = Math.max(camShake, 0.24);
-              soundEngine.playDismemberment();
+              soundEngine.playDismemberment(
+                { x: npc.x, y: npc.y, z: npc.z },
+                vanUnderground ? 'underground' : 'street',
+              );
               showToast(`${npc.name} von den Zacken zerfetzt — Torso bleibt liegen!`);
               return;
             }
@@ -2441,7 +2501,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             true,
           );
           if (res.knockedDownNow) {
-            soundEngine.playPunch(true);
+            soundEngine.playPunch(
+              true,
+              { x: npc.x, y: npc.y, z: npc.z },
+              vanUnderground ? 'underground' : 'street',
+            );
           }
           if (isPlayerVan && res.wheelLiftIndices.length > 0 && res.suspensionBump > 0.05) {
             for (const idx of res.wheelLiftIndices) {
@@ -2479,7 +2543,10 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             if (isPlayerVan) {
               camShake = Math.max(camShake, 0.22);
             }
-            soundEngine.playDismemberment();
+            soundEngine.playDismemberment(
+              { x: npc.x, y: npc.y, z: npc.z },
+              vanUnderground ? 'underground' : 'street',
+            );
             if (ev.becameDismembered) {
               showToast(`${npc.name} von den Zacken zerfetzt — Torso bleibt liegen!`);
             }
@@ -2525,7 +2592,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               Math.random(),
             );
             if (gRes.landed && bodyImpactSoundCooldown <= 0) {
-              soundEngine.playBodyImpact(Math.min(1, gRes.impactSpeed / 8));
+              soundEngine.playBodyImpact(Math.min(1, gRes.impactSpeed / 8), {
+                x: p.x,
+                y: p.y,
+                z: p.z,
+              }, isUnderground ? 'underground' : 'street');
               bodyImpactSoundCooldown = 0.08;
             }
             p.rig.root.visible = true;
@@ -2554,7 +2625,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               slopeZ,
               (impactSpd) => {
                 if (bodyImpactSoundCooldown <= 0) {
-                  soundEngine.playBodyImpact(Math.min(1, impactSpd / 8));
+                  soundEngine.playBodyImpact(Math.min(1, impactSpd / 8), {
+                    x: p.x,
+                    y: p.y,
+                    z: p.z,
+                  }, isUnderground ? 'underground' : 'street');
                   bodyImpactSoundCooldown = 0.08;
                 }
               },
@@ -2679,7 +2754,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               Math.random(),
             );
             if (gRes.landed && bodyImpactSoundCooldown <= 0) {
-              soundEngine.playBodyImpact(Math.min(1, gRes.impactSpeed / 8));
+              soundEngine.playBodyImpact(Math.min(1, gRes.impactSpeed / 8), {
+                  x: ped.x,
+                  y: ped.y,
+                  z: ped.z,
+                }, isUnderground ? 'underground' : 'street');
               bodyImpactSoundCooldown = 0.08;
             }
             ped.rig.root.visible = true;
@@ -2721,7 +2800,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               slopeZ,
               (impactSpd) => {
                 if (bodyImpactSoundCooldown <= 0) {
-                  soundEngine.playBodyImpact(Math.min(1, impactSpd / 8));
+                  soundEngine.playBodyImpact(Math.min(1, impactSpd / 8), {
+                    x: ped.x,
+                    y: ped.y,
+                    z: ped.z,
+                  }, isUnderground ? 'underground' : 'street');
                   bodyImpactSoundCooldown = 0.08;
                 }
               },
@@ -2868,7 +2951,10 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 if (pFwd < 4.5) hardStop = true;
                 if (car.honkCooldown <= 0) {
                   car.honkCooldown = 3.5;
-                  soundEngine.playHorn();
+                  soundEngine.playHorn(
+                    { x: car.x, y: 0.9, z: car.z },
+                    isUnderground ? 'underground' : 'street',
+                  );
                 }
               }
               if (!inVehicle) {
@@ -3756,6 +3842,14 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
         worldClock.isRaining && !isUnderground && !inVanInterior,
         rainIntensity,
         pausedRef.current ? 0 : dt,
+      );
+
+      soundEngine.setListenerPosition(
+        playerX,
+        playerY,
+        playerZ,
+        camYaw,
+        camPitch,
       );
 
       renderer.render(scene, camera);

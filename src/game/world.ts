@@ -53,6 +53,8 @@ import {
   OAKBRIDGE_ROUNDABOUTS,
   OAKBRIDGE_SUBURBAN_HOUSES,
   RIVER_PATH_POINTS,
+  BridgeDef,
+  RoadSegmentDef,
 } from './worldLayout';
 
 import {
@@ -650,7 +652,11 @@ export function buildOakbridgeWorld(
       0.74 +
       0.28 * Math.sin(x * 0.045 + z * 0.038) +
       0.2 * Math.cos(x * 0.09 - z * 0.075);
-    const mountainHeight = mountainFactor * (7.5 + Math.min(26, outerDist * 0.42)) * ridgeNoise;
+    const mountainHeight =
+      mountainFactor *
+      (7.5 + Math.min(26, outerDist * 0.42)) *
+      ridgeNoise *
+      (1 - urbanMask);
 
     const landHeight = Math.max(0, rolling + mountainHeight);
     if (totalWaterCarve <= 0.001) return landHeight;
@@ -691,6 +697,18 @@ export function buildOakbridgeWorld(
   };
 
   // --- GROUND HEIGHT FUNCTION (5 Bridges + Underground + Van Interior + 3D Terrain) ---
+  // Bridge deck profile: meets the approach road at both banks and arches up to
+  // 0.16 + peak at mid-span. The visual mesh and the physics ground share this
+  // exact function, so there are no steps or lips at the joints.
+  const BRIDGE_DEFAULT_END_Y = 0.097;
+  const bridgeEndY = (b: BridgeDef) => b.endY ?? BRIDGE_DEFAULT_END_Y;
+  const bridgeDeckY = (t: number, peak: number, endY: number) =>
+    endY + (0.16 + peak - endY) * Math.sin(t * Math.PI);
+  // Physics sits `endY` below the visual deck, matching ordinary roads whose
+  // visual surface is ~0.097 above their 0 physics height.
+  const bridgeGroundY = (t: number, peak: number, endY: number) =>
+    bridgeDeckY(t, peak, endY) - endY;
+
   const groundHeightAt = (
     x: number,
     z: number,
@@ -699,30 +717,24 @@ export function buildOakbridgeWorld(
   ): number => {
     if (vanInterior) return -32;
     if (underground) return -14;
-    // 1. North-East Bridge (z = -28, x = 48..78)
-    if (z >= -33.2 && z <= -22.8 && x >= 48 && x <= 78) {
-      const t = (x - 48) / 30;
-      return Math.sin(t * Math.PI) * 0.78 + 0.16;
-    }
-    // 2. Mid-East Bridge (z = 24, x = 48..78)
-    if (z >= 18.8 && z <= 29.2 && x >= 48 && x <= 78) {
-      const t = (x - 48) / 30;
-      return Math.sin(t * Math.PI) * 0.78 + 0.16;
-    }
-    // 3. West-South Bridge (x = -56, z = 42..68)
-    if (x >= -61.5 && x <= -50.5 && z >= 42 && z <= 68) {
-      const t = (z - 42) / 26;
-      return Math.sin(t * Math.PI) * 0.78 + 0.16;
-    }
-    // 4. Center-South Small Bridge (x = 2.5, z = 42..68)
-    if (x >= -2.0 && x <= 7.0 && z >= 42 && z <= 68) {
-      const t = (z - 42) / 26;
-      return Math.sin(t * Math.PI) * 0.68 + 0.16;
-    }
-    // 5. Bottom-South Bridge (x = -42, z = 110..136)
-    if (x >= -46.8 && x <= -37.2 && z >= 110 && z <= 136) {
-      const t = (z - 110) / 26;
-      return Math.sin(t * Math.PI) * 0.68 + 0.16;
+    for (const b of OAKBRIDGE_BRIDGES) {
+      const endY = bridgeEndY(b);
+      const halfSpan = b.span / 2;
+      const halfWidth = b.width / 2;
+      if (b.orientation === 'ns') {
+        if (x >= b.x - halfWidth && x <= b.x + halfWidth && z >= b.z - halfSpan && z <= b.z + halfSpan) {
+          const t = (z - (b.z - halfSpan)) / b.span;
+          return bridgeGroundY(t, b.peak, endY);
+        }
+      } else if (
+        x >= b.x - halfSpan &&
+        x <= b.x + halfSpan &&
+        z >= b.z - halfWidth &&
+        z <= b.z + halfWidth
+      ) {
+        const t = (x - (b.x - halfSpan)) / b.span;
+        return bridgeGroundY(t, b.peak, endY);
+      }
     }
     // Walk-in Gas Stations (Northwood, Westside, Southbridge) & Werkstatt Ost floors
     if (x >= 11.1 && x <= 22.5 && z >= -78.3 && z <= -73.1) return 0.17;
@@ -909,14 +921,39 @@ export function buildOakbridgeWorld(
   exclusionBoxes.push({ minX: 132, maxX: 270, minZ: -148, maxZ: 185 });
 
   // Stone/concrete river & harbor quay retaining walls extending into riverbed
-  const addBankStrip = (bx: number, bz: number, w: number, d: number) => {
+  const addBankStrip = (
+    bx: number,
+    bz: number,
+    w: number,
+    d: number,
+    gap?: { cx: number; halfW: number },
+  ) => {
     const bank = new THREE.Mesh(new THREE.BoxGeometry(w, 2.35, d), stoneWallMat);
     bank.position.set(bx, -0.78, bz);
     bank.receiveShadow = true;
     const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.18, d + 0.16), concreteMat);
     cap.position.set(bx, 0.42, bz);
     surfaceGroup.add(bank, cap);
-    addSurfaceCollider(bx, bz, w + 0.16, d + 0.16, 1.6, 'Ufermauer');
+
+    // The visual quay wall stays continuous, but where a bridge deck passes
+    // through it the collider is split around a clear opening. No collider is
+    // left inside the opening: the van collision tests the XY footprint
+    // without a height filter, so a low slab there would still block vehicles.
+    const minX = bx - w / 2;
+    const maxX = bx + w / 2;
+    const pad = 0.08;
+    const addCollider = (a: number, b: number, maxY: number) => {
+      if (b - a <= 0.01) return;
+      addSurfaceCollider((a + b) / 2, bz, b - a + pad * 2, d + 0.16, maxY, 'Ufermauer');
+    };
+    if (!gap) {
+      addSurfaceCollider(bx, bz, w + 0.16, d + 0.16, 1.6, 'Ufermauer');
+      return;
+    }
+    const g0 = Math.max(minX, gap.cx - gap.halfW);
+    const g1 = Math.min(maxX, gap.cx + gap.halfW);
+    addCollider(minX, g0, 1.6);
+    addCollider(g1, maxX, 1.6);
   };
   addBankStrip(55.4, -84, 1.3, 98);
   addBankStrip(70.6, -84, 1.3, 98);
@@ -924,18 +961,126 @@ export function buildOakbridgeWorld(
   addBankStrip(70.6, -2, 1.3, 40);
   addBankStrip(55.4, 41, 1.3, 22);
   addBankStrip(70.6, 41, 1.3, 22);
-  addBankStrip(24, 47.4, 52, 1.3);
-  addBankStrip(24, 62.6, 52, 1.3);
+  addBankStrip(24, 47.4, 52, 1.3, { cx: 2.5, halfW: 4.7 });
+  addBankStrip(24, 62.6, 52, 1.3, { cx: 2.5, halfW: 4.7 });
   addBankStrip(-31, 47.4, 38, 1.3);
   addBankStrip(-31, 62.6, 38, 1.3);
   addBankStrip(132.5, 22, 1.6, 130);
 
   // --- ROAD NETWORK (Connected, Clean Grid + Roundabouts + West Forest Dirt Track) ---
   const roadDashMatrices: THREE.Matrix4[] = [];
+  const roadDashMatricesV: THREE.Matrix4[] = [];
   const edgeLineMatrices: THREE.Matrix4[] = [];
+  const edgeLineMatricesV: THREE.Matrix4[] = [];
   const crosswalkMatrices: THREE.Matrix4[] = [];
   const puddleMatrices: THREE.Matrix4[] = [];
   const markDummy = new THREE.Object3D();
+
+  const asphaltTopV = asphaltMat.clone();
+  asphaltTopV.polygonOffset = true;
+  asphaltTopV.polygonOffsetUnits = -1;
+
+  const dirtTop = dirtMat.clone();
+  dirtTop.polygonOffset = true;
+  dirtTop.polygonOffsetUnits = 0;
+
+  const sidewalkTopH = sidewalkMat.clone();
+  sidewalkTopH.polygonOffset = true;
+  sidewalkTopH.polygonOffsetUnits = 2;
+
+  const sidewalkTopV = sidewalkMat.clone();
+  sidewalkTopV.polygonOffset = true;
+  sidewalkTopV.polygonOffsetUnits = 1;
+
+  const roundaboutTopMat = asphaltMat.clone();
+  roundaboutTopMat.polygonOffset = true;
+  roundaboutTopMat.polygonOffsetUnits = -5;
+
+  // Unique depth biases for every diagonal/dirt segment so their overlapping
+  // joints resolve at any distance, not just close to the camera.
+  const diagTopMats: THREE.Material[] = [];
+  const dirtTopMats: THREE.Material[] = [];
+  for (let i = 0; i < 32; i++) {
+    const dm = asphaltMat.clone();
+    dm.polygonOffset = true;
+    dm.polygonOffsetUnits = -(2 + i);
+    diagTopMats.push(dm);
+    const dtm = dirtMat.clone();
+    dtm.polygonOffset = true;
+    dtm.polygonOffsetUnits = i;
+    dirtTopMats.push(dtm);
+  }
+
+  // Overlapping diagonal/dirt joints and the co-planar road/sidewalk surfaces
+  // at crossroads are resolved with per-segment lifts (fractions of a
+  // millimetre) plus unique top-face depth biases, so no two visible surfaces
+  // share an exact plane at any distance.
+  let diagonalLift = 0;
+  let dirtLift = 0;
+
+  // Markings must stop before a perpendicular road, otherwise they get drawn
+  // across the intersection on top of the other surface. Returns intervals
+  // (local to the road centre) that are covered by another road's surface.
+  const crossingZones = (current: RoadSegmentDef, vertical: boolean): [number, number][] => {
+    const zones: [number, number][] = [];
+    const halfW = current.width / 2;
+    const cx = (current.x1 + current.x2) / 2;
+    const cz = (current.z1 + current.z2) / 2;
+    const spanMin = vertical ? Math.min(current.z1, current.z2) : Math.min(current.x1, current.x2);
+    const spanMax = vertical ? Math.max(current.z1, current.z2) : Math.max(current.x1, current.x2);
+
+    for (const r of OAKBRIDGE_ROADS) {
+      if (r === current) continue;
+      const rMinX = Math.min(r.x1, r.x2) - r.width / 2;
+      const rMaxX = Math.max(r.x1, r.x2) + r.width / 2;
+      const rMinZ = Math.min(r.z1, r.z2) - r.width / 2;
+      const rMaxZ = Math.max(r.z1, r.z2) + r.width / 2;
+
+      if (vertical) {
+        const corrMin = current.x1 - halfW;
+        const corrMax = current.x1 + halfW;
+        if (rMaxX < corrMin || rMinX > corrMax) continue;
+        const oz0 = Math.max(rMinZ, spanMin - current.width * 0.25);
+        const oz1 = Math.min(rMaxZ, spanMax + current.width * 0.25);
+        if (oz1 > oz0) zones.push([oz0 - cz - 1.0, oz1 - cz + 1.0]);
+      } else {
+        const corrMin = current.z1 - halfW;
+        const corrMax = current.z1 + halfW;
+        if (rMaxZ < corrMin || rMinZ > corrMax) continue;
+        const ox0 = Math.max(rMinX, spanMin - current.width * 0.25);
+        const ox1 = Math.min(rMaxX, spanMax + current.width * 0.25);
+        if (ox1 > ox0) zones.push([ox0 - cx - 1.0, ox1 - cx + 1.0]);
+      }
+    }
+
+    for (const [rx, rz] of OAKBRIDGE_ROUNDABOUTS) {
+      const R = 8.0;
+      if (vertical) {
+        if (
+          Math.abs(current.x1 - rx) <= R &&
+          Math.min(current.z1, current.z2) <= rz + R &&
+          Math.max(current.z1, current.z2) >= rz - R
+        ) {
+          zones.push([rz - R - cz - 1.0, rz + R - cz + 1.0]);
+        }
+      } else if (
+        Math.abs(current.z1 - rz) <= R &&
+        Math.min(current.x1, current.x2) <= rx + R &&
+        Math.max(current.x1, current.x2) >= rx - R
+      ) {
+        zones.push([rx - R - cx - 1.0, rx + R - cx + 1.0]);
+      }
+    }
+
+    zones.sort((a, b) => a[0] - b[0]);
+    const merged: [number, number][] = [];
+    for (const z of zones) {
+      const last = merged[merged.length - 1];
+      if (last && z[0] <= last[1]) last[1] = Math.max(last[1], z[1]);
+      else merged.push([z[0], z[1]]);
+    }
+    return merged.filter(([a, b]) => b > a);
+  };
 
   const addRoadSegment = (
     x1: number,
@@ -944,6 +1089,7 @@ export function buildOakbridgeWorld(
     z2: number,
     width = 8.4,
     isDirt = false,
+    current?: RoadSegmentDef,
   ) => {
     const cx = (x1 + x2) / 2;
     const cz = (z1 + z2) / 2;
@@ -953,61 +1099,115 @@ export function buildOakbridgeWorld(
     const angle = Math.atan2(dx, dz);
     const alignedVertical = Math.abs(dx) < 0.05;
     const alignedHoriz = Math.abs(dz) < 0.05;
+    const isDiagonal = !alignedVertical && !alignedHoriz;
+
+    if (isDirt) dirtLift += 1;
+    else if (isDiagonal) diagonalLift += 1;
+
+    // Layered elevations: at every crossroads the perpendicular surface sits a
+    // couple of millimetres higher, removing the exact-coplanar z-fighting
+    // without changing the road layout. Diagonal and dirt segments get their
+    // own incremental lift so their overlapping joints stay resolved too.
+    const roadY = isDirt
+      ? 0.035
+      : isDiagonal
+        ? 0.076 + diagonalLift * 0.0002
+        : alignedVertical
+          ? 0.074
+          : 0.072;
+    const sidewalkY = alignedVertical ? 0.046 : 0.044;
+    const dashY = alignedVertical ? 0.104 : 0.102;
+    const edgeY = alignedVertical ? 0.103 : 0.101;
+    const puddleY = alignedVertical ? 0.1 : 0.098;
 
     if (alignedVertical || alignedHoriz) {
       const vertical = alignedVertical;
       const w = vertical ? width : len + width * 0.5;
       const d = vertical ? len + width * 0.5 : width;
+      const zones =
+        !isDirt && current && (alignedVertical || alignedHoriz)
+          ? crossingZones(current, alignedVertical)
+          : [];
 
       if (!isDirt) {
-        const walk = new THREE.Mesh(new THREE.BoxGeometry(w + 3.2, 0.08, d + 3.2), sidewalkMat);
-        walk.position.set(cx, 0.044, cz);
+        const walk = new THREE.Mesh(
+          new THREE.BoxGeometry(w + 3.2, 0.08, d + 3.2),
+          [
+            sidewalkMat,
+            sidewalkMat,
+            alignedVertical ? sidewalkTopV : sidewalkTopH,
+            sidewalkMat,
+            sidewalkMat,
+            sidewalkMat,
+          ],
+        );
+        walk.position.set(cx, sidewalkY, cz);
         walk.receiveShadow = true;
         surfaceGroup.add(walk);
       }
 
-      const road = new THREE.Mesh(
-        new THREE.BoxGeometry(w, 0.05, d),
-        isDirt ? dirtMat : asphaltMat,
-      );
-      road.position.set(cx, isDirt ? 0.035 : 0.072, cz);
+      const roadMat: THREE.Material[] = isDirt
+        ? [dirtMat, dirtMat, dirtTop, dirtMat, dirtMat, dirtMat]
+        : alignedVertical
+          ? [asphaltMat, asphaltMat, asphaltTopV, asphaltMat, asphaltMat, asphaltMat]
+          : [asphaltMat, asphaltMat, asphaltTopV, asphaltMat, asphaltMat, asphaltMat];
+      const road = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, d), roadMat);
+      road.position.set(cx, roadY, cz);
       road.receiveShadow = true;
       surfaceGroup.add(road);
 
       if (!isDirt) {
+        const inZone = (local: number, margin = 0) =>
+          zones.some(([a, b]) => local > a - margin && local < b + margin);
+
         const count = Math.floor(len / 5.8);
         for (let i = 0; i < count; i++) {
           const offset = -len / 2 + 2.9 + i * 5.8;
-          markDummy.position.set(vertical ? cx : cx + offset, 0.102, vertical ? cz + offset : cz);
+          if (inZone(offset)) continue;
+          markDummy.position.set(vertical ? cx : cx + offset, dashY, vertical ? cz + offset : cz);
           markDummy.rotation.set(0, vertical ? Math.PI / 2 : 0, 0);
           markDummy.scale.set(1, 1, 1);
           markDummy.updateMatrix();
-          roadDashMatrices.push(markDummy.matrix.clone());
+          (vertical ? roadDashMatricesV : roadDashMatrices).push(markDummy.matrix.clone());
         }
         // Crisp white solid edge lines along both sides of paved streets (Schedule-I style)
         const edgeOffset = width * 0.5 - 0.28;
-        const stripeLen = Math.max(2, len - width * 0.65);
-        for (const side of [-1, 1]) {
-          markDummy.position.set(
-            vertical ? cx + side * edgeOffset : cx,
-            0.101,
-            vertical ? cz : cz + side * edgeOffset,
-          );
-          markDummy.rotation.set(0, vertical ? Math.PI / 2 : 0, 0);
-          markDummy.scale.set(stripeLen, 1, 1);
-          markDummy.updateMatrix();
-          edgeLineMatrices.push(markDummy.matrix.clone());
+        const edgeHalf = Math.max(1, (len - width * 0.65) / 2);
+        const usable: [number, number][] = [];
+        let cursor = -edgeHalf;
+        for (const [za, zb] of zones) {
+          const a = Math.max(-edgeHalf, za);
+          const b = Math.min(edgeHalf, zb);
+          if (b > cursor) usable.push([cursor, a]);
+          cursor = Math.max(cursor, b);
+        }
+        if (edgeHalf > cursor) usable.push([cursor, edgeHalf]);
+        for (const [a, b] of usable) {
+          const mid = (a + b) / 2;
+          const segLen = b - a;
+          for (const side of [-1, 1]) {
+            markDummy.position.set(
+              vertical ? cx + side * edgeOffset : cx + mid,
+              edgeY,
+              vertical ? cz + mid : cz + side * edgeOffset,
+            );
+            markDummy.rotation.set(0, vertical ? Math.PI / 2 : 0, 0);
+            markDummy.scale.set(segLen, 1, 1);
+            markDummy.updateMatrix();
+            (vertical ? edgeLineMatricesV : edgeLineMatrices).push(markDummy.matrix.clone());
+          }
         }
         // Subtle deterministic reflective puddles spaced cleanly along paved avenues
         const puddleCount = Math.floor(len / 24);
         for (let pi = 0; pi < puddleCount; pi++) {
           const offset = -len / 2 + 11 + pi * 24;
+          if (inZone(offset, 0.8)) continue;
           const seed = Math.abs(Math.sin((cx + pi * 17.3) * 0.41 + (cz + pi * 11.7) * 0.29));
           const laneSign = pi % 2 === 0 ? 1 : -1;
           const laneOffset = laneSign * (width * 0.19 + seed * 0.55);
           markDummy.position.set(
             vertical ? cx + laneOffset : cx + offset,
-            0.1,
+            puddleY,
             vertical ? cz + offset : cz + laneOffset,
           );
           markDummy.rotation.set(0, seed * Math.PI, 0);
@@ -1018,11 +1218,14 @@ export function buildOakbridgeWorld(
         markDummy.scale.set(1, 1, 1);
       }
     } else {
+      const sideMat = isDirt ? dirtMat : asphaltMat;
+      const topMat = isDirt ? dirtTopMats[dirtLift - 1] : diagTopMats[diagonalLift - 1];
+      const roadMat: THREE.Material[] = [sideMat, sideMat, topMat, sideMat, sideMat, sideMat];
       const road = new THREE.Mesh(
         new THREE.BoxGeometry(width, 0.05, len + width * 0.45),
-        isDirt ? dirtMat : asphaltMat,
+        roadMat,
       );
-      road.position.set(cx, isDirt ? 0.035 : 0.072, cz);
+      road.position.set(cx, roadY, cz);
       road.rotation.y = angle;
       road.receiveShadow = true;
       surfaceGroup.add(road);
@@ -1038,32 +1241,41 @@ export function buildOakbridgeWorld(
   };
 
   OAKBRIDGE_ROADS.forEach((r) => {
-    addRoadSegment(r.x1, r.z1, r.x2, r.z2, r.width, Boolean(r.isDirt));
+    addRoadSegment(r.x1, r.z1, r.x2, r.z2, r.width, Boolean(r.isDirt), r);
   });
 
-  if (roadDashMatrices.length > 0) {
-    const dashMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 });
-    const dashGeo = new THREE.BoxGeometry(2.3, 0.015, 0.18);
-    const dashInst = new THREE.InstancedMesh(dashGeo, dashMat, roadDashMatrices.length);
-    for (let i = 0; i < roadDashMatrices.length; i++) {
-      dashInst.setMatrixAt(i, roadDashMatrices[i]);
-    }
-    dashInst.instanceMatrix.needsUpdate = true;
-    dashInst.computeBoundingSphere();
-    surfaceGroup.add(dashInst);
-  }
+  const addMarkingInstances = (
+    matrices: THREE.Matrix4[],
+    geo: THREE.BufferGeometry,
+    material: THREE.Material,
+  ) => {
+    if (matrices.length === 0) return;
+    const inst = new THREE.InstancedMesh(geo, material, matrices.length);
+    for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]);
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    surfaceGroup.add(inst);
+  };
 
-  if (edgeLineMatrices.length > 0) {
-    const edgeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
-    const edgeGeo = new THREE.BoxGeometry(1, 0.014, 0.17);
-    const edgeInst = new THREE.InstancedMesh(edgeGeo, edgeMat, edgeLineMatrices.length);
-    for (let i = 0; i < edgeLineMatrices.length; i++) {
-      edgeInst.setMatrixAt(i, edgeLineMatrices[i]);
-    }
-    edgeInst.instanceMatrix.needsUpdate = true;
-    edgeInst.computeBoundingSphere();
-    surfaceGroup.add(edgeInst);
-  }
+  const dashMatH = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 });
+  const dashMatV = dashMatH.clone();
+  dashMatH.polygonOffset = true;
+  dashMatH.polygonOffsetUnits = -3;
+  dashMatV.polygonOffset = true;
+  dashMatV.polygonOffsetUnits = -4;
+  const dashGeo = new THREE.BoxGeometry(2.3, 0.015, 0.18);
+  addMarkingInstances(roadDashMatrices, dashGeo, dashMatH);
+  addMarkingInstances(roadDashMatricesV, dashGeo, dashMatV);
+
+  const edgeMatH = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
+  const edgeMatV = edgeMatH.clone();
+  edgeMatH.polygonOffset = true;
+  edgeMatH.polygonOffsetUnits = -3;
+  edgeMatV.polygonOffset = true;
+  edgeMatV.polygonOffsetUnits = -4;
+  const edgeGeo = new THREE.BoxGeometry(1, 0.014, 0.17);
+  addMarkingInstances(edgeLineMatrices, edgeGeo, edgeMatH);
+  addMarkingInstances(edgeLineMatricesV, edgeGeo, edgeMatV);
 
   const puddleMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
@@ -1074,7 +1286,6 @@ export function buildOakbridgeWorld(
     opacity: 0,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
   let puddleInst: THREE.InstancedMesh | null = null;
@@ -1093,7 +1304,10 @@ export function buildOakbridgeWorld(
 
   // Two Road Roundabouts (Matching Map)
   const buildRoundabout = (rx: number, rz: number) => {
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.2, 0.06, 20), asphaltMat);
+    const pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(7.2, 7.2, 0.06, 20),
+      [asphaltMat, roundaboutTopMat, asphaltMat],
+    );
     pad.position.set(rx, 0.073, rz);
     pad.receiveShadow = true;
     const island = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.3, 0.32, 14), cobbleMat);
@@ -1129,6 +1343,8 @@ export function buildOakbridgeWorld(
   addCrosswalk(84, -20, true);
   if (crosswalkMatrices.length > 0) {
     const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+    stripeMat.polygonOffset = true;
+    stripeMat.polygonOffsetUnits = -6;
     const stripeGeo = new THREE.BoxGeometry(2.4, 0.014, 0.55);
     const crosswalkInst = new THREE.InstancedMesh(stripeGeo, stripeMat, crosswalkMatrices.length);
     for (let i = 0; i < crosswalkMatrices.length; i++) {
@@ -1139,108 +1355,304 @@ export function buildOakbridgeWorld(
     surfaceGroup.add(crosswalkInst);
   }
 
-  // --- FIVE ARCHED BRIDGES WITH CONCRETE RIVER PIERS ACROSS OAK RIVER ---
-  const buildBridge = (
-    bx: number,
-    bz: number,
-    span: number,
-    width: number,
-    orientation: 'ns' | 'ew',
-    peak: number,
-    isMain: boolean,
-  ) => {
+  // --- FIVE BRIDGES OVER OAK RIVER: smooth arches, abutments, piers & balustrades ---
+  // The deck tops use a polygon-offset clone so the slab's end/top faces do not
+  // z-fight with the approach road end/top faces at the bank junctions.
+  const asphaltDeckMat = asphaltMat.clone();
+  asphaltDeckMat.polygonOffset = true;
+  // Deeper than the road-top clones so the deck wins where it is coplanar
+  // with an approach road at the bank junctions.
+  asphaltDeckMat.polygonOffsetUnits = -3;
+  const bridgeLineMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.75 });
+  const buildBridge = (b: BridgeDef) => {
+    const { x: bx, z: bz, span, width, orientation, peak, isMain } = b;
+    const endY = bridgeEndY(b);
+    const deckThickness = isMain ? 0.34 : 0.3;
     const bridgeGroup = new THREE.Group();
-    const segs = 12;
-    for (let i = 0; i < segs; i++) {
-      const t = (i + 0.5) / segs;
-      const offset = -span / 2 + t * span;
-      const yLift = Math.sin(t * Math.PI) * peak + 0.16;
-      const deckW = orientation === 'ns' ? width : span / segs + 0.18;
-      const deckD = orientation === 'ns' ? span / segs + 0.18 : width;
-      const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(deckW, 0.28, deckD),
-        isMain ? asphaltMat : woodDeckMat,
-      );
-      deck.position.set(
-        orientation === 'ns' ? bx : bx + offset,
-        yLift - 0.12,
-        orientation === 'ns' ? bz + offset : bz,
-      );
-      deck.receiveShadow = true;
-      deck.castShadow = true;
-      bridgeGroup.add(deck);
+    // Canonical local space: +x along the span, +z across the width, +y up.
+    // The group is rotated for north-south bridges so all helpers stay axis-agnostic.
+    if (orientation === 'ns') bridgeGroup.rotation.y = -Math.PI / 2;
+    bridgeGroup.position.set(bx, 0, bz);
 
-      // Raised bridge curb + top rail + vertical posts
-      [-width / 2 + 0.24, width / 2 - 0.24].forEach((rOff) => {
-        const curb = new THREE.Mesh(
-          new THREE.BoxGeometry(
-            orientation === 'ns' ? 0.52 : span / segs + 0.08,
-            0.34,
-            orientation === 'ns' ? span / segs + 0.08 : 0.52,
-          ),
-          isMain ? stoneWallMat : darkTrimMat,
-        );
-        curb.position.set(
-          orientation === 'ns' ? bx + rOff : bx + offset,
-          yLift + 0.12,
-          orientation === 'ns' ? bz + offset : bz + rOff,
-        );
-        const topRail = new THREE.Mesh(
-          new THREE.BoxGeometry(
-            orientation === 'ns' ? 0.28 : span / segs + 0.08,
-            0.16,
-            orientation === 'ns' ? span / segs + 0.08 : 0.28,
-          ),
-          isMain ? concreteMat : woodDeckMat,
-        );
-        topRail.position.set(
-          orientation === 'ns' ? bx + rOff : bx + offset,
-          yLift + 0.84,
-          orientation === 'ns' ? bz + offset : bz + rOff,
-        );
-        bridgeGroup.add(curb, topRail);
+    const profile = (t: number) => bridgeDeckY(t, peak, endY);
+    const deckUnderside = (t: number) => profile(t) - deckThickness;
 
-        if (i % 2 === 0) {
-          const post = new THREE.Mesh(
-            new THREE.BoxGeometry(0.28, 0.78, 0.28),
-            isMain ? stoneWallMat : darkTrimMat,
-          );
-          post.position.set(
-            orientation === 'ns' ? bx + rOff : bx + offset,
-            yLift + 0.48,
-            orientation === 'ns' ? bz + offset : bz + rOff,
-          );
-          bridgeGroup.add(post);
-        }
-      });
+    // Curved rectangular slab in canonical space. Top follows the deck profile,
+    // bottom is a constant thickness below it, with crisp top/side edges.
+    const makeBeamGeometry = (
+      thickness: number,
+      topLift: number,
+      offset: number,
+      beamWidth: number,
+      t0: number,
+      t1: number,
+      segments: number,
+      uRepeat = 2,
+    ): THREE.BufferGeometry => {
+      const n = Math.max(2, Math.round(segments * (t1 - t0)));
+      const pos: number[] = [];
+      const uv: number[] = [];
+      const idx: number[] = [];
+      const base = (i: number) => i * 8;
+      const zA = offset - beamWidth / 2;
+      const zB = offset + beamWidth / 2;
+
+      const push = (x: number, y: number, z: number, u: number, v: number) => {
+        pos.push(x, y, z);
+        uv.push(u, v);
+        return pos.length / 3 - 1;
+      };
+
+      for (let i = 0; i <= n; i++) {
+        const t = t0 + ((t1 - t0) * i) / n;
+        const x = -span / 2 + t * span;
+        const yTop = profile(t) + topLift;
+        const yBot = yTop - thickness;
+        const u = (i / n) * uRepeat;
+        // 0 TL, 1 TR, 2 BL, 3 BR, 4 LT, 5 LB, 6 RT, 7 RB
+        push(x, yTop, zA, u, 0);
+        push(x, yTop, zB, u, 1);
+        push(x, yBot, zA, u, 0);
+        push(x, yBot, zB, u, 1);
+        push(x, yTop, zA, u, 0);
+        push(x, yBot, zA, u, 1);
+        push(x, yTop, zB, u, 0);
+        push(x, yBot, zB, u, 1);
+      }
+
+      for (let i = 0; i < n; i++) {
+        const a = base(i);
+        const c = base(i + 1);
+        // Top (+Y), bottom (-Y), outer/inner sides (+Z/-Z), crisp edges.
+        idx.push(a, a + 1, c + 1, a, c + 1, c);
+        idx.push(a + 2, c + 3, c + 2, a + 2, c + 2, a + 3);
+        idx.push(a + 4, c + 4, c + 5, a + 4, c + 5, a + 5);
+        idx.push(a + 6, a + 7, c + 7, a + 6, c + 7, c + 6);
+      }
+      // End caps
+      idx.push(0, 2, 3, 0, 3, 1);
+      const last = base(n);
+      idx.push(last, last + 1, last + 3, last, last + 3, last + 2);
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const addBeam = (
+      thickness: number,
+      topLift: number,
+      offset: number,
+      beamWidth: number,
+      material: THREE.Material,
+      t0 = 0,
+      t1 = 1,
+      segments = 64,
+      uRepeat = 2,
+    ) => {
+      const mesh = new THREE.Mesh(
+        makeBeamGeometry(thickness, topLift, offset, beamWidth, t0, t1, segments, uRepeat),
+        material,
+      );
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      bridgeGroup.add(mesh);
+      return mesh;
+    };
+
+    const deckMat = asphaltDeckMat;
+    const structMat = isMain ? stoneWallMat : concreteMat;
+    const capMat = isMain ? concreteMat : darkTrimMat;
+    const railMat = isMain ? stoneWallMat : darkTrimMat;
+    const railTopMat = isMain ? concreteMat : woodDeckMat;
+    const soffitMat = isMain ? concreteMat : darkTrimMat;
+    const trimMat = darkTrimMat;
+
+    // Deck: one continuous slab, no stepped segments. UV repeat 1 matches the
+    // road-top faces so the asphalt pattern scale agrees with the approaches.
+    addBeam(deckThickness, 0, 0, width, deckMat, 0, 1, 64, 1);
+
+    // Continuous balustrade: curb + top rail on both sides.
+    const railInset = 0.3;
+    for (const s of [-1, 1]) {
+      addBeam(0.3, 0.32, s * (width / 2 - 0.45), 0.5, railMat);
+      addBeam(0.14, 1.04, s * (width / 2 - railInset), 0.18, railTopMat);
     }
 
-    // Concrete / timber structural support piers rooted down to riverbed (y = -2.1m)
-    [-span * 0.24, span * 0.24].forEach((pOff) => {
-      [-width * 0.34, width * 0.34].forEach((wOff) => {
-        const pierCol = new THREE.Mesh(
-          isMain
-            ? new THREE.CylinderGeometry(0.45, 0.58, 2.75, 10)
-            : new THREE.CylinderGeometry(0.28, 0.34, 2.75, 8),
-          isMain ? stoneWallMat : woodDeckMat,
+    // Vertical balustrade posts and bridge lamps.
+    const postCount = Math.max(2, Math.floor(span / 3.2));
+    for (let i = 1; i < postCount; i++) {
+      const t = i / postCount;
+      const along = -span / 2 + t * span;
+      const y = profile(t);
+      for (const s of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.6, 0.16), railMat);
+        post.position.set(along, y + 0.61, s * (width / 2 - railInset));
+        post.castShadow = true;
+        post.receiveShadow = true;
+        bridgeGroup.add(post);
+      }
+    }
+
+    const lampTs = isMain ? [0.5, 0.24, 0.76] : [0.5];
+    for (const lt of lampTs) {
+      const along = -span / 2 + lt * span;
+      const y = profile(lt);
+      for (const s of [-1, 1]) {
+        const lampPost = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.4, 0.14), railMat);
+        lampPost.position.set(along, y + 0.32 + 0.7, s * (width / 2 - 0.45));
+        lampPost.castShadow = true;
+        bridgeGroup.add(lampPost);
+
+        const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.34), lanternGlowMat);
+        lantern.position.set(along, y + 0.32 + 1.4 + 0.05, s * (width / 2 - 0.45));
+        bridgeGroup.add(lantern);
+
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 4), darkTrimMat);
+        cap.position.set(along, y + 0.32 + 1.4 + 0.24, s * (width / 2 - 0.45));
+        cap.rotation.y = Math.PI / 4;
+        bridgeGroup.add(cap);
+      }
+    }
+
+    // Deck expansion joints (main) or plank seams (small wooden bridges).
+    if (isMain) {
+      for (const jt of [0.1, 0.24, 0.4, 0.56, 0.72, 0.88]) {
+        addBeam(
+          0.04,
+          0.004,
+          0,
+          width - 0.15,
+          trimMat,
+          jt - 0.012,
+          jt + 0.012,
+          8,
         );
-        pierCol.position.set(
-          orientation === 'ns' ? bx + wOff : bx + pOff,
-          -0.9,
-          orientation === 'ns' ? bz + pOff : bz + wOff,
+      }
+      for (let d = -span / 2 + 2.5; d < span / 2 - 1; d += 5.0) {
+        addBeam(
+          0.02,
+          0.006,
+          0,
+          0.18,
+          bridgeLineMat,
+          (d + span / 2) / span,
+          (d + 2.6 + span / 2) / span,
+          8,
         );
-        pierCol.castShadow = true;
-        bridgeGroup.add(pierCol);
-      });
-    });
+      }
+    } else {
+      for (let d = -span / 2 + 0.7; d < span / 2; d += 1.4) {
+        addBeam(
+          0.02,
+          0.004,
+          0,
+          width - 0.2,
+          trimMat,
+          (d + span / 2) / span,
+          (d + 0.7 + span / 2) / span,
+          6,
+        );
+      }
+    }
+
+    // Continuous soffit flanges just under the deck edges.
+    for (const s of [-1, 1]) {
+      addBeam(
+        0.22,
+        -(deckThickness - 0.01),
+        s * (width / 2 - 0.55),
+        0.9,
+        soffitMat,
+        0,
+        1,
+        48,
+      );
+    }
+
+    // Concrete abutments seating into both banks, with cap stones.
+    const riverBottom = -2.4;
+    for (const endSign of [-1, 1]) {
+      const ax = endSign * (span / 2 - 0.6);
+      const abAlong = 4.2;
+      const abAcross = width + 2.6;
+      const abTop = endY;
+      const abH = abTop - riverBottom;
+      const abutment = new THREE.Mesh(new THREE.BoxGeometry(abAlong, abH, abAcross), structMat);
+      abutment.position.set(ax, (abTop + riverBottom) / 2, 0);
+      abutment.castShadow = true;
+      abutment.receiveShadow = true;
+      bridgeGroup.add(abutment);
+
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(abAlong + 0.25, 0.14, abAcross + 0.25),
+        capMat,
+      );
+      cap.position.set(ax, abTop - 0.07, 0);
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      bridgeGroup.add(cap);
+    }
+
+    // Tapered piers with capitals, footings and cross beams at 1/4 and 3/4 span.
+    const pierScale = isMain ? 1 : 0.78;
+    for (const pt of [0.25, 0.75]) {
+      const along = -span / 2 + pt * span;
+      const top = deckUnderside(pt) + 0.02;
+      for (const s of [-1, 1]) {
+        const lat = s * width * 0.3;
+        const col = new THREE.Mesh(
+          new THREE.CylinderGeometry(
+            0.42 * pierScale,
+            0.6 * pierScale,
+            top - riverBottom,
+            10,
+          ),
+          structMat,
+        );
+        col.position.set(along, (top + riverBottom) / 2, lat);
+        col.castShadow = true;
+        col.receiveShadow = true;
+        bridgeGroup.add(col);
+
+        const capital = new THREE.Mesh(
+          new THREE.BoxGeometry(1.5 * pierScale, 0.45, 1.5 * pierScale),
+          capMat,
+        );
+        capital.position.set(along, top - 0.225, lat);
+        capital.castShadow = true;
+        capital.receiveShadow = true;
+        bridgeGroup.add(capital);
+
+        const footing = new THREE.Mesh(
+          new THREE.BoxGeometry(2.2 * pierScale, 0.6, 2.2 * pierScale),
+          capMat,
+        );
+        footing.position.set(along, riverBottom + 0.3, lat);
+        footing.castShadow = true;
+        footing.receiveShadow = true;
+        bridgeGroup.add(footing);
+      }
+      const cross = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4 * pierScale, 0.5, width * 0.62),
+        capMat,
+      );
+      cross.position.set(along, top - 0.26, 0);
+      cross.castShadow = true;
+      cross.receiveShadow = true;
+      bridgeGroup.add(cross);
+    }
 
     if (orientation === 'ns') {
-      addSurfaceCollider(bx - width / 2 + 0.2, bz, 0.55, span, 2.5, 'Brückengeländer');
-      addSurfaceCollider(bx + width / 2 - 0.2, bz, 0.55, span, 2.5, 'Brückengeländer');
+      addSurfaceCollider(bx - width / 2 + 0.2, bz, 0.7, span, 2.5, 'Brückengeländer');
+      addSurfaceCollider(bx + width / 2 - 0.2, bz, 0.7, span, 2.5, 'Brückengeländer');
       addExclusionBox(bx, bz, width + 3.0, span + 2.5);
     } else {
-      addSurfaceCollider(bx, bz - width / 2 + 0.2, span, 0.55, 2.5, 'Brückengeländer');
-      addSurfaceCollider(bx, bz + width / 2 - 0.2, span, 0.55, 2.5, 'Brückengeländer');
+      addSurfaceCollider(bx, bz - width / 2 + 0.2, span, 0.7, 2.5, 'Brückengeländer');
+      addSurfaceCollider(bx, bz + width / 2 - 0.2, span, 0.7, 2.5, 'Brückengeländer');
       addExclusionBox(bx, bz, span + 2.5, width + 3.0);
     }
     mergeGroupStaticMeshes(bridgeGroup);
@@ -1248,7 +1660,7 @@ export function buildOakbridgeWorld(
   };
 
   OAKBRIDGE_BRIDGES.forEach((b) => {
-    buildBridge(b.x, b.z, b.span, b.width, b.orientation, b.peak, b.isMain);
+    buildBridge(b);
   });
 
   // No river or harbor invisible barriers — players can walk freely to shorelines and bridges

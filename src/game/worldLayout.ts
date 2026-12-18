@@ -18,6 +18,8 @@ export interface BridgeDef {
   peak: number;
   isMain: boolean;
   mapColor: string;
+  /** Visual deck height at the bank ends; matches the approach road surface. */
+  endY?: number;
 }
 
 export interface SuburbanHouseDef {
@@ -133,11 +135,13 @@ export const OAKBRIDGE_ROUNDABOUTS: [number, number][] = [
 ];
 
 export const OAKBRIDGE_BRIDGES: BridgeDef[] = [
-  { id: 'bridge-ne', x: 63, z: -28, span: 30, width: 10.4, orientation: 'ew', peak: 0.78, isMain: true, mapColor: '#d4d4d8' },
-  { id: 'bridge-mideast', x: 63, z: 24, span: 30, width: 10.4, orientation: 'ew', peak: 0.78, isMain: true, mapColor: '#d4d4d8' },
-  { id: 'bridge-westsouth', x: -56, z: 55, span: 26, width: 11.0, orientation: 'ns', peak: 0.78, isMain: true, mapColor: '#d4d4d8' },
-  { id: 'bridge-centersouth', x: 2.5, z: 55, span: 26, width: 8.8, orientation: 'ns', peak: 0.68, isMain: false, mapColor: '#a16207' },
-  { id: 'bridge-bottomsouth', x: -42, z: 123, span: 26, width: 9.2, orientation: 'ns', peak: 0.68, isMain: false, mapColor: '#a16207' },
+  { id: 'bridge-ne', x: 63, z: -28, span: 30, width: 10.4, orientation: 'ew', peak: 0.78, isMain: true, mapColor: '#d4d4d8', endY: 0.097 },
+  { id: 'bridge-mideast', x: 63, z: 24, span: 30, width: 10.4, orientation: 'ew', peak: 0.78, isMain: true, mapColor: '#d4d4d8', endY: 0.097 },
+  { id: 'bridge-westsouth', x: -56, z: 55, span: 26, width: 11.0, orientation: 'ns', peak: 0.78, isMain: true, mapColor: '#d4d4d8', endY: 0.099 },
+  // Nudged 15cm south and 30cm longer so the south end lands exactly on the
+  // north lane's near edge (z = 68.3) instead of leaving a 30cm gap.
+  { id: 'bridge-centersouth', x: 2.5, z: 55.15, span: 26.3, width: 8.8, orientation: 'ns', peak: 0.68, isMain: false, mapColor: '#a16207', endY: 0.099 },
+  { id: 'bridge-bottomsouth', x: -42, z: 123, span: 26, width: 9.2, orientation: 'ns', peak: 0.68, isMain: false, mapColor: '#a16207', endY: 0.099 },
 ];
 
 export const OAKBRIDGE_SUBURBAN_HOUSES: SuburbanHouseDef[] = [

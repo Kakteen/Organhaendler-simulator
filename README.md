@@ -16,6 +16,13 @@ Ein stilisiertes 3D-Third-Person-Browsergame im Schedule-I-Look mit **React 19, 
 - **Schwarzer Van & First-Person-Laderaum**: Vorne einsteigen und durch das Hafen-Tor direkt in den Schwarzmarkt fahren; hinten über die Hecktüren in den schmalen Laderaum wechseln (First-Person) mit zentraler **Operationsliege** und Handwerker-Werkzeugen an den Wänden. Pro NPC lassen sich 3 zufällige Organe entnehmen.
 - **Freie Tastenbelegung & Kamera**: Alle Tasten sowie Kamera-Follow, Empfindlichkeit, Abstand und Touch-Modus lassen sich im Steuerungsmenü (`Esc`) frei anpassen.
 
+## Audio & Raumklang
+- **Komplett procedural**: Alle Effekte werden zur Laufzeit synthetisiert (Noise-Resonanz, Modalfrequenzen, Waveshaper-Sättigung) — keine externen Sample-Dateien nötig.
+- **Räumlich**: Positions-Panner mit Distanzabsorbierung und Luft-Tiefpass, dazu drei Convolver-Räume (Straße, Kanalisation, Innenraum) mit vorzeitigen Reflexionen.
+- **Fahrzeug**: Mehr-Ebene-Motor (Verdichtung, Nocken, Auspuff, Reifen-/Roar-Schicht, Bremsen), Gangwechsel-Klapper, Overrun-Pops und Drift-/Brems-Screech mit drei Formanten.
+- **Ambiente**: Stadtverkehr-Bed mit langen Schwankungen, Luftton, Tunnelbrummen und gelegentlichen Wasser-Tröpfchen; Regen hat Mittel-, Boden- und Hochton-Schichten.
+- **Schritte**: Untergrundabhängig (Asphalt, Grass, Holz, Beton, Metall) mit Fers-/Vorfuß-Timing und Sprungkraft.
+
 ## GitHub Pages Deployment
 Das Repository enthält `.github/workflows/deploy.yml` sowie `base: './'` in `vite.config.ts`:
 1. Code auf `main` pushen.
