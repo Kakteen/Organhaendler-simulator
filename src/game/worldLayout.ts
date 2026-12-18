@@ -144,6 +144,7 @@ export const OAKBRIDGE_SUBURBAN_HOUSES: SuburbanHouseDef[] = [
   // North edge residential blocks (north of z = -96)
   { x: -55, z: -112, wallHex: 0xbae6fd, roofHex: 0x1e3a8a, rotY: 0, scale: 0.96 },
   { x: -40, z: -112, wallHex: 0xfef3c7, roofHex: 0x7c2d12, rotY: 0, scale: 0.96 },
+  { x: -27, z: -112, wallHex: 0xfecdd3, roofHex: 0x881337, rotY: 0, scale: 0.9 },
   { x: -14, z: -112, wallHex: 0xe0f2fe, roofHex: 0x334155, rotY: 0, scale: 0.96 },
   { x: 35, z: -112, wallHex: 0xd1fae5, roofHex: 0x065f46, rotY: 0, scale: 0.96 },
 
@@ -151,7 +152,6 @@ export const OAKBRIDGE_SUBURBAN_HOUSES: SuburbanHouseDef[] = [
   { x: -75, z: -78, wallHex: 0xd9f99d, roofHex: 0x365314, rotY: Math.PI / 2, scale: 0.94 },
   { x: -41, z: -78, wallHex: 0xfde68a, roofHex: 0x78350f, rotY: 0, scale: 0.92 },
   { x: -11, z: -78, wallHex: 0xe2e8f0, roofHex: 0x334155, rotY: 0, scale: 0.92 },
-  { x: 16.5, z: -78, wallHex: 0xfecdd3, roofHex: 0x881337, rotY: 0, scale: 0.94 },
 
   // Row 2 (z = -62..-28)
   { x: -86, z: -45.5, wallHex: 0xf5d0fe, roofHex: 0x701a75, rotY: Math.PI / 2, scale: 0.92 },
@@ -205,24 +205,25 @@ export function getRotatedFootprint(
 
 export function getAllOakbridgeBuildingFootprints(): LayoutRect[] {
   const rects: LayoutRect[] = [
-    // Stadtmitte landmarks
+    // Downtown landmarks
     getRotatedFootprint('Polizei-Station', -10.0, -14.2, 13.6, 10.5, 0),
     getRotatedFootprint('Rathaus', 16.5, -14.2, 15.6, 12.0, 0),
     getRotatedFootprint('Café Oakbridge', -11.0, 10.2, 11.0, 8.5, 0),
-    getRotatedFootprint('Mode & Boutique', 16.0, 10.2, 13.0, 8.5, 0),
-    // Norden & West landmarks
+    getRotatedFootprint('Klamottenladen', 16.0, 10.2, 13.0, 8.5, 0),
+    // Northwood & Westside landmarks
     getRotatedFootprint('Motel Oakbridge', 12.0, -112.0, 24.0, 9.0, 0),
+    getRotatedFootprint('Northwood Tankstelle', 16.8, -79.0, 14.6, 12.4, Math.PI),
     getRotatedFootprint('Wasserturm', -70.0, -110.0, 3.6, 3.6, 0),
-    getRotatedFootprint('Oakbridge Klinik', -82.0, -14.4, 12.5, 10.0, Math.PI / 2),
-    getRotatedFootprint('West Tankstelle', -76.0, 10.4, 14.6, 12.4, Math.PI / 2),
-    // Süd-Halbinsel landmarks
-    getRotatedFootprint('Süd Tankstelle', -24.0, 83.75, 14.6, 12.4, Math.PI),
+    getRotatedFootprint('Krankenhaus (Oakbridge Klinik)', -82.0, -14.4, 12.5, 10.0, Math.PI / 2),
+    getRotatedFootprint('Westside Tankstelle', -76.0, 10.4, 14.6, 12.4, Math.PI / 2),
+    // Southbridge landmarks
+    getRotatedFootprint('Southbridge Tankstelle', -24.0, 83.75, 14.6, 12.4, Math.PI),
     getRotatedFootprint('Café Am Fluss', 14.0, 84.2, 11.0, 8.0, Math.PI),
-    // Osthafen landmarks & container elevator yard
-    getRotatedFootprint('Werkstatt Ost', 102.0, -39.25, 16.4, 9.2, 0),
-    getRotatedFootprint('Fisch Laden', 102.0, 10.75, 11.0, 10.5, -Math.PI / 2),
-    getRotatedFootprint('Container-Aufzug Nord', 104.0, 49.9, 11.8, 3.4, 0),
-    getRotatedFootprint('Container-Aufzug Süd', 104.0, 58.1, 11.8, 3.4, 0),
+    // East Harbor landmarks & Schwarzmarkt-Eingang
+    getRotatedFootprint('Autowerkstatt (Werkstatt Ost)', 102.0, -39.25, 16.4, 9.2, 0),
+    getRotatedFootprint('Fischladen', 102.0, 10.75, 11.0, 10.5, -Math.PI / 2),
+    getRotatedFootprint('Schwarzmarkt-Eingang Nord', 104.0, 49.9, 11.8, 3.4, 0),
+    getRotatedFootprint('Schwarzmarkt-Eingang Süd', 104.0, 58.1, 11.8, 3.4, 0),
     getRotatedFootprint('Hafenkran', 128.0, 12.0, 2.2, 2.2, 0),
     // West-Waldstück shed
     getRotatedFootprint('Waldhütte', -134.0, 85.0, 5.0, 4.0, 0),

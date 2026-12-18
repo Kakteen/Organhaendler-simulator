@@ -33,6 +33,7 @@ import {
   SavedProgress,
   VanBodyEntry,
   VanNpcStyle,
+  WealthTier,
   WeaponItem,
 } from './types/game';
 
@@ -410,6 +411,7 @@ export default function App() {
       organs: OrganItem[],
       severedLimbs: SeveredLimbMap,
       style?: VanNpcStyle,
+      wealthClass?: WealthTier,
     ) => {
       const entry: VanBodyEntry = {
         uid: `van-body-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -417,6 +419,7 @@ export default function App() {
         organs,
         severedLimbs,
         style,
+        wealthClass,
       };
       setTableNpc((prevTable) => {
         if (!prevTable) return entry;
@@ -435,6 +438,7 @@ export default function App() {
       organs: OrganItem[],
       severedLimbs: SeveredLimbMap,
       style?: VanNpcStyle,
+      wealthClass?: WealthTier,
     ) => {
       const entry: VanBodyEntry = {
         uid: `van-hook-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -442,6 +446,7 @@ export default function App() {
         organs,
         severedLimbs,
         style,
+        wealthClass,
       };
       setHookedNpcs((prev) =>
         prev.length < MAX_VAN_HOOKS ? [...prev, entry] : prev,
@@ -459,7 +464,7 @@ export default function App() {
       setHookedNpcs((prev) => prev.filter((h) => h.uid !== uid));
       setTableNpc(target);
       setHooksModalOpen(false);
-      setTableModalOpen(true);
+      setTableModalOpen(false);
     },
     [tableNpc, hookedNpcs],
   );

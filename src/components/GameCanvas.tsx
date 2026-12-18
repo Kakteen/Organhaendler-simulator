@@ -15,6 +15,7 @@ import {
   SpeechBubble,
   VanBodyEntry,
   VanNpcStyle,
+  WealthTier,
 } from '../types/game';
 import { getTotalConsumableCount } from '../game/consumables';
 import {
@@ -31,6 +32,7 @@ import {
   applySpikedVanImpact,
   applyVanCollisionRagdoll,
   canAimWeapon,
+  canFireWeapon,
   createInitialSeveredLimbs,
   createRagdollState,
   findAutoAimHeadTarget,
@@ -63,6 +65,7 @@ import {
   hasActiveVanSpikes,
   isVanInAutoShopBay,
   SCHWARZMARKT_VAN_SPAWN,
+  WEALTH_TIER_LABELS,
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
 import { soundEngine } from '../game/audio';
@@ -120,12 +123,14 @@ interface GameCanvasProps {
     organs: OrganItem[],
     severedLimbs: SeveredLimbMap,
     style?: VanNpcStyle,
+    wealthClass?: WealthTier,
   ) => void;
   onHangNpcOnHook: (
     npcName: string,
     organs: OrganItem[],
     severedLimbs: SeveredLimbMap,
     style?: VanNpcStyle,
+    wealthClass?: WealthTier,
   ) => void;
   onProgressChange: (progress: SavedProgress) => void;
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -1919,11 +1924,14 @@ export function GameCanvas({
               const weaponDef = equippedWeapon
                 ? WEAPON_SHOP_ITEMS.find((w) => w.id === equippedWeapon)
                 : undefined;
+              const isRanged = Boolean(weaponDef?.isRanged);
+              if (!canFireWeapon(equippedWeapon, isAiming)) {
+                showToast(`Zum Schießen zuerst zielen [${formatKeyCode(kb.aim)} / Rechtsklick]`);
+              } else {
               punchCooldown = weaponDef?.cooldown ?? 0.36;
               punchAnimTimer = 0.28;
 
               const range = weaponDef ? weaponDef.range : 2.35;
-              const isRanged = Boolean(weaponDef?.isRanged);
               const pistolHasSuppressor =
                 equippedWeapon === 'weapon-pistol' &&
                 progressRef.current.pistolSuppressed &&
@@ -2142,11 +2150,13 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               }
 
               if (bestPed) {
+                const hitDirX = isRanged && Math.hypot(_shotDir.x, _shotDir.z) > 0.05 ? _shotDir.x : fX;
+                const hitDirZ = isRanged && Math.hypot(_shotDir.x, _shotDir.z) > 0.05 ? _shotDir.z : fZ;
                 const outcome = applyPlayerAttackHit(
                   bestPed,
                   weaponDef,
-                  fX,
-                  fZ,
+                  hitDirX,
+                  hitDirZ,
                   Math.random(),
                   bestIsHeadshot,
                 );
@@ -2174,7 +2184,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                       : `${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`,
                   );
                 } else if (outcome.knockdownOnly) {
-                  soundEngine.playPunch(true);
+                  if (!isRanged) soundEngine.playPunch(true);
                   showToast(
                     `${bestPed.name} umgeworfen — richtet sich wieder auf (1/${outcome.hitsNeeded})`,
                   );
@@ -2194,8 +2204,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                   equippedWeapon,
                   world.groundHeightAt,
                 );
-                downedShotPed.bleedTimer = Math.max(downedShotPed.bleedTimer ?? 0, 5.5);
-                downedShotPed.bleedPulseTimer = 0.08;
+                downedShotPed.bleedTimer = 0;
                 downedShotPed.bloodied = true;
                 downedShotPed.vx += _shotDir.x * 1.4;
                 downedShotPed.vz += _shotDir.z * 1.4;
@@ -2203,6 +2212,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 soundEngine.playBulletFleshImpact(false);
               } else if (!isRanged) {
                 soundEngine.playPunch(false);
+              }
               }
             }
           }
@@ -2238,6 +2248,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             carriedPed.z = playerZ + sideZ + frontZ;
             carriedPed.rig.root.visible = !isUnderground;
             carriedPed.rig.root.position.set(carriedPed.x, playerY + 1.38, carriedPed.z);
+            carriedPed.rig.root.rotation.order = 'XYZ';
             carriedPed.rig.root.rotation.set(-Math.PI / 2, playerYaw + Math.PI / 2, 0);
             syncCharacterDismemberment(carriedPed.rig, carriedPed.severedLimbs, false);
           }
@@ -2324,25 +2335,6 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           ? getVehicleWheelWorldPositions(van.x, van.z, van.yaw, van.speed, VAN_WHEEL_OFFSETS)
           : null;
 
-        // Emit bloody tire marks when Van wheels carry blood
-        if (vanWheels && Math.abs(van.speed) > 0.35) {
-          const stepDist = Math.abs(van.speed) * dt;
-          for (let wi = 0; wi < 4; wi++) {
-            if (vanPhys.wheelBloodTimer[wi] <= 0) continue;
-            vanPhys.wheelBloodStepDist[wi] += stepDist;
-            if (vanPhys.wheelBloodStepDist[wi] >= 0.48) {
-              vanPhys.wheelBloodStepDist[wi] = 0;
-              const w = vanWheels[wi];
-              world.goreSystem.spawnTireBloodMark(
-                w.worldX,
-                world.groundHeightAt(w.worldX, w.worldZ, false),
-                w.worldZ,
-                van.yaw,
-              );
-            }
-          }
-        }
-
         const applyVehicleToNpc = (
           npc: WorldPedestrian | WorldPatrol,
           vx: number,
@@ -2393,7 +2385,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             return;
           }
 
-          // With Front Bumper Spikes ("Zacken"): high-impact bloody dismemberment & persistent Torso!
+          // With Front Bumper Spikes ("Zacken"): dismemberment & persistent Torso without ground blood / tire blood trail
           if (npc.state !== 'dismembered' && Math.abs(vspeed) >= 1.05) {
             const dx = npc.x - vx;
             const dz = npc.z - vz;
@@ -2417,18 +2409,6 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                   ev.impactSpeed,
                 );
               }
-              world.goreSystem.spawnBloodBurst(
-                npc.x,
-                gY + 0.35,
-                npc.z,
-                ev.flingDirX,
-                ev.flingDirZ,
-                ev.impactSpeed,
-                34,
-              );
-              world.goreSystem.spawnBloodPool(npc.x, gY, npc.z, 1.45);
-              vanPhys.wheelBloodTimer[0] = 4.5;
-              vanPhys.wheelBloodTimer[1] = 4.5;
               vanPhys.chassisVelY += 0.24;
               camShake = Math.max(camShake, 0.24);
               soundEngine.playDismemberment();
@@ -2488,23 +2468,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 ev.wheelSpeed,
               );
             }
-            world.goreSystem.spawnBloodBurst(
-              ev.wheelX,
-              wGroundY + 0.12,
-              ev.wheelZ,
-              ev.flingDirX,
-              ev.flingDirZ,
-              ev.wheelSpeed,
-              28,
-            );
-            world.goreSystem.spawnBloodPool(
-              npc.x,
-              world.groundHeightAt(npc.x, npc.z, false),
-              npc.z,
-              1.35,
-            );
             if (isPlayerVan) {
-              vanPhys.wheelBloodTimer[ev.wheelIndex] = 4.5;
               camShake = Math.max(camShake, 0.22);
             }
             soundEngine.playDismemberment();
@@ -2643,55 +2607,9 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             ped.hitFlash = Math.max(0, ped.hitFlash - dt);
           }
           if (ped.rig.bloodWounds) {
-            ped.rig.bloodWounds.visible = Boolean(ped.bloodied || (ped.bleedTimer ?? 0) > 0);
+            ped.rig.bloodWounds.visible = Boolean(ped.bloodied);
           }
-          if ((ped.bleedTimer ?? 0) > 0 && !isUnderground && !inVanInterior) {
-            ped.bleedTimer = Math.max(0, (ped.bleedTimer ?? 0) - dt);
-            ped.bleedPulseTimer = (ped.bleedPulseTimer ?? 0) - dt;
-            if (
-              ped.bleedPulseTimer <= 0 &&
-              ped.state !== 'done' &&
-              ped.state !== 'carried' &&
-              ped.state !== 'on_table'
-            ) {
-              ped.bleedPulseTimer = 0.14 + Math.random() * 0.08;
-              const isDown =
-                ped.state === 'knocked_out' ||
-                ped.state === 'ragdoll_ko' ||
-                ped.state === 'dismembered';
-              const bleedY = isDown ? ped.y + 0.28 : ped.y + 1.05;
-              const ang = Math.random() * Math.PI * 2;
-              world.goreSystem.spawnBloodBurst(
-                ped.x,
-                bleedY,
-                ped.z,
-                Math.cos(ang),
-                Math.sin(ang),
-                2.8,
-                6,
-                2.1,
-                0.55,
-              );
-              const gY = world.groundHeightAt(ped.x, ped.z, false);
-              if (Math.random() < 0.45) {
-                world.goreSystem.spawnBloodPool(
-                  ped.x + (Math.random() - 0.5) * 0.45,
-                  gY,
-                  ped.z + (Math.random() - 0.5) * 0.45,
-                  isDown ? 1.15 : 0.72,
-                );
-              } else {
-                world.goreSystem.spawnGroundSplatter(
-                  ped.x + (Math.random() - 0.5) * 0.7,
-                  gY,
-                  ped.z + (Math.random() - 0.5) * 0.7,
-                  ang,
-                  0.65 + Math.random() * 0.6,
-                  0.95 + Math.random() * 1.1,
-                );
-              }
-            }
-          }
+          ped.bleedTimer = 0;
           if (ped.vanImpactCooldown > 0) {
             ped.vanImpactCooldown = Math.max(0, ped.vanImpactCooldown - dt);
           }
@@ -2839,7 +2757,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               ped.currentIdx = 1 % ped.waypoints.length;
               ped.hits = 0;
               ped.state = 'walking';
-              ped.organs = generateNpcOrgans();
+              ped.organs = generateNpcOrgans(ped.wealthClass);
               ped.severedLimbs = createInitialSeveredLimbs();
               syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
               ped.rig.root.visible = true;
@@ -2851,7 +2769,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           // Shop workers (gas station clerks & KFZ-Meister) respawn 1 minute after being killed/KO'd
           if (ped.isShopWorker && stepShopWorkerRespawn(ped, dt)) {
             ped.currentIdx = 0;
-            ped.organs = generateNpcOrgans();
+            ped.organs = generateNpcOrgans(ped.wealthClass);
             syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);
@@ -3183,7 +3101,9 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           showToast(
             currentDistrict.id === 'kanalisation'
               ? 'Untergrund entdeckt: Kanalisation & Schwarzmarkt!'
-              : `Stadtteil entdeckt: ${currentDistrict.name}`,
+              : currentDistrict.wealthLabel
+                ? `Stadtteil entdeckt: ${currentDistrict.name} (${currentDistrict.wealthLabel})`
+                : `Stadtteil entdeckt: ${currentDistrict.name}`,
           );
           soundEngine.playPickup();
         }
@@ -3318,10 +3238,13 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 const dPed = Math.hypot(playerX - ped.x, playerZ - ped.z);
                 if (dPed <= 2.4 && dPed < closestDist) {
                   const isTorso = isBodyDismembered(ped.severedLimbs);
+                  const tierLabel = WEALTH_TIER_LABELS[ped.wealthClass];
                   closest = {
                     id: ped.id,
                     type: 'npc_knocked',
-                    title: isTorso ? `${ped.name} (Torso) aufheben` : `${ped.name} aufheben`,
+                    title: isTorso
+                      ? `${ped.name} (${tierLabel} · Torso) aufheben`
+                      : `${ped.name} (${tierLabel}) aufheben`,
                     subtitle: 'Zum Schwarzen Van tragen & Organe entnehmen',
                     district: currentDistrict.id,
                     x: ped.x,
@@ -3471,6 +3394,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                     carriedPed.organs,
                     { ...carriedPed.severedLimbs },
                     carriedPed.rig.style,
+                    carriedPed.wealthClass,
                   );
                   applyNpcStyleToRig(world.tableNpcRig, carriedPed.rig.style);
                   syncCharacterDismemberment(world.tableNpcRig, carriedPed.severedLimbs, false);
@@ -3488,6 +3412,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                     carriedPed.organs,
                     { ...carriedPed.severedLimbs },
                     carriedPed.rig.style,
+                    carriedPed.wealthClass,
                   );
                   markCarriedPedLoaded(carriedPed);
                   carriedPed = null;
@@ -3600,6 +3525,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             carriedPed.staysDown = true;
             carriedPed.state = isTorso ? 'dismembered' : 'knocked_out';
             carriedPed.rig.root.position.set(dropX, 0.25, dropZ);
+            carriedPed.rig.root.rotation.order = 'YXZ';
             carriedPed.rig.root.rotation.set(-Math.PI * 0.48, carriedPed.yaw, 0);
             syncCharacterDismemberment(carriedPed.rig, carriedPed.severedLimbs, !isTorso);
             carriedPed = null;

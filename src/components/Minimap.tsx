@@ -149,10 +149,10 @@ function MapSvg({
         {large && (
           <>
             <text x={ux(-2.8)} y={uy(-16)} textAnchor="middle" fill="#fde047" fontSize="10.5" fontWeight="600">
-              ↑ Stadtmitte
+              ↑ Downtown
             </text>
             <text x={ux(2.8)} y={uy(-16)} textAnchor="middle" fill="#67e8f9" fontSize="10.5" fontWeight="600">
-              ↑ Osthafen
+              ↑ East Harbor
             </text>
             <text x={ux(-6.5)} y={uy(-70.5)} textAnchor="middle" fill="#4ade80" fontSize="10.5" fontWeight="700">
               Dr. Kroll · Organ-Ankauf
@@ -313,8 +313,32 @@ function MapSvg({
         fillOpacity={0.85}
       />
 
+      {/* Harbor Crane & Sailboat on East Pier */}
+      <g transform={`translate(${toMapX(128, W)}, ${toMapY(12, H)})`}>
+        <rect
+          x={large ? -3.5 : -1.2}
+          y={large ? -3.5 : -1.2}
+          width={large ? 7 : 2.4}
+          height={large ? 7 : 2.4}
+          fill="#f97316"
+          stroke="#431407"
+          strokeWidth={large ? 1 : 0.4}
+        />
+        {large && (
+          <line x1={0} y1={0} x2={0} y2={14} stroke="#fb923c" strokeWidth={2.2} strokeLinecap="round" />
+        )}
+      </g>
+      <g transform={`translate(${toMapX(140, W)}, ${toMapY(24, H)})`}>
+        <polygon
+          points={large ? '0,-8 4.5,6 -4.5,6' : '0,-3 1.8,2.2 -1.8,2.2'}
+          fill="#f8fafc"
+          stroke="#0369a1"
+          strokeWidth={large ? 1.2 : 0.5}
+        />
+      </g>
+
       {/* Landmarks */}
-      {/* Motel (North) */}
+      {/* Motel (Northwood) */}
       <g transform={`translate(${toMapX(12, W)}, ${toMapY(-112, H)})`}>
         <rect
           x={large ? -18 : -5.5}
@@ -331,7 +355,7 @@ function MapSvg({
         </text>
       </g>
 
-      {/* Water Tower (NW) */}
+      {/* Water Tower (Northwood NW) */}
       <g transform={`translate(${toMapX(-70, W)}, ${toMapY(-110, H)})`}>
         <circle r={large ? 7 : 2.2} fill="#64748b" stroke="#e2e8f0" strokeWidth={large ? 1.4 : 0.6} />
         {large && (
@@ -341,7 +365,7 @@ function MapSvg({
         )}
       </g>
 
-      {/* Polizei (Center) */}
+      {/* Polizei (Downtown) */}
       <g transform={`translate(${toMapX(-10, W)}, ${toMapY(-14.2, H)})`}>
         <rect
           x={large ? -18 : -4.4}
@@ -358,7 +382,7 @@ function MapSvg({
         </text>
       </g>
 
-      {/* Rathaus (Center) */}
+      {/* Rathaus (Downtown) */}
       <g transform={`translate(${toMapX(16.5, W)}, ${toMapY(-14.2, H)})`}>
         <rect
           x={large ? -19 : -4.6}
@@ -375,60 +399,61 @@ function MapSvg({
         </text>
       </g>
 
-      {/* Klinik (West) */}
+      {/* Krankenhaus (Westside) */}
       <g transform={`translate(${toMapX(-82, W)}, ${toMapY(-14.4, H)})`}>
         <rect
-          x={large ? -9 : -3}
-          y={large ? -9 : -3}
-          width={large ? 18 : 6}
-          height={large ? 18 : 6}
+          x={large ? -10 : -3}
+          y={large ? -10 : -3}
+          width={large ? 20 : 6}
+          height={large ? 20 : 6}
           rx={2}
           fill="#f8fafc"
           stroke="#dc2626"
-          strokeWidth={large ? 1.5 : 0.7}
+          strokeWidth={large ? 1.6 : 0.7}
         />
-        <text y={large ? 4 : 1.7} textAnchor="middle" fill="#dc2626" fontSize={large ? 12 : 4.6} fontWeight="900">
+        <text y={large ? 4.5 : 1.7} textAnchor="middle" fill="#dc2626" fontSize={large ? 13 : 4.6} fontWeight="900">
           +
         </text>
+        {large && (
+          <text y={19} textAnchor="middle" fill="#fecaca" fontSize="8" fontWeight="700">
+            Krankenhaus
+          </text>
+        )}
       </g>
 
-      {/* Two Enlarged Tankstellen (West & South Peninsula) */}
+      {/* Three Gas Stations (Northwood, Westside & Southbridge) */}
       {[
-        { x: -76, z: 10.4, label: 'West-Tanke' },
-        { x: -24, z: 83.75, label: 'Süd-Tanke' },
+        { x: 16.8, z: -79.0, label: 'Tanke' },
+        { x: -76, z: 10.4, label: 'Tanke' },
+        { x: -24, z: 83.75, label: 'Tanke' },
       ].map((t, i) => (
         <g key={i} transform={`translate(${toMapX(t.x, W)}, ${toMapY(t.z, H)})`}>
           <rect
             x={large ? -11 : -3.4}
-            y={large ? -9 : -3.0}
+            y={large ? -8 : -2.8}
             width={large ? 22 : 6.8}
-            height={large ? 18 : 6.0}
+            height={large ? 16 : 5.6}
             rx={2}
             fill="#b91c1c"
             stroke="#fecaca"
             strokeWidth={large ? 1.5 : 0.7}
           />
-          <text y={large ? 3.5 : 1.5} textAnchor="middle" fill="#ffffff" fontSize={large ? 9.5 : 4} fontWeight="800">
-            T
+          <text y={large ? 3.2 : 1.5} textAnchor="middle" fill="#ffffff" fontSize={large ? 8.5 : 3.8} fontWeight="800">
+            {large ? 'TANKE' : 'T'}
           </text>
-          {large && (
-            <text y={-12} textAnchor="middle" fill="#fca5a5" fontSize="8.5" fontWeight="700">
-              {t.label}
-            </text>
-          )}
         </g>
       ))}
 
-      {/* Two Cafés (Center & South Peninsula) */}
+      {/* Two Cafés (Downtown & Southbridge) */}
       {[
         { x: -11, z: 10.2, label: 'Café' },
         { x: 14, z: 84.2, label: 'Café' },
       ].map((c, i) => (
         <g key={i} transform={`translate(${toMapX(c.x, W)}, ${toMapY(c.z, H)})`}>
           <rect
-            x={large ? -10 : -3}
+            x={large ? -12 : -3}
             y={large ? -7 : -2.4}
-            width={large ? 20 : 6}
+            width={large ? 24 : 6}
             height={large ? 14 : 4.8}
             rx={2}
             fill="#92400e"
@@ -441,82 +466,112 @@ function MapSvg({
         </g>
       ))}
 
-      {/* Boutique (Center) */}
+      {/* Klamottenladen (Downtown) */}
       <g transform={`translate(${toMapX(16, W)}, ${toMapY(10.2, H)})`}>
         <rect
-          x={large ? -10 : -3}
+          x={large ? -22 : -3.2}
           y={large ? -7 : -2.4}
-          width={large ? 20 : 6}
+          width={large ? 44 : 6.4}
           height={large ? 14 : 4.8}
           rx={2}
-          fill="#831843"
-          stroke="#f9a8d4"
+          fill="#6b21a8"
+          stroke="#e9d5ff"
           strokeWidth={large ? 1.3 : 0.6}
         />
-        <text y={large ? 3.5 : 1.5} textAnchor="middle" fill="#fdf2f8" fontSize={large ? 7.5 : 3.5} fontWeight="800">
-          {large ? 'SHOP' : 'B'}
+        <text y={large ? 3.2 : 1.5} textAnchor="middle" fill="#faf5ff" fontSize={large ? 7.2 : 3.5} fontWeight="800">
+          {large ? 'KLAMOTTEN' : 'K'}
         </text>
       </g>
 
-      {/* Werkstatt Ost & Fisch Laden */}
+      {/* East Harbor: Autowerkstatt, Fischladen & Schwarzmarkt-Eingang */}
       <g transform={`translate(${toMapX(102, W)}, ${toMapY(-39.25, H)})`}>
         <rect
-          x={large ? -21 : -4.4}
+          x={large ? -26 : -4.4}
           y={large ? -7 : -2.4}
-          width={large ? 42 : 8.8}
+          width={large ? 52 : 8.8}
           height={large ? 14 : 4.8}
           rx={2}
           fill="#27272a"
           stroke="#f97316"
           strokeWidth={large ? 1.4 : 0.6}
         />
-        <text y={large ? 2.8 : 1.5} textAnchor="middle" fill="#fdba74" fontSize={large ? 7 : 3.6} fontWeight="800">
-          {large ? 'WERKSTATT' : 'W'}
+        <text y={large ? 2.8 : 1.5} textAnchor="middle" fill="#fdba74" fontSize={large ? 6.8 : 3.6} fontWeight="800">
+          {large ? 'AUTOWERKSTATT' : 'W'}
         </text>
       </g>
 
       <g transform={`translate(${toMapX(102, W)}, ${toMapY(10.75, H)})`}>
         <rect
-          x={large ? -16 : -4.4}
+          x={large ? -21 : -4.4}
           y={large ? -7 : -2.4}
-          width={large ? 32 : 8.8}
+          width={large ? 42 : 8.8}
           height={large ? 14 : 4.8}
           rx={2}
           fill="#0c4a6e"
           stroke="#38bdf8"
           strokeWidth={large ? 1.4 : 0.6}
         />
-        <text y={large ? 3 : 1.5} textAnchor="middle" fill="#e0f2fe" fontSize={large ? 8 : 3.6} fontWeight="800">
-          {large ? 'FISCH' : 'F'}
+        <text y={large ? 3 : 1.5} textAnchor="middle" fill="#e0f2fe" fontSize={large ? 7.4 : 3.6} fontWeight="800">
+          {large ? 'FISCHLADEN' : 'F'}
         </text>
       </g>
 
-      {/* Harbor Open Elevator Container */}
+      {/* Schwarzmarkt-Eingang (Open Elevator Container in East Harbor) */}
       <g transform={`translate(${toMapX(104, W)}, ${toMapY(54, H)})`}>
         <rect
-          x={large ? -14 : -4.4}
+          x={large ? -26 : -4.6}
           y={large ? -7 : -2.4}
-          width={large ? 28 : 8.8}
+          width={large ? 52 : 9.2}
           height={large ? 14 : 4.8}
           rx={2}
-          fill="#334139"
-          stroke="#eab308"
+          fill="#052e16"
+          stroke="#4ade80"
           strokeWidth={large ? 1.6 : 0.7}
         />
-        <text y={large ? 3.2 : 1.5} textAnchor="middle" fill="#fef08a" fontSize={large ? 7.4 : 3.6} fontWeight="800">
-          {large ? 'CONTAINER' : 'C'}
+        <text y={large ? 3 : 1.5} textAnchor="middle" fill="#bbf7d0" fontSize={large ? 6.8 : 3.4} fontWeight="800">
+          {large ? 'SCHWARZMARKT' : 'S'}
         </text>
         {large && (
-          <text y={-12} textAnchor="middle" fill="#fde047" fontSize="8" fontWeight="700">
-            Offener Container (Aufzug)
+          <text y={16} textAnchor="middle" fill="#86efac" fontSize="7.6" fontWeight="700">
+            Eingang (Aufzug)
           </text>
         )}
       </g>
 
       {large && (
-        <text x={toMapX(16, W)} y={toMapY(57, H)} textAnchor="middle" fill="#cffafe" fontSize="9.5" fontWeight="700">
-          OAK RIVER
-        </text>
+        <>
+          <text x={toMapX(16, W)} y={toMapY(57, H)} textAnchor="middle" fill="#cffafe" fontSize="9.5" fontWeight="700">
+            OAK RIVER
+          </text>
+          {[
+            { name: 'Northwood', tier: 'Arm', x: -34, z: -80, border: '#a8a29e', tierCol: '#d6d3d1' },
+            { name: 'Westside', tier: 'Mittel', x: -82, z: -40, border: '#38bdf8', tierCol: '#7dd3fc' },
+            { name: 'Downtown', tier: 'Reich', x: 3, z: -2, border: '#fbbf24', tierCol: '#fcd34d' },
+            { name: 'East Harbor', tier: 'Mittel', x: 102, z: -14, border: '#38bdf8', tierCol: '#7dd3fc' },
+            { name: 'Southbridge', tier: 'Reich', x: -5, z: 108, border: '#fbbf24', tierCol: '#fcd34d' },
+          ].map((d) => (
+            <g key={d.name} transform={`translate(${toMapX(d.x, W)}, ${toMapY(d.z, H)})`}>
+              <rect
+                x={-38}
+                y={-15}
+                width={76}
+                height={27}
+                rx={4}
+                fill="#09090b"
+                fillOpacity={0.85}
+                stroke={d.border}
+                strokeOpacity={0.75}
+                strokeWidth={1.1}
+              />
+              <text y={-2} textAnchor="middle" fill="#f8fafc" fontSize="9.5" fontWeight="800">
+                {d.name}
+              </text>
+              <text y={8.5} textAnchor="middle" fill={d.tierCol} fontSize="8" fontWeight="700">
+                ({d.tier})
+              </text>
+            </g>
+          ))}
+        </>
       )}
 
       {/* Sewer Entrances */}
@@ -624,7 +679,7 @@ export function LargeMapModal({ onClose, ...props }: LargeMapModalProps) {
             <p className="text-xs text-neutral-400 mt-0.5">
               {props.isUnderground
                 ? 'Organ-Ankauf, Waffenhändler, Organ-Kühllager & Hafen-Ausfahrt'
-                : 'Fluss mit 5 Brücken, Verbindung Süd-Halbinsel–Osthafen, Motel im Norden, Polizei & Rathaus'}
+                : 'Northwood (Arm), Westside (Mittel), Downtown (Reich), East Harbor (Mittel) & Southbridge (Reich)'}
             </p>
           </div>
           <button
@@ -667,16 +722,28 @@ export function LargeMapModal({ onClose, ...props }: LargeMapModalProps) {
                   Polizei / Rathaus
                 </span>
                 <span className="flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-slate-50 border border-red-600" />
+                  Krankenhaus
+                </span>
+                <span className="flex items-center gap-1.5">
                   <span className="inline-block h-2.5 w-3.5 rounded-sm bg-red-700 border border-red-200" />
                   Tankstelle
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-sky-900 border border-sky-400" />
-                  Fisch Laden
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-purple-800 border border-purple-200" />
+                  Klamotten / Café / Motel
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-emerald-950 border border-yellow-400" />
-                  Container-Aufzug
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-zinc-800 border border-orange-500" />
+                  Autowerkstatt
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-sky-900 border border-sky-400" />
+                  Fischladen
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-emerald-950 border border-green-400" />
+                  Schwarzmarkt-Eingang
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="inline-block h-2.5 w-3.5 rounded-sm bg-neutral-900 border border-amber-400" />

@@ -17,7 +17,7 @@ export const BUSINESS_PROPERTIES: Record<string, UndergroundProperty> = {
   },
   prop_cold: {
     id: 'prop_cold',
-    name: 'Altes Kühlhaus (Osthafen)',
+    name: 'Altes Kühlhaus (East Harbor)',
     type: 'cold_storage',
     district: 'hafenviertel',
     price: 480,
@@ -31,7 +31,7 @@ export const BUSINESS_PROPERTIES: Record<string, UndergroundProperty> = {
   },
   prop_clinic: {
     id: 'prop_clinic',
-    name: 'Untergrund-Klinik (Süd-Sektor)',
+    name: 'Untergrund-Klinik (Southbridge)',
     type: 'clinic',
     district: 'rustmill',
     price: 850,

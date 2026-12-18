@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import {
   applyNpcShoulderBump,
   applyPlayerAttackHit,
@@ -7,7 +8,9 @@ import {
   applyVanCollisionRagdoll,
   canAimWeapon,
   canAttachSuppressor,
+  canFireWeapon,
   canPlaceNpcInVan,
+  computeGunshotBloodProfile,
   craftPistolWithSuppressor,
   createRagdollState,
   createTorsoOnlySeveredLimbs,
@@ -29,14 +32,22 @@ import {
   type PedCombatTarget,
 } from './combatPhysics';
 import {
+  DISTRICTS,
   generateNpcOrgans,
+  getAllowedCitizenWealthForDistrict,
   getDistrictAt,
+  getDistrictWealthClass,
+  getOrganQualityMeta,
   getPreviousRequiredWeapon,
+  OAKBRIDGE_CITIZEN_DEFS,
   ORGAN_TYPES,
+  resolveCitizenWealthClassForDistrict,
   SEWER_ENTRANCES,
+  WEALTH_TIER_LABELS,
   WEAPON_PROGRESSION,
   WEAPON_SHOP_ITEMS,
 } from './worldData';
+import { getAllOakbridgeBuildingFootprints } from './worldLayout';
 
 function makePed(x = 0, z = 0): PedCombatTarget {
   return {
@@ -177,36 +188,117 @@ test('aim mode is enabled only for firearms on foot when not carrying or inside 
   assert.equal(supportsAutoAim('weapon-revolver'), false);
   assert.equal(supportsAutoAim('weapon-bat'), false);
   assert.equal(supportsAutoAim(null), false);
+
+  assert.equal(canFireWeapon(null, false), true);
+  assert.equal(canFireWeapon('weapon-bat', false), true);
+  assert.equal(canFireWeapon('weapon-pistol', false), false);
+  assert.equal(canFireWeapon('weapon-revolver', false), false);
+  assert.equal(canFireWeapon('weapon-pistol', true), true);
+  assert.equal(canFireWeapon('weapon-revolver', true), true);
 });
 
-test('revolver and pistol require two shots on body hits and one shot on headshots', () => {
+test('revolver and pistol require two shots on body hits and one shot on headshots; only pistol applies ~1m knockback', () => {
   const revolver = WEAPON_SHOP_ITEMS.find((w) => w.id === 'weapon-revolver');
   const pistol = WEAPON_SHOP_ITEMS.find((w) => w.id === 'weapon-pistol');
   assert.ok(revolver && pistol);
   assert.equal(revolver.hitsToKnockout, 2);
   assert.equal(pistol.hitsToKnockout, 2);
 
+  // Revolver body shot 1 staggers while standing; shot 2 KOs
+  const revPed = makePed(0, 0);
+  const revShot1 = applyPlayerAttackHit(revPed, revolver, 0, 1, 0.5, false);
+  assert.equal(revShot1.knockedOut, false);
+  assert.equal(revShot1.knockdownOnly, false);
+  assert.equal(revShot1.hits, 1);
+  assert.equal(revPed.state, 'walking');
+
+  const revShot2 = applyPlayerAttackHit(revPed, revolver, 0, 1, 0.5, false);
+  assert.equal(revShot2.knockedOut, true);
+  assert.equal(revShot2.hits, 2);
+  assert.equal(revPed.state, 'ragdoll_ko');
+
+  // Pistol body shot 1 triggers ~1m recoverable knockback; shot 2 KOs
+  const pisPed = makePed(0, 0);
+  const pisShot1 = applyPlayerAttackHit(pisPed, pistol, 0, 1, 0.5, false);
+  assert.equal(pisShot1.knockedOut, false);
+  assert.equal(pisShot1.knockdownOnly, true);
+  assert.equal(pisShot1.hits, 1);
+  assert.equal(pisPed.state, 'ragdoll_recover');
+
+  const pisShot2 = applyPlayerAttackHit(pisPed, pistol, 0, 1, 0.5, false);
+  assert.equal(pisShot2.knockedOut, true);
+  assert.equal(pisShot2.hits, 2);
+  assert.equal(pisPed.state, 'ragdoll_ko');
+
+  // Headshot: 1 shot to KO for both
   for (const gun of [revolver, pistol]) {
-    // Body hits: 2 shots to KO
-    const bodyPed = makePed(0, 0);
-    const shot1 = applyPlayerAttackHit(bodyPed, gun, 0, 1, 0.5, false);
-    assert.equal(shot1.knockedOut, false);
-    assert.equal(shot1.headshot, false);
-    assert.equal(shot1.hits, 1);
-    assert.equal(bodyPed.state, 'walking');
-
-    const shot2 = applyPlayerAttackHit(bodyPed, gun, 0, 1, 0.5, false);
-    assert.equal(shot2.knockedOut, true);
-    assert.equal(shot2.hits, 2);
-    assert.equal(bodyPed.state, 'ragdoll_ko');
-
-    // Headshot: 1 shot to KO
     const headPed = makePed(0, 0);
     const headHit = applyPlayerAttackHit(headPed, gun, 0, 1, 0.5, true);
     assert.equal(headHit.knockedOut, true);
     assert.equal(headHit.headshot, true);
     assert.equal(headPed.state, 'ragdoll_ko');
   }
+});
+
+test('pistol knockback throws NPC ~2m backward with shot side facing UP across all angles', () => {
+  const pistol = WEAPON_SHOP_ITEMS.find((w) => w.id === 'weapon-pistol')!;
+  const noWall = () => false;
+
+  const cases = [
+    { yaw: 0, dirX: 0, dirZ: -1, label: 'front shot (yaw=0)' },
+    { yaw: 0, dirX: 0, dirZ: 1, label: 'back shot (yaw=0)' },
+    { yaw: Math.PI / 2, dirX: 0, dirZ: -1, label: 'side shot (yaw=PI/2)' },
+    { yaw: Math.PI, dirX: 1, dirZ: 0, label: 'side shot (yaw=PI)' },
+    { yaw: 0.9, dirX: 0.6, dirZ: -0.8, label: 'diagonal shot (yaw=0.9)' },
+  ];
+
+  for (const c of cases) {
+    const ped = makePed(0, 0);
+    ped.yaw = c.yaw;
+    applyPlayerAttackHit(ped, pistol, c.dirX, c.dirZ, 0.5, true);
+
+    for (let i = 0; i < 150; i++) {
+      stepRagdollPhysics(ped, 1 / 60, 0, noWall);
+      if (ped.state === 'knocked_out') break;
+    }
+    assert.equal(ped.state, 'knocked_out', `${c.label} should settle into knocked_out`);
+
+    const dist = Math.hypot(ped.x, ped.z);
+    assert.ok(dist >= 1.7 && dist <= 2.35, `${c.label} knockback distance should be ~2m, got ${dist.toFixed(3)}m`);
+
+    // Verify in 3D YXZ Euler space that the hit side (-shotDir) points UP (+Y)
+    // and the head (+Y_local) falls away in +shotDir.
+    const dLen = Math.hypot(c.dirX, c.dirZ);
+    const nx = c.dirX / dLen;
+    const nz = c.dirZ / dLen;
+    const sinInit = Math.sin(c.yaw);
+    const cosInit = Math.cos(c.yaw);
+    // Hit side in initial NPC local frame: world (-nx, 0, -nz)
+    const hitLocalZ = -nx * sinInit - nz * cosInit;
+    const hitLocalX = -nx * cosInit + nz * sinInit;
+
+    const euler = new THREE.Euler(ped.rotX, ped.yaw, ped.rotZ, 'YXZ');
+    const hitSideWorld = new THREE.Vector3(hitLocalX, 0, hitLocalZ).applyEuler(euler);
+    const headWorld = new THREE.Vector3(0, 1, 0).applyEuler(euler);
+
+    assert.ok(hitSideWorld.y > 0.98, `${c.label}: shot side must face UP (y=${hitSideWorld.y.toFixed(3)})`);
+    assert.ok(
+      headWorld.x * nx + headWorld.z * nz > 0.98,
+      `${c.label}: head must fall away along shot direction`,
+    );
+  }
+});
+
+test('gunshot blood profile is restrained with no prolonged bleeding', () => {
+  const normal = computeGunshotBloodProfile(false, false, 'weapon-pistol');
+  const ko = computeGunshotBloodProfile(false, true, 'weapon-pistol');
+  const head = computeGunshotBloodProfile(true, true, 'weapon-pistol');
+  assert.ok(normal.droplets <= 8);
+  assert.ok(ko.droplets <= 10);
+  assert.ok(head.droplets <= 12);
+  assert.equal(normal.bleedDurationSec, 0);
+  assert.equal(ko.bleedDurationSec, 0);
+  assert.equal(head.bleedDurationSec, 0);
 });
 
 test('findAutoAimHeadTarget locks onto visible standing NPC head and ignores KO or off-cone targets', () => {
@@ -362,6 +454,7 @@ test('spiked Van impact dismembers all limbs, leaves persistent torso, and limbs
   assert.equal(ev.newlySevered.length, 5);
   assert.equal(ped.state, 'dismembered');
   assert.equal(ped.staysDown, true);
+  assert.equal(ped.bloodied, false);
   assert.equal(isBodyDismembered(ped.severedLimbs), true);
   assert.deepEqual(ped.severedLimbs, createTorsoOnlySeveredLimbs());
 });
@@ -514,5 +607,141 @@ test('Van allows loading onto empty Liege or up to 5 Fleischerhaken when Liege i
   assert.equal(canPlaceNpcInVan(true, true, 4), true);
   assert.equal(canPlaceNpcInVan(true, true, 5), false);
 });
+
+test('Oakbridge districts are renamed to match map photo with Arm/Mittel/Reich wealth tiers', () => {
+  const byId = new Map(DISTRICTS.map((d) => [d.id, d]));
+
+  assert.equal(byId.get('pinehurst')?.name, 'Northwood');
+  assert.equal(byId.get('pinehurst')?.wealthTier, 'poor');
+  assert.equal(byId.get('pinehurst')?.wealthLabel, 'Arm');
+
+  assert.equal(byId.get('maple_heights')?.name, 'Westside');
+  assert.equal(byId.get('maple_heights')?.wealthTier, 'middle');
+  assert.equal(byId.get('maple_heights')?.wealthLabel, 'Mittel');
+
+  assert.equal(byId.get('marktplatz')?.name, 'Downtown');
+  assert.equal(byId.get('marktplatz')?.wealthTier, 'rich');
+  assert.equal(byId.get('marktplatz')?.wealthLabel, 'Reich');
+
+  assert.equal(byId.get('hafenviertel')?.name, 'East Harbor');
+  assert.equal(byId.get('hafenviertel')?.wealthTier, 'middle');
+  assert.equal(byId.get('hafenviertel')?.wealthLabel, 'Mittel');
+
+  assert.equal(byId.get('rustmill')?.name, 'Southbridge');
+  assert.equal(byId.get('rustmill')?.wealthTier, 'rich');
+  assert.equal(byId.get('rustmill')?.wealthLabel, 'Reich');
+
+  assert.equal(WEALTH_TIER_LABELS.poor, 'Arm');
+  assert.equal(WEALTH_TIER_LABELS.middle, 'Mittel');
+  assert.equal(WEALTH_TIER_LABELS.rich, 'Reich');
+});
+
+test('districts spawn mainly citizens of their wealth tier (Arm/Mittel/Reich) with valid waypoints', () => {
+  assert.equal(getDistrictWealthClass('pinehurst'), 'poor');
+  assert.equal(getDistrictWealthClass('maple_heights'), 'middle');
+  assert.equal(getDistrictWealthClass('hafenviertel'), 'middle');
+  assert.equal(getDistrictWealthClass('marktplatz'), 'rich');
+  assert.equal(getDistrictWealthClass('rustmill'), 'rich');
+
+  assert.equal(getAllowedCitizenWealthForDistrict('pinehurst')[0], 'poor');
+  assert.equal(getAllowedCitizenWealthForDistrict('maple_heights')[0], 'middle');
+  assert.equal(getAllowedCitizenWealthForDistrict('marktplatz')[0], 'rich');
+
+  assert.equal(resolveCitizenWealthClassForDistrict('pinehurst', 'rich'), 'poor');
+  assert.equal(resolveCitizenWealthClassForDistrict('pinehurst', 'poor'), 'poor');
+  assert.equal(resolveCitizenWealthClassForDistrict('marktplatz', 'poor'), 'rich');
+
+  const countsByDistrict = new Map<string, { total: number; matching: number }>();
+  for (const citizen of OAKBRIDGE_CITIZEN_DEFS) {
+    assert.ok(citizen.waypoints.length >= 2, `${citizen.id} needs waypoints`);
+    const tier = getDistrictWealthClass(citizen.district);
+    const allowed = getAllowedCitizenWealthForDistrict(citizen.district);
+    assert.ok(
+      allowed.includes(citizen.wealthClass),
+      `Citizen ${citizen.id} wealth ${citizen.wealthClass} not allowed in ${citizen.district}`,
+    );
+
+    const entry = countsByDistrict.get(citizen.district) ?? { total: 0, matching: 0 };
+    entry.total += 1;
+    if (citizen.wealthClass === tier) entry.matching += 1;
+    countsByDistrict.set(citizen.district, entry);
+
+    for (const [wx, wz] of citizen.waypoints) {
+      const wpDistrict = getDistrictAt(wx, wz, false);
+      assert.equal(
+        wpDistrict.id,
+        citizen.district,
+        `Waypoint (${wx}, ${wz}) of ${citizen.id} escaped into ${wpDistrict.id}`,
+      );
+    }
+  }
+
+  for (const districtId of ['pinehurst', 'maple_heights', 'hafenviertel', 'marktplatz', 'rustmill']) {
+    const stat = countsByDistrict.get(districtId);
+    assert.ok(stat && stat.total >= 4, `Expected >=4 citizens in ${districtId}`);
+    assert.ok(
+      stat.matching / stat.total >= 0.7,
+      `Expected >=70% majority wealth in ${districtId}, got ${stat.matching}/${stat.total}`,
+    );
+  }
+});
+
+test('organ quality and black-market value scale with donor wealth (Arm < Mittel < Reich)', () => {
+  for (let i = 0; i < 8; i++) {
+    const poorOrgans = generateNpcOrgans('poor');
+    const middleOrgans = generateNpcOrgans('middle');
+    const richOrgans = generateNpcOrgans('rich');
+
+    assert.equal(poorOrgans.length, 3);
+    assert.equal(middleOrgans.length, 3);
+    assert.equal(richOrgans.length, 3);
+
+    assert.ok(poorOrgans.every((o) => o.value >= 10 && o.value <= 40 && o.quality === 'low' && o.qualityLabel === 'Schlecht' && (o.qualityPercent ?? 0) >= 28 && (o.qualityPercent ?? 0) <= 48));
+    assert.ok(middleOrgans.every((o) => o.value >= 10 && o.value <= 70 && o.quality === 'medium' && o.qualityLabel === 'Mittel' && (o.qualityPercent ?? 0) >= 58 && (o.qualityPercent ?? 0) <= 76));
+    assert.ok(richOrgans.every((o) => o.value >= 10 && o.value <= 100 && o.quality === 'high' && o.qualityLabel === 'Hoch' && (o.qualityPercent ?? 0) >= 84 && (o.qualityPercent ?? 0) <= 99));
+  }
+
+  // Legacy organ items without explicit quality fields infer quality from value ratio
+  const legacyPoor = getOrganQualityMeta({ uid: 'l1', typeId: 'herz', name: 'Herz', value: 40 });
+  const legacyMiddle = getOrganQualityMeta({ uid: 'l2', typeId: 'herz', name: 'Herz', value: 70 });
+  const legacyRich = getOrganQualityMeta({ uid: 'l3', typeId: 'herz', name: 'Herz', value: 100 });
+  assert.equal(legacyPoor.qualityLabel, 'Schlecht');
+  assert.equal(legacyMiddle.qualityLabel, 'Mittel');
+  assert.equal(legacyRich.qualityLabel, 'Hoch');
+});
+
+test('all requested Oakbridge landmarks exist in the correct districts', () => {
+  const footprints = getAllOakbridgeBuildingFootprints();
+  const byLabel = new Map(footprints.map((f) => [f.label, f]));
+
+  const expected: Array<[string, string]> = [
+    ['Motel Oakbridge', 'pinehurst'],
+    ['Northwood Tankstelle', 'pinehurst'],
+    ['Krankenhaus (Oakbridge Klinik)', 'maple_heights'],
+    ['Westside Tankstelle', 'maple_heights'],
+    ['Polizei-Station', 'marktplatz'],
+    ['Rathaus', 'marktplatz'],
+    ['Café Oakbridge', 'marktplatz'],
+    ['Klamottenladen', 'marktplatz'],
+    ['Southbridge Tankstelle', 'rustmill'],
+    ['Café Am Fluss', 'rustmill'],
+    ['Fischladen', 'hafenviertel'],
+    ['Autowerkstatt (Werkstatt Ost)', 'hafenviertel'],
+    ['Schwarzmarkt-Eingang Nord', 'hafenviertel'],
+  ];
+
+  for (const [label, expectedDistrict] of expected) {
+    const rect = byLabel.get(label);
+    assert.ok(rect, `Missing landmark footprint: ${label}`);
+    const cx = (rect.minX + rect.maxX) / 2;
+    const cz = (rect.minZ + rect.maxZ) / 2;
+    assert.equal(
+      getDistrictAt(cx, cz, false).id,
+      expectedDistrict,
+      `Landmark ${label} (${cx}, ${cz}) is in wrong district`,
+    );
+  }
+});
+
 
 

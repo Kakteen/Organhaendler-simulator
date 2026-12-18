@@ -7,7 +7,7 @@ import {
 
 import type { LimbId, RagdollLimbAngles, SeveredLimbMap } from './combatPhysics';
 
-import { CharacterCustomization } from '../types/game';
+import { CharacterCustomization, WealthTier } from '../types/game';
 
 export interface CharacterRig {
   root: THREE.Group;
@@ -256,7 +256,10 @@ export interface NpcStyle {
   hatHex?: string;
   hasStache?: boolean;
   hasGlasses?: boolean;
+  hasTie?: boolean;
+  tieHex?: string;
   isPolice?: boolean;
+  wealthClass?: WealthTier;
 }
 
 /**
@@ -695,20 +698,23 @@ export function buildAgent47(anisotropy: number): CharacterRig {
 
 export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
   const root = new THREE.Group();
+  root.rotation.order = 'YXZ';
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
+  const clothRoughness =
+    style.wealthClass === 'rich' ? 0.54 : style.wealthClass === 'poor' ? 0.94 : 0.74;
   const skinMat = new THREE.MeshStandardMaterial({
     color: style.skinHex,
     roughness: 0.65,
   });
   const shirtMat = new THREE.MeshStandardMaterial({
     color: style.shirtHex,
-    roughness: 0.72,
+    roughness: clothRoughness,
   });
   const pantsMat = new THREE.MeshStandardMaterial({
     color: style.pantsHex,
-    roughness: 0.78,
+    roughness: Math.min(0.96, clothRoughness + 0.04),
   });
   const shoeMat = new THREE.MeshStandardMaterial({
     color: 0x1c1917,
@@ -821,6 +827,20 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
     );
     badge.position.set(0.14, 1.18, 0.158);
     bodyPivot.add(badge);
+  }
+
+  if (style.hasTie) {
+    const collarMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+    const tieMat = new THREE.MeshStandardMaterial({
+      color: style.tieHex ?? '#b91c1c',
+      roughness: 0.35,
+      metalness: 0.12,
+    });
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.06), collarMat);
+    collar.position.set(0, 1.32, 0.145);
+    const tie = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.34, 0.035), tieMat);
+    tie.position.set(0, 1.13, 0.158);
+    bodyPivot.add(collar, tie);
   }
 
   const head = new THREE.Group();

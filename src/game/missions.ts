@@ -40,7 +40,7 @@ export const STATIC_CONTRACTS: ContractMission[] = [
   {
     id: 'contract_04',
     title: 'Großauftrag: Leber & Magen Paket',
-    client: 'Syndikat Rustmill',
+    client: 'Syndikat Southbridge',
     description: 'Lieferung einer Leber für ein geheimes Labor im Industriegebiet. Erfordert Vorbereitung.',
     targetDistrict: 'rustmill',
     rewardCash: 320,

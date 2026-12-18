@@ -9,10 +9,14 @@ export type DistrictId =
   | 'waldstueck'
   | 'kanalisation';
 
+export type WealthTier = 'poor' | 'middle' | 'rich';
+
 export interface DistrictInfo {
   id: DistrictId;
   name: string;
   subtitle: string;
+  wealthTier?: WealthTier;
+  wealthLabel?: 'Arm' | 'Mittel' | 'Reich';
   accentColor: string;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
@@ -42,11 +46,17 @@ export type KeyAction =
 
 export type KeyBindings = Record<KeyAction, string>;
 
+export type OrganQuality = 'low' | 'medium' | 'high';
+
 export interface OrganItem {
   uid: string;
   typeId: string;
   name: string;
   value: number;
+  quality?: OrganQuality;
+  qualityPercent?: number;
+  qualityLabel?: 'Schlecht' | 'Mittel' | 'Hoch';
+  donorWealth?: WealthTier;
 }
 
 export interface VanNpcStyle {
@@ -58,7 +68,10 @@ export interface VanNpcStyle {
   hatHex?: string;
   hasStache?: boolean;
   hasGlasses?: boolean;
+  hasTie?: boolean;
+  tieHex?: string;
   isPolice?: boolean;
+  wealthClass?: WealthTier;
 }
 
 export interface VanBodyEntry {
@@ -67,6 +80,7 @@ export interface VanBodyEntry {
   organs: OrganItem[];
   severedLimbs: Record<'head' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg', boolean>;
   style?: VanNpcStyle;
+  wealthClass?: WealthTier;
 }
 
 export interface WeaponItem {

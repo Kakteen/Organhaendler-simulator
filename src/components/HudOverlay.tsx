@@ -52,8 +52,10 @@ import {
   AUTO_SHOP_UPGRADES,
   DEFAULT_KEY_BINDINGS,
   formatKeyCode,
+  getOrganQualityMeta,
   getPreviousRequiredWeapon,
   KEY_ACTION_LABELS,
+  WEALTH_TIER_LABELS,
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
 import { detectMobileOrTablet, type GraphicsQualityChoice } from '../game/graphicsQuality';
@@ -526,6 +528,20 @@ export function HudOverlay({
               <span className="font-display truncate text-sm sm:text-base font-bold tracking-wide text-white">
                 {hud.inVanInterior ? 'Schwarzer Van · Laderaum' : hud.district.name}
               </span>
+              {!hud.inVanInterior && hud.district.wealthLabel && (
+                <span
+                  data-testid="hud-district-wealth"
+                  className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
+                    hud.district.wealthTier === 'poor'
+                      ? 'border-stone-500/60 bg-stone-800/85 text-stone-300'
+                      : hud.district.wealthTier === 'rich'
+                        ? 'border-amber-400/60 bg-amber-500/20 text-amber-300'
+                        : 'border-sky-400/50 bg-sky-500/15 text-sky-300'
+                  }`}
+                >
+                  {hud.district.wealthLabel}
+                </span>
+              )}
             </div>
             <p className="text-[11px] sm:text-xs text-neutral-400 mt-0.5 truncate sm:whitespace-nowrap">
               {hud.inVanInterior
@@ -1625,6 +1641,9 @@ export function HudOverlay({
                 <div>
                   <h2 className="font-display text-xl font-bold text-white">
                     Operationsliege · {tableNpc.name}
+                    {tableNpc.wealthClass
+                      ? ` (${WEALTH_TIER_LABELS[tableNpc.wealthClass]})`
+                      : ''}
                     {tableNpc.severedLimbs && isBodyDismembered(tableNpc.severedLimbs)
                       ? ' (Torso)'
                       : ''}
@@ -1656,6 +1675,13 @@ export function HudOverlay({
               ) : (
                 tableNpc.organs.map((organ, idx) => {
                   const focused = activeMenuKey === 'table' && clampedMenuFocusIdx === idx;
+                  const qMeta = getOrganQualityMeta(organ);
+                  const qBadgeClass =
+                    qMeta.quality === 'low'
+                      ? 'border-rose-500/50 bg-rose-950/60 text-rose-300'
+                      : qMeta.quality === 'high'
+                        ? 'border-emerald-400/50 bg-emerald-950/60 text-emerald-300'
+                        : 'border-amber-400/50 bg-amber-950/60 text-amber-300';
                   return (
                     <div
                       key={organ.uid}
@@ -1668,13 +1694,20 @@ export function HudOverlay({
                       }`}
                     >
                       <div>
-                        <div className="text-sm font-semibold text-white">
-                          <span className="mr-1.5 font-mono-num text-xs text-amber-400">
-                            [{idx + 1}]
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
+                          <span>
+                            <span className="mr-1.5 font-mono-num text-xs text-amber-400">
+                              [{idx + 1}]
+                            </span>
+                            {organ.name}
                           </span>
-                          {organ.name}
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${qBadgeClass}`}
+                          >
+                            Qualität: {qMeta.qualityLabel} ({qMeta.qualityPercent}%)
+                          </span>
                         </div>
-                        <div className="text-xs font-mono-num text-emerald-400">
+                        <div className="text-xs font-mono-num text-emerald-400 mt-0.5">
                           Schwarzmarkt-Wert: ${organ.value}
                         </div>
                       </div>
@@ -1826,10 +1859,14 @@ export function HudOverlay({
                               [{idx + 1}]
                             </span>
                             {npc.name}
+                            {npc.wealthClass ? ` (${WEALTH_TIER_LABELS[npc.wealthClass]})` : ''}
                             {isTorso ? ' (Torso)' : ''}
                           </div>
                           <div className="text-xs font-mono-num text-emerald-400">
                             {npc.organs.length} Organe · Gesamtwert ${totalVal}
+                            {npc.organs.length > 0
+                              ? ` · Qualität: ${getOrganQualityMeta(npc.organs[0]).qualityLabel}`
+                              : ''}
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -1928,8 +1965,8 @@ export function HudOverlay({
                   className="mt-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-3 text-xs leading-relaxed text-amber-100"
                 >
                   <span className="font-bold text-amber-300">Dr. Kroll:</span> „Dein Schwarzer Van
-                  muss hier unten geparkt sein, weil da die Organe drin sind! Fahr zum{' '}
-                  <span className="font-semibold text-amber-300">Osthafen</span> — dort findest du
+                  muss hier unten geparkt sein, weil da die Organe drin sind! Fahr nach{' '}
+                  <span className="font-semibold text-amber-300">East Harbor</span> — dort findest du
                   einen <span className="font-semibold text-emerald-300">offenen Container</span>,
                   das ist ein geheimer Auto-Fahrstuhl direkt nach unten.“
                 </div>
@@ -1945,6 +1982,13 @@ export function HudOverlay({
                 ) : (
                   playerOrgans.map((organ, idx) => {
                     const focused = activeMenuKey === 'organBuyer' && clampedMenuFocusIdx === idx;
+                    const qMeta = getOrganQualityMeta(organ);
+                    const qBadgeClass =
+                      qMeta.quality === 'low'
+                        ? 'border-rose-500/50 bg-rose-950/60 text-rose-300'
+                        : qMeta.quality === 'high'
+                          ? 'border-emerald-400/50 bg-emerald-950/60 text-emerald-300'
+                          : 'border-amber-400/50 bg-amber-950/60 text-amber-300';
                     return (
                       <div
                         key={organ.uid}
@@ -1957,14 +2001,21 @@ export function HudOverlay({
                         }`}
                       >
                         <div>
-                          <div className="text-sm font-semibold text-white">
-                            <span className="mr-1.5 font-mono-num text-xs text-amber-400">
-                              [{idx + 1}]
+                          <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
+                            <span>
+                              <span className="mr-1.5 font-mono-num text-xs text-amber-400">
+                                [{idx + 1}]
+                              </span>
+                              {organ.name}
                             </span>
-                            {organ.name}
+                            <span
+                              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${qBadgeClass}`}
+                            >
+                              Qualität: {qMeta.qualityLabel} ({qMeta.qualityPercent}%) · {WEALTH_TIER_LABELS[qMeta.donorWealth]}
+                            </span>
                           </div>
-                          <div className="text-xs font-mono-num text-emerald-400">
-                            Ankaufspreis: +${organ.value}
+                          <div className="text-xs font-mono-num text-emerald-400 mt-0.5">
+                            Schwarzmarkt-Preis: +${organ.value}
                           </div>
                         </div>
                         <button

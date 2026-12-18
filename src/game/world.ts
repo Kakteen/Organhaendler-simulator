@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { AABB, InteractablePoint, OrganItem } from '../types/game';
+import { AABB, DistrictId, InteractablePoint, OrganItem, WealthTier } from '../types/game';
 import { DynamicPointLightSource } from './graphicsQuality';
 import {
   createAsphaltTexture,
@@ -30,6 +30,10 @@ import {
 } from './combatPhysics';
 import {
   generateNpcOrgans,
+  getDistrictAt,
+  getDistrictWealthClass,
+  OAKBRIDGE_CITIZEN_DEFS,
+  resolveCitizenWealthClassForDistrict,
   SCHWARZMARKT_VAN_BARRIERS,
   SEWER_ENTRANCES,
 } from './worldData';
@@ -70,6 +74,7 @@ export interface WorldPatrol extends RagdollBody {
   respawnTimer: number;
   vanImpactCooldown: number;
   organs: OrganItem[];
+  wealthClass?: WealthTier;
 }
 
 export interface WorldPedestrian extends RagdollBody {
@@ -93,6 +98,8 @@ export interface WorldPedestrian extends RagdollBody {
   spawnYaw?: number;
   vanImpactCooldown: number;
   organs: OrganItem[];
+  wealthClass: WealthTier;
+  homeDistrict: DistrictId;
 }
 
 export interface WorldTrafficCar {
@@ -467,9 +474,10 @@ export function buildOakbridgeWorld(
   const flatPads: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [
     { minX: 72, maxX: 135, minZ: -56, maxZ: 88 }, // Harbor industrial slab
     { minX: -6, maxX: 30, minZ: -119, maxZ: -93 }, // Motel lot & building
+    { minX: 7, maxX: 27, minZ: -89, maxZ: -69 }, // Northwood Tankstelle pad
     { minX: -22, maxX: 32, minZ: -25, maxZ: 21 }, // Town Center Plaza
-    { minX: -92, maxX: -64, minZ: -24, maxZ: 22 }, // Clinic & West Gas Station
-    { minX: -52, maxX: 24, minZ: 74, maxZ: 118 }, // South Peninsula pads
+    { minX: -92, maxX: -64, minZ: -24, maxZ: 22 }, // Clinic & Westside Gas Station
+    { minX: -52, maxX: 24, minZ: 74, maxZ: 118 }, // Southbridge pads
   ];
   OAKBRIDGE_SUBURBAN_HOUSES.forEach((h) => {
     const hw = 10.6 * h.scale + 5.0;
@@ -659,7 +667,8 @@ export function buildOakbridgeWorld(
       const t = (z - 110) / 26;
       return Math.sin(t * Math.PI) * 0.68 + 0.16;
     }
-    // Walk-in Gas Station & Werkstatt Ost floors
+    // Walk-in Gas Stations (Northwood, Westside, Southbridge) & Werkstatt Ost floors
+    if (x >= 11.1 && x <= 22.5 && z >= -78.3 && z <= -73.1) return 0.17;
     if (x >= -81.9 && x <= -76.9 && z >= 4.7 && z <= 16.1) return 0.17;
     if (x >= -29.7 && x <= -18.3 && z >= 84.65 && z <= 89.65) return 0.17;
     if (x >= 93.8 && x <= 110.2 && z >= -43.8 && z <= -34.8) return 0.15;
@@ -1697,6 +1706,9 @@ export function buildOakbridgeWorld(
     gz: number,
     rotY: number,
     label: string,
+    district: DistrictId,
+    wealthClass: WealthTier,
+    clerkName: string,
   ) => {
     const gs = new THREE.Group();
     gs.position.set(gx, 0, gz);
@@ -1892,6 +1904,7 @@ export function buildOakbridgeWorld(
         pantsHex: '#18181b',
         hatHex: '#dc2626',
         hasStache: id === 'gas-west',
+        wealthClass: 'middle',
       },
       anisotropy,
     );
@@ -1902,7 +1915,7 @@ export function buildOakbridgeWorld(
     clerkState.y = 0.17;
     pedestrians.push({
       id: workerId,
-      name: id === 'gas-west' ? 'Tankwart Bruno' : 'Tankwart Milo',
+      name: clerkName,
       rig: clerkRig,
       waypoints: [new THREE.Vector2(clerkWx, clerkWz)],
       currentIdx: 0,
@@ -1920,7 +1933,9 @@ export function buildOakbridgeWorld(
       spawnZ: clerkWz,
       spawnYaw: rotY,
       vanImpactCooldown: 0,
-      organs: generateNpcOrgans(),
+      organs: generateNpcOrgans(wealthClass),
+      wealthClass,
+      homeDistrict: district,
     });
 
     // Tall wide forecourt canopy supported by steel pillars over 4 fuel pump islands
@@ -2042,7 +2057,7 @@ export function buildOakbridgeWorld(
       type: 'gas_shop',
       title: `${label} · Kasse`,
       subtitle: 'Bier, Zigaretten, Bananen, Donuts, Cola & Chips kaufen',
-      district: id === 'gas-west' ? 'maple_heights' : 'rustmill',
+      district,
       x: shopIx,
       y: 0,
       z: shopIz,
@@ -2217,7 +2232,7 @@ export function buildOakbridgeWorld(
   const brickGrayMat = new THREE.MeshStandardMaterial({ map: brickGrayTex, roughness: 0.85 });
 
   // =========================================================================
-  // 1. STADTMITTE (POLIZEI, RATHAUS, CAFÉ 1, BOUTIQUE)
+  // 1. DOWNTOWN (POLIZEI, RATHAUS, CAFÉ, KLAMOTTENLADEN)
   // =========================================================================
   buildPoliceStation(-10.0, -14.2);
   buildTownHall(16.5, -14.2);
@@ -2230,16 +2245,27 @@ export function buildOakbridgeWorld(
     d: 8.5,
     wallMat: new THREE.MeshStandardMaterial({ color: 0xfecdd3, roughness: 0.76 }),
     roofColor: 0x312e81,
-    signTitle: 'MODE & BOUTIQUE',
+    signTitle: 'KLAMOTTEN · CLOTHES',
     signBg: '#1e1b4b',
     signFg: '#fdf2f8',
-    signAccent: '#f472b6',
-    awningColor: 0xdb2777,
+    signAccent: '#c084fc',
+    awningColor: 0x9333ea,
     stories: 2,
   });
+  const clothesNeonTex = createSignTexture('CLOTHES', '#2e1065', '#f3e8ff', '#c084fc', anisotropy);
+  const clothesNeon = new THREE.Mesh(
+    new THREE.BoxGeometry(5.6, 1.35, 0.28),
+    new THREE.MeshStandardMaterial({
+      map: clothesNeonTex,
+      emissive: 0x9333ea,
+      emissiveIntensity: 0.85,
+    }),
+  );
+  clothesNeon.position.set(16.0, 6.2, 14.3);
+  surfaceGroup.add(clothesNeon);
 
   // =========================================================================
-  // 2. NORDEN (MOTEL IM NORDEN, WASSERTURM IM NW & WOHNBLÖCKE)
+  // 2. NORTHWOOD (MOTEL, TANKSTELLE, WASSERTURM & WOHNHÄUSER)
   // =========================================================================
   const motelLot = new THREE.Mesh(new THREE.BoxGeometry(30, 0.05, 16), asphaltMat);
   motelLot.position.set(12, 0.03, -104);
@@ -2277,6 +2303,18 @@ export function buildOakbridgeWorld(
   motelNeon.position.set(12, 8.2, -108.5);
   surfaceGroup.add(motelNeon);
 
+  // Northwood Tankstelle (Walk-In Gas Station below Motel)
+  buildGasStation(
+    'gas-north',
+    16.8,
+    -79.0,
+    Math.PI,
+    'NORTHWOOD TANKSTELLE',
+    'pinehurst',
+    'poor',
+    'Tankwart Kalle',
+  );
+
   // North-West Water Tower (Wasserturm im Nordwesten wie auf der Karte)
   const wTower = new THREE.Group();
   wTower.position.set(-70, 0, -110);
@@ -2307,7 +2345,9 @@ export function buildOakbridgeWorld(
   surfaceGroup.add(wTower);
   addSurfaceCollider(-70, -110, 3.6, 3.6, 14, 'Wasserturm');
 
-  // North & Mid-Town Residential Houses & Oakbridge Klinik (Red Cross West)
+  // =========================================================================
+  // WESTSIDE (KRANKENHAUS & TANKSTELLE)
+  // =========================================================================
   buildShopBuilding({
     x: -82.0,
     z: -14.4,
@@ -2316,21 +2356,55 @@ export function buildOakbridgeWorld(
     d: 10,
     wallMat: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 }),
     roofColor: 0x475569,
-    signTitle: 'OAKBRIDGE KLINIK',
+    signTitle: 'KRANKENHAUS OAKBRIDGE',
     signBg: '#f8fafc',
     signFg: '#dc2626',
     signAccent: '#ef4444',
     stories: 2,
     rotY: Math.PI / 2,
   });
+  // Prominent 3D Red Cross (+) emblem on Krankenhaus rooftop & front wall
+  const redCrossMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0x991b1b,
+    emissiveIntensity: 0.45,
+    roughness: 0.4,
+  });
+  const crossRoofH = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.25, 1.1), redCrossMat);
+  crossRoofH.position.set(-82.0, 6.95, -14.4);
+  const crossRoofV = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.25, 3.6), redCrossMat);
+  crossRoofV.position.set(-82.0, 6.95, -14.4);
+  const crossWallH = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.65, 2.0), redCrossMat);
+  crossWallH.position.set(-76.8, 4.9, -14.4);
+  const crossWallV = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.0, 0.65), redCrossMat);
+  crossWallV.position.set(-76.8, 4.9, -14.4);
+  surfaceGroup.add(crossRoofH, crossRoofV, crossWallH, crossWallV);
 
-  // West Tankstelle (Walk-In Gas Station #1 along West-South Boulevard)
-  buildGasStation('gas-west', -76.0, 10.4, Math.PI / 2, 'WEST TANKSTELLE');
+  // Westside Tankstelle (Walk-In Gas Station)
+  buildGasStation(
+    'gas-west',
+    -76.0,
+    10.4,
+    Math.PI / 2,
+    'WESTSIDE TANKSTELLE',
+    'maple_heights',
+    'middle',
+    'Tankwart Bruno',
+  );
 
   // =========================================================================
-  // 3. SÜD-HALBINSEL (SÜD-TANKSTELLE & CAFÉ #2 INSIDE THE RIVER LOOP)
+  // 3. SOUTHBRIDGE (TANKSTELLE & CAFÉ INSIDE THE RIVER LOOP)
   // =========================================================================
-  buildGasStation('gas-south', -24.0, 83.75, Math.PI, 'SÜD TANKSTELLE');
+  buildGasStation(
+    'gas-south',
+    -24.0,
+    83.75,
+    Math.PI,
+    'SOUTHBRIDGE TANKSTELLE',
+    'rustmill',
+    'rich',
+    'Tankwart Milo',
+  );
   buildCafe(14.0, 84.2, Math.PI, 'CAFÉ AM FLUSS', 8.0);
 
   // =========================================================================
@@ -2536,6 +2610,7 @@ export function buildOakbridgeWorld(
         pantsHex: '#1e293b',
         hatHex: '#18181b',
         hasStache: true,
+        wealthClass: 'middle',
       },
       anisotropy,
     );
@@ -2563,7 +2638,9 @@ export function buildOakbridgeWorld(
       spawnZ: mechWz,
       spawnYaw: 0,
       vanImpactCooldown: 0,
-      organs: generateNpcOrgans(),
+      organs: generateNpcOrgans('middle'),
+      wealthClass: 'middle',
+      homeDistrict: 'hafenviertel',
     });
 
     // Interior ceiling lights + cutaway roof
@@ -2828,10 +2905,18 @@ export function buildOakbridgeWorld(
   addSurfaceCollider(104, 58.1, 11.8, 4.0, 5.5, 'Container');
   addSurfaceCollider(109.6, 54, 0.9, 4.4, 4.0, 'Container-Rückwand');
 
+  const bmEntranceSignTex = createSignTexture('SCHWARZMARKT-EINGANG', '#052e16', '#dcfce7', '#4ade80', anisotropy);
+  const bmEntranceSignMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.9, 4.4),
+    new THREE.MeshStandardMaterial({ map: bmEntranceSignTex, emissive: 0x16a34a, emissiveIntensity: 0.5 }),
+  );
+  bmEntranceSignMesh.position.set(98.4, 4.05, 54);
+  surfaceGroup.add(bmEntranceSignMesh);
+
   staticInteractables.push({
     id: 'harbor-bm-door',
     type: 'sewer_enter',
-    title: 'Offener Container · Auto-Fahrstuhl',
+    title: 'Schwarzmarkt-Eingang · Auto-Fahrstuhl',
     subtitle: 'Geheimer Aufzug nach unten (oder mit Van hineinfahren)',
     district: 'hafenviertel',
     x: 99.0,
@@ -3894,6 +3979,9 @@ export function buildOakbridgeWorld(
   ];
 
   patrolRoutes.forEach((waypoints, idx) => {
+    const start = waypoints[0];
+    const patrolDistrict = getDistrictAt(start.x, start.y, false);
+    const patrolWealth = getDistrictWealthClass(patrolDistrict.id);
     const rig = buildNPC(
       {
         skinHex: '#f0c8a8',
@@ -3901,10 +3989,10 @@ export function buildOakbridgeWorld(
         pantsHex: '#172554',
         isPolice: true,
         hasStache: idx === 0,
+        wealthClass: patrolWealth,
       },
       anisotropy,
     );
-    const start = waypoints[0];
     rig.root.position.set(start.x, 0, start.y);
     surfaceGroup.add(rig.root);
 
@@ -3927,190 +4015,20 @@ export function buildOakbridgeWorld(
       hitFlash: 0,
       respawnTimer: 0,
       vanImpactCooldown: 0,
-      organs: generateNpcOrgans(),
+      organs: generateNpcOrgans(patrolWealth),
+      wealthClass: patrolWealth,
     });
   });
 
   // =========================================================================
-  // STREET & GAS STATION CUSTOMER PEDESTRIAN NPCs (Walking in & out of shops!)
+  // STREET & GAS STATION CUSTOMER PEDESTRIAN NPCs (Wealth-tiered per District!)
   // =========================================================================
-  const pedDefs: {
-    name: string;
-    shirt: string;
-    pants: string;
-    skin: string;
-    hair?: string;
-    hat?: string;
-    waypoints: [number, number][];
-    pauseAtWaypoints?: number[];
-  }[] = [
-    {
-      name: 'Passant Lukas',
-      shirt: '#0284c7',
-      pants: '#1e293b',
-      skin: '#f1c7a4',
-      hair: '#451a03',
-      waypoints: [[-21, 2], [26, 2], [26, 19], [-21, 19]],
-    },
-    {
-      name: 'Passantin Mia',
-      shirt: '#ec4899',
-      pants: '#334155',
-      skin: '#f5d0b5',
-      hair: '#78350f',
-      waypoints: [[-51, -67], [-31, -67], [-31, -90], [-51, -90]],
-    },
-    {
-      name: 'Arbeiter Bernd',
-      shirt: '#ea580c',
-      pants: '#292524',
-      skin: '#e5b899',
-      hat: '#facc15',
-      waypoints: [[-32, 91], [26, 91], [26, 100], [-32, 100]],
-    },
-    {
-      name: 'Hafenarbeiter Tom',
-      shirt: '#0d9488',
-      pants: '#0f172a',
-      skin: '#d4a373',
-      hat: '#1e293b',
-      waypoints: [[89, 19], [115, 19], [115, 30], [89, 30]],
-    },
-    {
-      name: 'Nachbarin Clara',
-      shirt: '#16a34a',
-      pants: '#1e293b',
-      skin: '#f1c7a4',
-      hair: '#ca8a04',
-      waypoints: [[-4, -100], [28, -100], [28, -91], [-4, -91]],
-    },
-    {
-      name: 'Jogger Jan',
-      shirt: '#facc15',
-      pants: '#18181b',
-      skin: '#e5b899',
-      hair: '#27272a',
-      waypoints: [[-21, -57], [26, -57], [26, -34], [-21, -34]],
-    },
-    {
-      name: 'Motel-Gast Rico',
-      shirt: '#9333ea',
-      pants: '#1e293b',
-      skin: '#c68b59',
-      hat: '#991b1b',
-      waypoints: [[-62, -101], [-20, -101], [-20, -91], [-62, -91]],
-    },
-    // West-Tankstelle Customer 1: walks from West Blvd straight into shop, browses cooler & counter, exits
-    {
-      name: 'Kunde Paul',
-      shirt: '#4f46e5',
-      pants: '#27272a',
-      skin: '#f0c8a8',
-      hair: '#52525b',
-      waypoints: [
-        [-62, 10.5],
-        [-70, 10.5],
-        [-77.2, 10.5],
-        [-80.2, 12.2],
-        [-78.5, 8.2],
-        [-77.2, 10.5],
-        [-70, 10.5],
-        [-62, 18],
-      ],
-      pauseAtWaypoints: [3, 4],
-    },
-    // West-Tankstelle Customer 2: walks from North cross-street into West-Tankstelle interior
-    {
-      name: 'Kundin Lisa',
-      shirt: '#db2777',
-      pants: '#1f2937',
-      skin: '#f5d0b5',
-      hair: '#18181b',
-      waypoints: [
-        [-62, -1],
-        [-62, 10.5],
-        [-70, 10.5],
-        [-77.2, 10.5],
-        [-78.6, 8.2],
-        [-77.2, 10.5],
-        [-70, 10.5],
-        [-62, 10.5],
-      ],
-      pauseAtWaypoints: [4],
-    },
-    // Süd-Tankstelle Customer 1: walks from Peninsula North Lane into Süd-Tankstelle interior
-    {
-      name: 'Kunde Marco',
-      shirt: '#0284c7',
-      pants: '#18181b',
-      skin: '#e5b899',
-      hat: '#334155',
-      waypoints: [
-        [-38, 77.5],
-        [-24, 77.5],
-        [-24, 85.4],
-        [-22.3, 88.2],
-        [-26.0, 86.4],
-        [-24, 85.4],
-        [-24, 77.5],
-        [-10, 77.5],
-      ],
-      pauseAtWaypoints: [3, 4],
-    },
-    // Süd-Tankstelle Customer 2: walks inside Süd-Tankstelle to browse snacks and pay
-    {
-      name: 'Kundin Hannah',
-      shirt: '#16a34a',
-      pants: '#292524',
-      skin: '#f1c7a4',
-      hair: '#78350f',
-      waypoints: [
-        [-10, 77.5],
-        [-24, 77.5],
-        [-24, 85.4],
-        [-25.9, 86.4],
-        [-24, 85.4],
-        [-24, 77.5],
-        [-24, 69],
-        [-10, 77.5],
-      ],
-      pauseAtWaypoints: [3],
-    },
-    {
-      name: 'Passant Jonas',
-      shirt: '#be123c',
-      pants: '#1f2937',
-      skin: '#f1c7a4',
-      hair: '#18181b',
-      waypoints: [[38, -22], [51, -22], [51, 18], [38, 18]],
-    },
-    {
-      name: 'Passantin Nina',
-      shirt: '#0ea5e9',
-      pants: '#3f3f46',
-      skin: '#e5b899',
-      hair: '#92400e',
-      waypoints: [[89, -46], [89, -22], [79, -22], [79, -46]],
-    },
-    {
-      name: 'Mechaniker Kai',
-      shirt: '#475569',
-      pants: '#18181b',
-      skin: '#d4a373',
-      hat: '#ea580c',
-      waypoints: [[-61, 76], [-48, 76], [-48, 91], [-61, 91]],
-    },
-    {
-      name: 'Passant Felix',
-      shirt: '#15803d',
-      pants: '#292524',
-      skin: '#f5d0b5',
-      hair: '#713f12',
-      waypoints: [[89, 44], [89, 76], [79, 76], [79, 44]],
-    },
-  ];
+  OAKBRIDGE_CITIZEN_DEFS.forEach((pd, idx) => {
+    const wps = pd.waypoints.map(([wx, wz]) => new THREE.Vector2(wx, wz));
+    const spawnDistrict = getDistrictAt(wps[0].x, wps[0].y, false);
+    const effectiveDistrict = spawnDistrict.id ?? pd.district;
+    const wealthClass = resolveCitizenWealthClassForDistrict(effectiveDistrict, pd.wealthClass);
 
-  pedDefs.forEach((pd, idx) => {
     const rig = buildNPC(
       {
         skinHex: pd.skin,
@@ -4119,10 +4037,13 @@ export function buildOakbridgeWorld(
         hairHex: pd.hair,
         hatHex: pd.hat,
         hasStache: idx % 4 === 1,
+        hasTie: pd.hasTie,
+        tieHex: pd.tieHex,
+        hasGlasses: pd.hasGlasses,
+        wealthClass,
       },
       anisotropy,
     );
-    const wps = pd.waypoints.map(([wx, wz]) => new THREE.Vector2(wx, wz));
     rig.root.position.set(wps[0].x, 0, wps[0].y);
     surfaceGroup.add(rig.root);
 
@@ -4133,7 +4054,7 @@ export function buildOakbridgeWorld(
     }
 
     pedestrians.push({
-      id: `ped-${idx}`,
+      id: pd.id,
       name: pd.name,
       rig,
       waypoints: wps,
@@ -4147,7 +4068,9 @@ export function buildOakbridgeWorld(
       state: 'walking',
       respawnTimer: 0,
       vanImpactCooldown: 0,
-      organs: generateNpcOrgans(),
+      organs: generateNpcOrgans(wealthClass),
+      wealthClass,
+      homeDistrict: effectiveDistrict,
     });
   });
 
@@ -4867,21 +4790,21 @@ export function buildOakbridgeWorld(
     });
   };
 
-  buildExitLadder('exit-markt', -2.8, -14.8, 'STADTMITTE', {
+  buildExitLadder('exit-markt', -2.8, -14.8, 'DOWNTOWN', {
     x: -14,
     y: 0,
     z: -25.5,
     yaw: 0,
     underground: false,
   });
-  buildExitLadder('exit-hafen', 2.8, -14.8, 'OSTHAFEN', {
+  buildExitLadder('exit-hafen', 2.8, -14.8, 'EAST HARBOR', {
     x: 84,
     y: 0,
     z: 26.5,
     yaw: Math.PI,
     underground: false,
   });
-  buildExitLadder('exit-rustmill', -3.9, -22.5, 'SÜD-HALBINSEL', {
+  buildExitLadder('exit-rustmill', -3.9, -22.5, 'SOUTHBRIDGE', {
     x: -36,
     y: 0,
     z: 93.5,

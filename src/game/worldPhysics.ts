@@ -1039,8 +1039,8 @@ export class GoreSystem {
       d.vx = nx * baseSpd * dirSign * (0.55 + Math.random() * 0.85) + (Math.random() - 0.5) * spread;
       d.vy = upwardBoost * (0.45 + Math.random() * 0.95) + Math.random() * 2.1;
       d.vz = nz * baseSpd * dirSign * (0.55 + Math.random() * 0.85) + (Math.random() - 0.5) * spread;
-      d.scale = 0.78 + Math.random() * 1.35;
-      d.maxLife = 1.65 + Math.random() * 0.95;
+      d.scale = 0.42 + Math.random() * 0.42;
+      d.maxLife = 0.65 + Math.random() * 0.35;
       d.life = d.maxLife;
       spawned++;
     }
@@ -1055,16 +1055,16 @@ export class GoreSystem {
       const m = this.mistPuffs[i];
       if (m.active) continue;
       m.active = true;
-      m.x = x + (Math.random() - 0.5) * 0.2;
-      m.y = y + (Math.random() - 0.4) * 0.22;
-      m.z = z + (Math.random() - 0.5) * 0.2;
-      const cone = 0.45 + Math.random() * 0.9;
-      m.vx = nx * spreadSpeed * cone + (Math.random() - 0.5) * 2.8;
-      m.vy = 0.6 + Math.random() * 2.2;
-      m.vz = nz * spreadSpeed * cone + (Math.random() - 0.5) * 2.8;
-      m.startScale = 0.55 + Math.random() * 0.45;
-      m.endScale = 2.0 + Math.random() * 1.35;
-      m.maxLife = 0.34 + Math.random() * 0.16;
+      m.x = x + (Math.random() - 0.5) * 0.14;
+      m.y = y + (Math.random() - 0.4) * 0.14;
+      m.z = z + (Math.random() - 0.5) * 0.14;
+      const cone = 0.35 + Math.random() * 0.65;
+      m.vx = nx * spreadSpeed * cone + (Math.random() - 0.5) * 1.4;
+      m.vy = 0.3 + Math.random() * 1.1;
+      m.vz = nz * spreadSpeed * cone + (Math.random() - 0.5) * 1.4;
+      m.startScale = 0.28 + Math.random() * 0.2;
+      m.endScale = 0.72 + Math.random() * 0.38;
+      m.maxLife = 0.24 + Math.random() * 0.12;
       m.life = m.maxLife;
       spawned++;
     }
@@ -1127,14 +1127,14 @@ export class GoreSystem {
     const perpZ = nx;
     const shotYaw = Math.atan2(nx, nz);
 
-    // 1. Immediate crimson blood mist cloud at entry & exit wound
-    this.spawnBloodMist(x, woundY, z, nx, nz, profile.mistPuffs, isHeadshot ? 4.8 : 3.6);
+    // 1. Subtle crimson blood mist at entry wound
+    this.spawnBloodMist(x, woundY, z, nx, nz, profile.mistPuffs, isHeadshot ? 2.8 : 2.1);
 
-    // 2. High-velocity arterial exit-wound fountain + entry spray
+    // 2. Small blood droplet spray
     this.spawnBloodBurst(
-      x + nx * 0.18,
+      x + nx * 0.14,
       woundY,
-      z + nz * 0.18,
+      z + nz * 0.14,
       nx,
       nz,
       profile.spraySpeed,
@@ -1143,23 +1143,22 @@ export class GoreSystem {
       0.78,
     );
 
-    // 3. Expanding dark-crimson blood puddle beneath target
-    const baseGroundY = groundHeightAt(x, z, false);
-    this.spawnBloodPool(x + nx * 0.25, baseGroundY, z + nz * 0.25, profile.poolScale);
+    // 3. Small blood pool only on lethal/KO shots
     if (isHeadshot || knockedOut) {
-      this.spawnBloodPool(x + nx * 1.15, groundHeightAt(x + nx * 1.15, z + nz * 1.15, false), z + nz * 1.15, profile.poolScale * 0.85);
+      const baseGroundY = groundHeightAt(x, z, false);
+      this.spawnBloodPool(x + nx * 0.2, baseGroundY, z + nz * 0.2, profile.poolScale);
     }
 
-    // 4. Directional arterial splatter trail sprayed along exit bullet path behind target
+    // 4. Minimal ground splatter behind target
     for (let i = 0; i < profile.groundSplatters; i++) {
-      const dist = 0.4 + Math.random() * (isHeadshot ? 4.8 : 3.6);
-      const lat = (Math.random() - 0.5) * (0.45 + dist * 0.42);
+      const dist = 0.3 + Math.random() * 0.85;
+      const lat = (Math.random() - 0.5) * 0.35;
       const sx = x + nx * dist + perpX * lat;
       const sz = z + nz * dist + perpZ * lat;
       const sy = groundHeightAt(sx, sz, false);
-      const wScale = 0.55 + Math.random() * 0.9;
-      const lScale = 1.2 + Math.random() * 1.85;
-      this.spawnGroundSplatter(sx, sy, sz, shotYaw + (Math.random() - 0.5) * 0.55, wScale, lScale);
+      const wScale = 0.35 + Math.random() * 0.3;
+      const lScale = 0.55 + Math.random() * 0.5;
+      this.spawnGroundSplatter(sx, sy, sz, shotYaw + (Math.random() - 0.5) * 0.4, wScale, lScale);
     }
   }
 
@@ -1237,9 +1236,6 @@ export class GoreSystem {
           l.y = floorY;
           if (l.vy < -2.2) {
             l.vy = -l.vy * 0.32;
-            if (Math.random() < 0.55) {
-              this.spawnBloodPool(l.x, groundHeightAt(l.x, l.z, false), l.z, 0.55);
-            }
           } else {
             l.vy = 0;
           }
@@ -1252,7 +1248,6 @@ export class GoreSystem {
 
           if (Math.hypot(l.vx, l.vz) < 0.15 && l.vy === 0) {
             l.settled = true;
-            this.spawnBloodPool(l.x, groundHeightAt(l.x, l.z, false), l.z, 0.72);
           }
         }
         l.mesh.position.set(l.x, l.y, l.z);

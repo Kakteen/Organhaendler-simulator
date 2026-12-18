@@ -218,7 +218,11 @@ export function TouchControls({
                 e.stopPropagation();
                 inputRef.current.punchPressed = true;
               }}
-              className="flex h-13 w-13 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-xl border border-red-400/60 bg-red-600/85 text-[10px] sm:text-[11px] font-bold text-white shadow-lg active:scale-95"
+              className={`flex h-13 w-13 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-xl border text-[10px] sm:text-[11px] font-bold shadow-lg transition-colors active:scale-95 ${
+                isGunEquipped && !isAiming
+                  ? 'border-red-400/25 bg-neutral-900/75 text-neutral-400'
+                  : 'border-red-400/60 bg-red-600/85 text-white'
+              }`}
               aria-label={isGunEquipped ? 'Schießen' : 'Schlagen'}
             >
               {isGunEquipped ? (

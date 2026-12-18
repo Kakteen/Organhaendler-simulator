@@ -51,7 +51,7 @@ export const DISGUISES: Record<DisguiseId, DisguiseInfo> = {
     id: 'disguise-dockworker',
     name: 'Hafenarbeiter',
     category: 'service',
-    description: 'Orange Warnweste mit Schutzhelm. Freier Zugang zum Osthafen, Schiffscontainer-Elevator und Kränen.',
+    description: 'Orange Warnweste mit Schutzhelm. Freier Zugang zu East Harbor, Schiffscontainer-Elevator und Kränen.',
     allowedDistricts: ['hafenviertel', 'rustmill'],
     isTrespassingIn: (district) => district === 'pinehurst' || district === 'maple_heights',
     canCarryOpenWeapons: false,

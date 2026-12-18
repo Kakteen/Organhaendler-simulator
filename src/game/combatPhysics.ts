@@ -49,6 +49,7 @@ export interface RagdollBody {
   angVelZ: number;
   fallPitch: number;
   fallRoll: number;
+  fallYaw?: number | null;
   groundSlopeX: number;
   groundSlopeZ: number;
   stumbleTimer: number;
@@ -201,6 +202,7 @@ export function createRagdollState(x: number, z: number, yaw: number): RagdollBo
     angVelZ: 0,
     fallPitch: -Math.PI * 0.48,
     fallRoll: 0,
+    fallYaw: null,
     groundSlopeX: 0,
     groundSlopeZ: 0,
     stumbleTimer: 0,
@@ -228,44 +230,44 @@ export interface GunshotBloodProfile {
 }
 
 /**
- * Computes visceral gunshot blood burst parameters scaled by headshot, knockout, and weapon caliber.
+ * Computes restrained gunshot blood hit parameters scaled by headshot, knockout, and weapon caliber.
  */
 export function computeGunshotBloodProfile(
   isHeadshot: boolean,
   knockedOut: boolean,
   weaponId?: string | null,
 ): GunshotBloodProfile {
-  const caliberMult = weaponId === 'weapon-revolver' ? 1.28 : 1.0;
+  const caliberMult = weaponId === 'weapon-revolver' ? 1.2 : 1.0;
   if (isHeadshot) {
     return {
-      droplets: Math.round(76 * caliberMult),
-      mistPuffs: Math.round(14 * caliberMult),
-      groundSplatters: Math.round(9 * caliberMult),
-      poolScale: 1.75 * caliberMult,
-      spraySpeed: 10.6 * caliberMult,
-      upwardBoost: 5.2,
-      bleedDurationSec: 7.5,
+      droplets: Math.round(8 * caliberMult),
+      mistPuffs: Math.round(2 * caliberMult),
+      groundSplatters: 1,
+      poolScale: 0.45 * caliberMult,
+      spraySpeed: 4.0 * caliberMult,
+      upwardBoost: 1.4,
+      bleedDurationSec: 0,
     };
   }
   if (knockedOut) {
     return {
-      droplets: Math.round(58 * caliberMult),
-      mistPuffs: Math.round(10 * caliberMult),
-      groundSplatters: Math.round(6 * caliberMult),
-      poolScale: 1.48 * caliberMult,
-      spraySpeed: 9.2 * caliberMult,
-      upwardBoost: 3.4,
-      bleedDurationSec: 6.5,
+      droplets: Math.round(6 * caliberMult),
+      mistPuffs: 1,
+      groundSplatters: 1,
+      poolScale: 0.38 * caliberMult,
+      spraySpeed: 3.4 * caliberMult,
+      upwardBoost: 1.1,
+      bleedDurationSec: 0,
     };
   }
   return {
-    droplets: Math.round(42 * caliberMult),
-    mistPuffs: Math.round(7 * caliberMult),
-    groundSplatters: Math.round(4 * caliberMult),
-    poolScale: 1.08 * caliberMult,
-    spraySpeed: 7.6 * caliberMult,
-    upwardBoost: 2.8,
-    bleedDurationSec: 4.5,
+    droplets: Math.round(4 * caliberMult),
+    mistPuffs: 1,
+    groundSplatters: 0,
+    poolScale: 0.25 * caliberMult,
+    spraySpeed: 2.8 * caliberMult,
+    upwardBoost: 0.85,
+    bleedDurationSec: 0,
   };
 }
 
@@ -300,6 +302,7 @@ export function launchRagdoll(
   const isProne = impactDot > 0.15;
   body.fallPitch = isProne ? Math.PI * 0.48 : -Math.PI * 0.48;
   body.fallRoll = (seed - 0.5) * 0.54;
+  body.fallYaw = null;
   body.stumbleTimer = 0;
 
   const pitchSign = isProne ? 1 : -1;
@@ -352,6 +355,125 @@ export function launchRagdoll(
 }
 
 /**
+ * Computes YXZ Euler target angles (fallPitch, fallYaw, fallRoll) so that a character
+ * tilts away from shot direction (dirX, dirZ) and lands flat with the hit side facing UP.
+ */
+export function computeShotSideUpFallAngles(
+  bodyYaw: number,
+  dirX: number,
+  dirZ: number,
+  tiltAngle = Math.PI * 0.48,
+): { fallPitch: number; fallYaw: number; fallRoll: number; deltaYaw: number } {
+  const len = Math.hypot(dirX, dirZ);
+  const nx = len > 0.001 ? dirX / len : 0;
+  const nz = len > 0.001 ? dirZ / len : 1;
+
+  // Express shot direction in NPC's local body horizontal frame (local +Z = front, local +X = side)
+  const sinY = Math.sin(bodyYaw);
+  const cosY = Math.cos(bodyYaw);
+  const localZ = nx * sinY + nz * cosY;
+  const localX = nx * cosY - nz * sinY;
+
+  const sinT = Math.sin(tiltAngle);
+  const cosT = Math.cos(tiltAngle);
+  const sHalf = Math.sin(tiltAngle * 0.5);
+
+  const fallPitch = Math.asin(Math.max(-1, Math.min(1, localZ * sinT)));
+  const fallRoll = Math.atan2(-localX * sinT, cosT);
+  const m02 = -2 * localX * localZ * sHalf * sHalf;
+  const m22 = 1 - 2 * localZ * localZ * sHalf * sHalf;
+  const deltaYaw = Math.atan2(m02, m22);
+
+  return {
+    fallPitch,
+    fallYaw: bodyYaw + deltaYaw,
+    fallRoll,
+    deltaYaw,
+  };
+}
+
+/**
+ * Triggers a ~2m backward pistol knockback along (dirX, dirZ) so the NPC flies ~2m
+ * away from the shooter and lands with the exact side that was shot facing UP.
+ */
+export function launchPistolKnockback(
+  body: PedCombatTarget,
+  dirX: number,
+  dirZ: number,
+  staysDown: boolean,
+  recoverDelay: number,
+  seed = 0.5,
+): void {
+  const len = Math.hypot(dirX, dirZ);
+  const nx = len > 0.001 ? dirX / len : 0;
+  const nz = len > 0.001 ? dirZ / len : 1;
+
+  const horizontalSpeed = 3.0;
+  const verticalSpeed = 2.35;
+
+  body.vx = nx * horizontalSpeed;
+  body.vz = nz * horizontalSpeed;
+  body.vy = Math.max(body.vy, verticalSpeed);
+  body.y = body.y + 0.28;
+
+  const { fallPitch, fallYaw, fallRoll, deltaYaw } = computeShotSideUpFallAngles(
+    body.yaw,
+    nx,
+    nz,
+    Math.PI * 0.48,
+  );
+  body.fallPitch = fallPitch;
+  body.fallYaw = fallYaw;
+  body.fallRoll = fallRoll;
+  body.stumbleTimer = 0;
+
+  body.angVelX = (fallPitch - body.rotX) * 2.8;
+  body.angVelY = deltaYaw * 2.8;
+  body.angVelZ = (fallRoll - body.rotZ) * 2.8;
+
+  body.staysDown = staysDown;
+  body.recoverTimer = staysDown ? 0 : recoverDelay;
+  body.getUpProgress = 0;
+  body.state = staysDown ? 'ragdoll_ko' : 'ragdoll_recover';
+
+  const pitchSign = Math.abs(fallPitch) >= Math.abs(fallRoll) ? Math.sign(fallPitch || -1) : 0;
+  const rollSign = Math.abs(fallRoll) > Math.abs(fallPitch) ? Math.sign(fallRoll || 1) : (seed >= 0.5 ? 1 : -1);
+  body.limbs.torsoPitch = 0.22 * pitchSign;
+  body.limbs.torsoRoll = 0.18 * rollSign;
+  body.limbs.leftArmX = -0.55;
+  body.limbs.leftArmZ = -0.45;
+  body.limbs.leftElbowX = -0.6;
+  body.limbs.rightArmX = 0.42;
+  body.limbs.rightArmZ = 0.45;
+  body.limbs.rightElbowX = -0.65;
+  body.limbs.leftLegX = 0.35;
+  body.limbs.leftLegZ = -0.2;
+  body.limbs.leftKneeX = 0.45;
+  body.limbs.rightLegX = -0.32;
+  body.limbs.rightLegZ = 0.2;
+  body.limbs.rightKneeX = 0.4;
+  body.limbs.headX = -0.32 * pitchSign;
+  body.limbs.headZ = 0.22 * rollSign;
+
+  body.limbVels.torsoPitch = 2.4 * pitchSign;
+  body.limbVels.torsoRoll = 2.0 * rollSign;
+  body.limbVels.leftArmX = -4.2;
+  body.limbVels.leftArmZ = -2.4;
+  body.limbVels.leftElbowX = -2.8;
+  body.limbVels.rightArmX = 3.8;
+  body.limbVels.rightArmZ = 2.4;
+  body.limbVels.rightElbowX = -2.6;
+  body.limbVels.leftLegX = 3.0;
+  body.limbVels.leftLegZ = -1.4;
+  body.limbVels.leftKneeX = 2.4;
+  body.limbVels.rightLegX = -3.0;
+  body.limbVels.rightLegZ = 1.4;
+  body.limbVels.rightKneeX = 2.2;
+  body.limbVels.headX = -2.2 * pitchSign;
+  body.limbVels.headZ = 1.8 * rollSign;
+}
+
+/**
  * Applies physical momentum transfer when a sprinting character bumps into a pedestrian.
  * Hard sprint impacts bowl the NPC into recoverable ragdoll; lighter bumps trigger a stumble.
  */
@@ -401,6 +523,7 @@ export function applyPlayerAttackHit(
 } {
   const hitsNeeded = weaponDef ? weaponDef.hitsToKnockout : 4;
   const isBat = weaponDef?.id === 'weapon-bat';
+  const isPistol = weaponDef?.id === 'weapon-pistol';
   const isRanged = Boolean(weaponDef?.isRanged);
   const headshotKo = isRanged && isHeadshot;
 
@@ -416,9 +539,13 @@ export function applyPlayerAttackHit(
   }
 
   if (ped.hits >= hitsNeeded) {
-    const hSpeed = isRanged ? 6.8 : isBat ? 7.6 : 4.2;
-    const vSpeed = isRanged ? 2.4 : isBat ? 2.8 : 1.6;
-    launchRagdoll(ped, dirX, dirZ, hSpeed, vSpeed, true, 0, seed);
+    if (isPistol) {
+      launchPistolKnockback(ped, dirX, dirZ, true, 0, seed);
+    } else {
+      const hSpeed = isRanged ? 6.8 : isBat ? 7.6 : 4.2;
+      const vSpeed = isRanged ? 2.4 : isBat ? 2.8 : 1.6;
+      launchRagdoll(ped, dirX, dirZ, hSpeed, vSpeed, true, 0, seed);
+    }
     return {
       knockedOut: true,
       knockdownOnly: false,
@@ -428,8 +555,19 @@ export function applyPlayerAttackHit(
     };
   }
 
+  if (isPistol) {
+    launchPistolKnockback(ped, dirX, dirZ, false, 1.85, seed);
+    return {
+      knockedOut: false,
+      knockdownOnly: true,
+      hits: ped.hits,
+      hitsNeeded,
+      headshot: false,
+    };
+  }
+
   if (isRanged) {
-    // Non-lethal bullet impact visibly staggers and recoils the target backward while bleeding
+    // Non-lethal revolver bullet impact visibly staggers and recoils the target backward
     const len = Math.hypot(dirX, dirZ);
     const nx = len > 0.001 ? dirX / len : 0;
     const nz = len > 0.001 ? dirZ / len : 1;
@@ -575,7 +713,6 @@ export function applySpikedVanImpact(
   launchRagdoll(ped, dirX, dirZ, launchHoriz, launchVert, true, 0, seed);
   ped.state = 'dismembered';
   ped.staysDown = true;
-  ped.bloodied = true;
 
   return {
     triggered: true,
@@ -647,15 +784,28 @@ export function stepRagdollPhysics(
     ped.rotZ += ped.angVelZ * dt;
 
     const airborne = ped.y > groundY + 0.28;
-    if (airborne) {
-      const airDrag = Math.exp(-0.22 * dt);
-      ped.vx *= airDrag;
-      ped.vz *= airDrag;
-    }
     const isProne = (ped.fallPitch ?? -Math.PI * 0.48) > 0;
     const targetFallX = (ped.fallPitch ?? -Math.PI * 0.48) + slopeZ * 0.42;
     const targetFallZ = (ped.fallRoll ?? 0) - slopeX * 0.42;
     const floorRestingY = groundY + (ped.state === 'dismembered' ? 0.19 : 0.25);
+    const shortestAngleDiff = (from: number, to: number) =>
+      Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+    if (airborne) {
+      const airDrag = Math.exp(-0.22 * dt);
+      ped.vx *= airDrag;
+      ped.vz *= airDrag;
+      if (ped.fallYaw != null) {
+        const airAlign = Math.min(1, dt * 4.2);
+        const airAngDamp = Math.exp(-3.6 * dt);
+        ped.angVelX *= airAngDamp;
+        ped.angVelY *= airAngDamp;
+        ped.angVelZ *= airAngDamp;
+        ped.rotX += (targetFallX - ped.rotX) * airAlign;
+        ped.rotZ += (targetFallZ - ped.rotZ) * airAlign;
+        ped.yaw += shortestAngleDiff(ped.yaw, ped.fallYaw) * airAlign;
+      }
+    }
 
     const stepJoint = (
       key: keyof RagdollLimbAngles,
@@ -749,12 +899,31 @@ export function stepRagdollPhysics(
       const settleRate = Math.min(1, dt * 8.8);
       ped.rotX += (targetFallX - ped.rotX) * settleRate;
       ped.rotZ += (targetFallZ - ped.rotZ) * settleRate;
+      if (ped.fallYaw != null) {
+        ped.yaw += shortestAngleDiff(ped.yaw, ped.fallYaw) * settleRate;
+      }
 
-      // Asymmetrical resting limb pose depending on prone vs supine landing
+      // Asymmetrical resting limb pose depending on side-fall vs prone vs supine landing
       const rollSign = Math.sign(ped.fallRoll || 1);
+      const isSideFall = Math.abs(ped.fallRoll ?? 0) > 0.72;
       stepJoint('torsoPitch', 0, 32, 8.5, 0.65);
       stepJoint('torsoRoll', 0, 32, 8.5, 0.65);
-      if (isProne) {
+      if (isSideFall) {
+        stepJoint('leftArmX', -0.25, 34, 8.2, 2.0);
+        stepJoint('leftArmZ', -0.22, 34, 8.2, 1.8);
+        stepJoint('leftElbowX', -0.42, 34, 8.2, -2.0, -0.05);
+        stepJoint('rightArmX', 0.2, 34, 8.2, 2.0);
+        stepJoint('rightArmZ', 0.22, 34, 8.2, 1.8);
+        stepJoint('rightElbowX', -0.48, 34, 8.2, -2.0, -0.05);
+        stepJoint('leftLegX', 0.16, 34, 8.2, 1.4);
+        stepJoint('leftLegZ', -0.1, 34, 8.2, 1.0);
+        stepJoint('leftKneeX', 0.32, 34, 8.2, 0.0, 1.8);
+        stepJoint('rightLegX', -0.12, 34, 8.2, 1.4);
+        stepJoint('rightLegZ', 0.1, 34, 8.2, 1.0);
+        stepJoint('rightKneeX', 0.28, 34, 8.2, 0.0, 1.8);
+        stepJoint('headX', 0.1, 36, 8.4, 0.8);
+        stepJoint('headZ', 0.24 * rollSign, 36, 8.4, 0.8);
+      } else if (isProne) {
         stepJoint('leftArmX', -0.45 * rollSign, 34, 8.2, 2.0);
         stepJoint('leftArmZ', -0.88, 34, 8.2, 1.8);
         stepJoint('leftElbowX', -0.78, 34, 8.2, -2.0, -0.05);
@@ -803,6 +972,9 @@ export function stepRagdollPhysics(
       ped.angVelZ = 0;
       ped.rotX = targetFallX;
       ped.rotZ = targetFallZ;
+      if (ped.fallYaw != null) {
+        ped.yaw = ped.fallYaw;
+      }
 
       if (ped.state === 'dismembered') {
         return;
@@ -1254,6 +1426,16 @@ export function canAimWeapon(
 ): boolean {
   if (inVehicle || inVanInterior || carryingNpc) return false;
   return equippedWeapon === 'weapon-pistol' || equippedWeapon === 'weapon-revolver';
+}
+
+export function canFireWeapon(
+  equippedWeapon: string | null,
+  isAiming: boolean,
+): boolean {
+  if (equippedWeapon === 'weapon-pistol' || equippedWeapon === 'weapon-revolver') {
+    return isAiming;
+  }
+  return true;
 }
 
 export function supportsAutoAim(equippedWeapon: string | null): boolean {
