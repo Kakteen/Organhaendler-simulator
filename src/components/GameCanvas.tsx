@@ -1059,16 +1059,16 @@ export function GameCanvas({
         camera.position.set(-8.5 + sway, 2.1 + Math.sin(elapsed * 0.3) * 0.1, -34.6);
         camera.lookAt(3.4, 1.25, -23.8);
 
-        // Title uses the post-processing pipeline (bloom + color grading + toon) for cartoon style
-        colorGradePass.uniforms['neonBoost'].value = 0.4;
+        // Title uses the post-processing pipeline (bloom + color grading + toon) for Schedule I style
+        colorGradePass.uniforms['neonBoost'].value = 0.5;
         colorGradePass.uniforms['exposure'].value = renderer.toneMappingExposure;
-        colorGradePass.uniforms['saturation'].value = 1.1;
-        colorGradePass.uniforms['contrast'].value = 1.1;
-        colorGradePass.uniforms['vibrance'].value = 0.15;
+        colorGradePass.uniforms['saturation'].value = 1.4;
+        colorGradePass.uniforms['contrast'].value = 1.15;
+        colorGradePass.uniforms['vibrance'].value = 0.3;
         colorGradePass.uniforms['tintShadows'].value.set(0x1a2a3a);
         colorGradePass.uniforms['tintHighlights'].value.set(0xffeeb3);
         colorGradePass.uniforms['tintBalance'].value = 0.5;
-        bloomPass.strength = 1.0;
+        bloomPass.strength = 0.7;
         composer.render(dt);
 
         if (isSoftwareGl) {
@@ -3255,16 +3255,17 @@ export function GameCanvas({
         world.skyDome.position.set(camera.position.x, 0, camera.position.z);
       }
 
-      // Color grading: neutral/natural for cartoon style (toon pass handles cel shading)
-      colorGradePass.uniforms['neonBoost'].value =
-        weatherInfo.timeOfDay === 'night' || weatherInfo.timeOfDay === 'late_night' ? 0.6 : 0.3;
+      // Color grading: Schedule I style - vibrant saturated day, distinct night look
+      const isNight = weatherInfo.timeOfDay === 'night' || weatherInfo.timeOfDay === 'late_night';
+      colorGradePass.uniforms['neonBoost'].value = isNight ? 1.2 : 0.2;
       colorGradePass.uniforms['exposure'].value = renderer.toneMappingExposure;
-      colorGradePass.uniforms['saturation'].value = 1.0;
-      colorGradePass.uniforms['contrast'].value = 1.05;
-      colorGradePass.uniforms['vibrance'].value = 0.1;
-      colorGradePass.uniforms['tintShadows'].value.set(0x1a2a3a);
-      colorGradePass.uniforms['tintHighlights'].value.set(0xffeeb3);
-      colorGradePass.uniforms['tintBalance'].value = 0.5;
+      colorGradePass.uniforms['saturation'].value = isNight ? 1.15 : 1.3;
+      colorGradePass.uniforms['contrast'].value = isNight ? 1.15 : 1.1;
+      colorGradePass.uniforms['vibrance'].value = isNight ? 0.15 : 0.25;
+      // Day: warm neutral, Night: deep blue/teal with warm highlights
+      colorGradePass.uniforms['tintShadows'].value.set(isNight ? 0x0a1a2a : 0x1a2a3a);
+      colorGradePass.uniforms['tintHighlights'].value.set(isNight ? 0xffee88 : 0xffeeb3);
+      colorGradePass.uniforms['tintBalance'].value = isNight ? 0.6 : 0.5;
 
       // Bloom intensity by weather/time - reduced for cartoon style
       bloomPass.strength = weatherInfo.isRaining ? 0.8 : 0.5;

@@ -247,13 +247,13 @@ export const ToonShader = {
     cameraInverseProjectionMatrix: { value: new THREE.Matrix4() },
     cameraInverseViewMatrix: { value: new THREE.Matrix4() },
     aspect: { value: 1 },
-    // Toon parameters
-    lightBands: { value: 5 },        // number of cel-shading bands
-    outlineWidth: { value: 1.5 },    // outline thickness in pixels
+    // Toon parameters - Schedule I style: flat colors + bold outlines
+    lightBands: { value: 3 },        // minimal flat shading bands
+    outlineWidth: { value: 3.0 },    // bold black outlines
     outlineColor: { value: new THREE.Color(0x000000) },
-    outlineThreshold: { value: 0.05 }, // edge detection sensitivity
-    saturationBoost: { value: 1.6 }, // color saturation multiplier
-    contrastBoost: { value: 1.35 },  // contrast multiplier
+    outlineThreshold: { value: 0.03 }, // edge detection sensitivity (lower = more edges)
+    saturationBoost: { value: 1.75 }, // strong color saturation
+    contrastBoost: { value: 1.15 },  // moderate contrast (flat look)
   },
   vertexShader: `
     varying vec2 vUv;
@@ -343,24 +343,23 @@ export const ToonShader = {
       vec4 tex = texture2D(tDiffuse, uv);
       vec3 color = tex.rgb;
 
-      // 1. Cel shading - quantize luminance into bands
+      // 1. Strong color saturation for solid flat colors
       float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      color = mix(vec3(lum), color, saturationBoost);
+
+      // 2. Cel shading - quantize luminance into minimal bands (flat look)
       float banded = floor(lum * float(lightBands)) / float(lightBands);
       color = color * (banded / max(lum, 0.001));
 
-      // 2. Contrast boost
+      // 3. Mild contrast boost
       color = (color - 0.5) * contrastBoost + 0.5;
 
-      // 3. Saturation boost
-      float avg = (color.r + color.g + color.b) / 3.0;
-      color = mix(vec3(avg), color, saturationBoost);
-
-      // 4. Outline detection
+      // 4. Bold black outline detection (depth + normal Sobel)
       float pixelSize = outlineWidth / min(float(aspect * 1080.0), 1080.0);
       float outline = getOutline(uv, pixelSize);
-      outline = smoothstep(outlineThreshold, outlineThreshold + 0.04, outline);
+      outline = smoothstep(outlineThreshold, outlineThreshold + 0.02, outline);
 
-      // 5. Apply outline
+      // 5. Apply bold outline
       color = mix(color, outlineColor, outline);
 
       gl_FragColor = vec4(clamp(color, 0.0, 1.0), tex.a);
