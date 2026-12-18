@@ -421,6 +421,9 @@ export function GameCanvas({
     tracerLine.frustumCulled = false;
     scene.add(tracerLine);
 
+    const tracerStart = new THREE.Vector3();
+    const tracerEnd = new THREE.Vector3();
+
     const muzzleFlashMat = new THREE.MeshBasicMaterial({
       color: 0xfde047,
       transparent: true,
@@ -432,14 +435,18 @@ export function GameCanvas({
       opacity: 0.9,
     });
     const muzzleFlashGroup = new THREE.Group();
-    const muzzleCore = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), muzzleFlashMat);
-    const muzzleSpikeH = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.055, 0.055), muzzleSpikeMat);
-    const muzzleSpikeV = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.42, 0.055), muzzleSpikeMat);
-    const muzzleSpikeFwd = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.34, 6), muzzleFlashMat);
+    const muzzleCore = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), muzzleFlashMat);
+    const muzzleSpikeH = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.055, 0.055), muzzleSpikeMat);
+    const muzzleSpikeV = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.44, 0.055), muzzleSpikeMat);
+    const muzzleSpikeD1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.045, 0.045), muzzleSpikeMat);
+    muzzleSpikeD1.rotation.z = Math.PI * 0.25;
+    const muzzleSpikeD2 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.045, 0.045), muzzleSpikeMat);
+    muzzleSpikeD2.rotation.z = -Math.PI * 0.25;
+    const muzzleSpikeFwd = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.38, 8), muzzleFlashMat);
     muzzleSpikeFwd.rotation.x = Math.PI / 2;
-    muzzleSpikeFwd.position.z = 0.16;
-    const muzzleLight = new THREE.PointLight(0xffedd5, 0, 8.5, 1.5);
-    muzzleFlashGroup.add(muzzleCore, muzzleSpikeH, muzzleSpikeV, muzzleSpikeFwd, muzzleLight);
+    muzzleSpikeFwd.position.z = 0.18;
+    const muzzleLight = new THREE.PointLight(0xffedd5, 0, 9.5, 1.4);
+    muzzleFlashGroup.add(muzzleCore, muzzleSpikeH, muzzleSpikeV, muzzleSpikeD1, muzzleSpikeD2, muzzleSpikeFwd, muzzleLight);
     muzzleFlashGroup.visible = false;
     scene.add(muzzleFlashGroup);
 
@@ -847,7 +854,7 @@ export function GameCanvas({
         return false;
       }
 
-      if (!isUnderground && (nx < -146 || nx > 146 || nz < -136 || nz > 138)) return true;
+      if (!isUnderground && (nx < -262 || nx > 262 || nz < -262 || nz > 262)) return true;
       const r = 0.42;
       const list = isUnderground ? world.undergroundColliders : world.surfaceColliders;
       for (let i = 0; i < list.length; i++) {
@@ -951,7 +958,7 @@ export function GameCanvas({
       vyaw: number,
       underground = isUnderground,
     ): boolean => {
-      if (!underground && (vx < -144 || vx > 144 || vz < -134 || vz > 136)) return true;
+      if (!underground && (vx < -260 || vx > 260 || vz < -260 || vz > 260)) return true;
       const sinY = Math.sin(vyaw);
       const cosY = Math.cos(vyaw);
       const offsets = [-1.45, 0, 1.55];
@@ -976,7 +983,7 @@ export function GameCanvas({
     };
 
     const carStaticCollidesAt = (cx: number, cz: number): boolean => {
-      if (cx < -144 || cx > 144 || cz < -134 || cz > 136) return true;
+      if (cx < -260 || cx > 260 || cz < -260 || cz > 260) return true;
       const r = 1.25;
       for (let i = 0; i < world.surfaceColliders.length; i++) {
         const c = world.surfaceColliders[i];
@@ -989,7 +996,10 @@ export function GameCanvas({
     };
 
     const npcCollidesAt = (nx: number, nz: number, ignoreVehicles = false): boolean => {
-      if (nx < -144 || nx > 144 || nz < -134 || nz > 136) return true;
+      if (nx < -260 || nx > 260 || nz < -260 || nz > 260) return true;
+      if (!ignoreVehicles && world.groundHeightAt(nx, nz, false) < -0.55) {
+        return true;
+      }
       const r = 0.45;
       for (let i = 0; i < world.surfaceColliders.length; i++) {
         const c = world.surfaceColliders[i];
@@ -1424,7 +1434,17 @@ export function GameCanvas({
         if (tracerTimer <= 0) {
           tracerLine.visible = false;
         } else {
-          tracerMat.opacity = (tracerTimer / 0.16) * 0.92;
+          const tProg = 1 - tracerTimer / 0.16;
+          const headFrac = Math.min(1, tProg * 3.4);
+          const tailFrac = Math.max(0, tProg * 2.6 - 0.75);
+          tracerPositions[0] = tracerStart.x + (tracerEnd.x - tracerStart.x) * tailFrac;
+          tracerPositions[1] = tracerStart.y + (tracerEnd.y - tracerStart.y) * tailFrac;
+          tracerPositions[2] = tracerStart.z + (tracerEnd.z - tracerStart.z) * tailFrac;
+          tracerPositions[3] = tracerStart.x + (tracerEnd.x - tracerStart.x) * headFrac;
+          tracerPositions[4] = tracerStart.y + (tracerEnd.y - tracerStart.y) * headFrac;
+          tracerPositions[5] = tracerStart.z + (tracerEnd.z - tracerStart.z) * headFrac;
+          tracerGeo.attributes.position.needsUpdate = true;
+          tracerMat.opacity = Math.max(0, (tracerTimer / 0.16) * 0.95);
         }
       }
 
@@ -1947,45 +1967,95 @@ export function GameCanvas({
                 }
               }
 
+              let downedShotPed: WorldPedestrian | null = null;
+              if (isRanged && !bestPed) {
+                let bestDownDist = Infinity;
+                for (const ped of world.pedestrians) {
+                  if (
+                    ped.state !== 'knocked_out' &&
+                    ped.state !== 'ragdoll_ko' &&
+                    ped.state !== 'dismembered'
+                  ) {
+                    continue;
+                  }
+                  const pdx = ped.x - playerX;
+                  const pdz = ped.z - playerZ;
+                  const dist = Math.hypot(pdx, pdz);
+                  if (dist > range) continue;
+                  const dot = dist > 0.05 ? (pdx / dist) * fX + (pdz / dist) * fZ : 1;
+                  if (dot > 0.86 && dist < bestDownDist) {
+                    downedShotPed = ped;
+                    bestDownDist = dist;
+                  }
+                }
+              }
+
+              const hitTarget = bestPed ?? downedShotPed;
+
               if (isRanged) {
                 tracerTimer = 0.16;
                 fireEffectTimer = 0.28;
                 fireEffectSuppressed = pistolHasSuppressor;
 
-                const muzzleX = playerX + fX * 0.82 - Math.cos(playerYaw) * 0.42;
-                const muzzleY = playerY + (isCrouching ? 1.08 : 1.38);
-                const muzzleZ = playerZ + fZ * 0.82 + Math.sin(playerYaw) * 0.42;
-                tracerPositions[0] = muzzleX;
-                tracerPositions[1] = muzzleY;
-                tracerPositions[2] = muzzleZ;
-                if (bestPed) {
-                  tracerPositions[3] = bestPed.x;
-                  tracerPositions[4] = bestPed.y + (bestIsHeadshot ? 1.62 : 1.05);
-                  tracerPositions[5] = bestPed.z;
-                } else if (isAiming) {
-                  tracerPositions[3] = _raycaster.ray.origin.x + _raycaster.ray.direction.x * range;
-                  tracerPositions[4] = _raycaster.ray.origin.y + _raycaster.ray.direction.y * range;
-                  tracerPositions[5] = _raycaster.ray.origin.z + _raycaster.ray.direction.z * range;
+                const _muzzleWorldPos = new THREE.Vector3();
+                const wGroup = equippedWeapon ? agent47.weapons?.[equippedWeapon] : undefined;
+                if (wGroup) {
+                  if (equippedWeapon === 'weapon-pistol' && pistolHasSuppressor && agent47.pistolSuppressor) {
+                    const sTip = agent47.pistolSuppressor.userData.muzzleTip as THREE.Object3D | undefined;
+                    if (sTip) sTip.getWorldPosition(_muzzleWorldPos);
+                    else agent47.pistolSuppressor.getWorldPosition(_muzzleWorldPos);
+                  } else {
+                    const tip = wGroup.userData.muzzleTip as THREE.Object3D | undefined;
+                    if (tip) tip.getWorldPosition(_muzzleWorldPos);
+                    else wGroup.getWorldPosition(_muzzleWorldPos);
+                  }
                 } else {
-                  tracerPositions[3] = muzzleX + fX * range;
-                  tracerPositions[4] = muzzleY;
-                  tracerPositions[5] = muzzleZ + fZ * range;
+                  _muzzleWorldPos.set(
+                    playerX + fX * 0.82 - Math.cos(playerYaw) * 0.42,
+                    playerY + (isCrouching ? 1.08 : 1.38),
+                    playerZ + fZ * 0.82 + Math.sin(playerYaw) * 0.42,
+                  );
                 }
+                const muzzleX = _muzzleWorldPos.x;
+                const muzzleY = _muzzleWorldPos.y;
+                const muzzleZ = _muzzleWorldPos.z;
+
+                tracerStart.set(muzzleX, muzzleY, muzzleZ);
+                if (bestPed) {
+                  tracerEnd.set(bestPed.x, bestPed.y + (bestIsHeadshot ? 1.62 : 1.05), bestPed.z);
+                } else if (downedShotPed) {
+                  tracerEnd.set(downedShotPed.x, downedShotPed.y + 0.34, downedShotPed.z);
+                } else if (isAiming) {
+                  tracerEnd.set(
+                    _raycaster.ray.origin.x + _raycaster.ray.direction.x * range,
+                    _raycaster.ray.origin.y + _raycaster.ray.direction.y * range,
+                    _raycaster.ray.origin.z + _raycaster.ray.direction.z * range,
+                  );
+                } else {
+                  tracerEnd.set(muzzleX + fX * range, muzzleY, muzzleZ + fZ * range);
+                }
+
+                tracerPositions[0] = tracerStart.x;
+                tracerPositions[1] = tracerStart.y;
+                tracerPositions[2] = tracerStart.z;
+                tracerPositions[3] = tracerEnd.x;
+                tracerPositions[4] = tracerEnd.y;
+                tracerPositions[5] = tracerEnd.z;
                 tracerGeo.attributes.position.needsUpdate = true;
                 tracerLine.visible = true;
 
                 _shotDir
                   .set(
-                    tracerPositions[3] - muzzleX,
-                    tracerPositions[4] - muzzleY,
-                    tracerPositions[5] - muzzleZ,
+                    tracerEnd.x - muzzleX,
+                    tracerEnd.y - muzzleY,
+                    tracerEnd.z - muzzleZ,
                   )
                   .normalize();
 
                 const flashScale = pistolHasSuppressor
                   ? 0.42
                   : equippedWeapon === 'weapon-revolver'
-                    ? 1.25
+                    ? 1.35
                     : 1.0;
                 muzzleFlashMat.color.setHex(pistolHasSuppressor ? 0xbae6fd : 0xfef08a);
                 muzzleSpikeMat.color.setHex(pistolHasSuppressor ? 0x7dd3fc : 0xf97316);
@@ -1995,7 +2065,7 @@ export function GameCanvas({
                   muzzleY + _shotDir.y,
                   muzzleZ + _shotDir.z,
                 );
-                muzzleFlashGroup.scale.setScalar(flashScale);
+                muzzleFlashGroup.scale.setScalar(flashScale * (0.9 + Math.random() * 0.3));
                 muzzleFlashGroup.rotation.z = Math.random() * Math.PI;
                 muzzleFlashGroup.visible = true;
 
@@ -2026,22 +2096,43 @@ export function GameCanvas({
                   puff.mesh.visible = true;
                 });
 
-                if (bestPed) {
-                  impactSpark.position.set(
-                    tracerPositions[3],
-                    tracerPositions[4],
-                    tracerPositions[5],
-                  );
-                  impactSpark.visible = true;
-                } else {
-                  impactSpark.visible = false;
+                // Eject brass bullet casing on semi-automatic pistol fire
+                if (equippedWeapon === 'weapon-pistol') {
+                  const ejPort = wGroup?.userData.ejectionPort as THREE.Object3D | undefined;
+                  const ejPos = new THREE.Vector3();
+                  if (ejPort) ejPort.getWorldPosition(ejPos);
+                  else ejPos.copy(_muzzleWorldPos);
+                  const rightX = Math.cos(playerYaw);
+                  const rightZ = -Math.sin(playerYaw);
+                  world.goreSystem.spawnBulletCasing(ejPos.x, ejPos.y, ejPos.z, rightX, rightZ);
+                  soundEngine.playBulletCasingDrop();
                 }
 
-                // Subtle recoil kick on camera pitch when firing
+                // Keep yellow impact spark off flesh hits so the crimson blood burst stands out vividly
+                impactSpark.visible = !hitTarget && isAiming;
+                if (impactSpark.visible) {
+                  impactSpark.position.set(
+                    tracerEnd.x,
+                    tracerEnd.y,
+                    tracerEnd.z,
+                  );
+                }
+
+                // Tactile, visceral recoil punch on camera pitch & shake
+                const kickPitch = pistolHasSuppressor
+                  ? 0.016
+                  : equippedWeapon === 'weapon-revolver'
+                    ? 0.054
+                    : 0.034;
                 camPitch = THREE.MathUtils.clamp(
-                  camPitch - (pistolHasSuppressor ? 0.008 : 0.024),
+                  camPitch - kickPitch,
                   isAiming ? -0.38 : 0.08,
                   isAiming ? 0.24 : 1.15,
+                );
+                camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
+                camShake = Math.max(
+                  camShake,
+                  pistolHasSuppressor ? 0.05 : equippedWeapon === 'weapon-revolver' ? 0.18 : 0.11,
                 );
               }
 
@@ -2054,6 +2145,22 @@ export function GameCanvas({
                   Math.random(),
                   bestIsHeadshot,
                 );
+                if (isRanged) {
+                  const woundY = bestPed.y + (outcome.headshot ? 1.62 : 1.08);
+                  world.goreSystem.spawnGunshotBlood(
+                    bestPed.x,
+                    woundY,
+                    bestPed.z,
+                    _shotDir.x,
+                    _shotDir.z,
+                    outcome.headshot,
+                    outcome.knockedOut,
+                    equippedWeapon,
+                    world.groundHeightAt,
+                  );
+                  soundEngine.playBulletFleshImpact(outcome.headshot);
+                  camShake = Math.max(camShake, outcome.headshot ? 0.14 : 0.07);
+                }
                 if (outcome.knockedOut) {
                   soundEngine.playKnockout();
                   showToast(
@@ -2070,6 +2177,25 @@ export function GameCanvas({
                   if (!isRanged) soundEngine.playPunch(true);
                   showToast(`${bestPed.name}: Treffer (${outcome.hits}/${outcome.hitsNeeded})`);
                 }
+              } else if (downedShotPed && isRanged) {
+                world.goreSystem.spawnGunshotBlood(
+                  downedShotPed.x,
+                  downedShotPed.y + 0.34,
+                  downedShotPed.z,
+                  _shotDir.x,
+                  _shotDir.z,
+                  false,
+                  true,
+                  equippedWeapon,
+                  world.groundHeightAt,
+                );
+                downedShotPed.bleedTimer = Math.max(downedShotPed.bleedTimer ?? 0, 5.5);
+                downedShotPed.bleedPulseTimer = 0.08;
+                downedShotPed.bloodied = true;
+                downedShotPed.vx += _shotDir.x * 1.4;
+                downedShotPed.vz += _shotDir.z * 1.4;
+                downedShotPed.hitFlash = 0.35;
+                soundEngine.playBulletFleshImpact(false);
               } else if (!isRanged) {
                 soundEngine.playPunch(false);
               }
@@ -2497,6 +2623,56 @@ export function GameCanvas({
           const ped = world.pedestrians[pi];
           if (ped.hitFlash > 0) {
             ped.hitFlash = Math.max(0, ped.hitFlash - dt);
+          }
+          if (ped.rig.bloodWounds) {
+            ped.rig.bloodWounds.visible = Boolean(ped.bloodied || (ped.bleedTimer ?? 0) > 0);
+          }
+          if ((ped.bleedTimer ?? 0) > 0 && !isUnderground && !inVanInterior) {
+            ped.bleedTimer = Math.max(0, (ped.bleedTimer ?? 0) - dt);
+            ped.bleedPulseTimer = (ped.bleedPulseTimer ?? 0) - dt;
+            if (
+              ped.bleedPulseTimer <= 0 &&
+              ped.state !== 'done' &&
+              ped.state !== 'carried' &&
+              ped.state !== 'on_table'
+            ) {
+              ped.bleedPulseTimer = 0.14 + Math.random() * 0.08;
+              const isDown =
+                ped.state === 'knocked_out' ||
+                ped.state === 'ragdoll_ko' ||
+                ped.state === 'dismembered';
+              const bleedY = isDown ? ped.y + 0.28 : ped.y + 1.05;
+              const ang = Math.random() * Math.PI * 2;
+              world.goreSystem.spawnBloodBurst(
+                ped.x,
+                bleedY,
+                ped.z,
+                Math.cos(ang),
+                Math.sin(ang),
+                2.8,
+                6,
+                2.1,
+                0.55,
+              );
+              const gY = world.groundHeightAt(ped.x, ped.z, false);
+              if (Math.random() < 0.45) {
+                world.goreSystem.spawnBloodPool(
+                  ped.x + (Math.random() - 0.5) * 0.45,
+                  gY,
+                  ped.z + (Math.random() - 0.5) * 0.45,
+                  isDown ? 1.15 : 0.72,
+                );
+              } else {
+                world.goreSystem.spawnGroundSplatter(
+                  ped.x + (Math.random() - 0.5) * 0.7,
+                  gY,
+                  ped.z + (Math.random() - 0.5) * 0.7,
+                  ang,
+                  0.65 + Math.random() * 0.6,
+                  0.95 + Math.random() * 1.1,
+                );
+              }
+            }
           }
           if (ped.vanImpactCooldown > 0) {
             ped.vanImpactCooldown = Math.max(0, ped.vanImpactCooldown - dt);
@@ -3662,6 +3838,7 @@ export function GameCanvas({
 
       soundEngine.updateWeatherAudio(false, 0, false, true);
       rainSystem.dispose();
+      world.goreSystem.dispose();
       envTex.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {

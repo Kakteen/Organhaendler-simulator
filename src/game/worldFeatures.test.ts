@@ -27,6 +27,8 @@ import {
   isVanInAutoShopBay,
   SCHWARZMARKT_VAN_SPAWN,
 } from './worldData';
+import * as THREE from 'three';
+import { createVehiclePhysicsState, stepDynamicProps } from './worldPhysics';
 
 test('GAS_SHOP_ITEMS contains Bier, Zigaretten, Bananen, Donuts, Cola and Chips', () => {
   const names = GAS_SHOP_ITEMS.map((item) => item.name);
@@ -267,4 +269,45 @@ test('Schwarzmarkt barrier confines Van to elevator lane while keeping pedestria
     }
   }
 });
+
+test('no invisible boundary walls exist at the old +/-146 or south 138 perimeter', () => {
+  const hash = new TreeSpatialHash([]);
+  const prop = {
+    id: 'test-crate',
+    kind: 'crate' as const,
+    mesh: new THREE.Group(),
+    x: 150,
+    y: 0.4,
+    z: 150,
+    vx: 6,
+    vy: 0,
+    vz: 6,
+    rotX: 0,
+    yaw: 0,
+    rotZ: 0,
+    angVelX: 0,
+    angVelY: 0,
+    angVelZ: 0,
+    radius: 0.35,
+    halfHeight: 0.4,
+    mass: 10,
+    restitution: 0.3,
+    sleeping: false,
+    hitCooldown: 0,
+  };
+  stepDynamicProps(
+    [prop],
+    0.05,
+    () => 0,
+    [],
+    hash,
+    { x: 0, z: 0, yaw: 0, speed: 0 },
+    createVehiclePhysicsState(),
+    [],
+    { x: 0, y: 0, z: 0, vx: 0, vz: 0, inVehicle: false, isUnderground: false },
+    [],
+  );
+  assert.ok(prop.x > 150.1 && prop.z > 150.1, 'Dynamic props must travel past old +/-144/-134..136 bounds without bouncing off invisible walls');
+});
+
 

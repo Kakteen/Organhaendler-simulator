@@ -1178,6 +1178,67 @@ class SoundEngine {
     });
   }
 
+  playBulletFleshImpact(isHeadshot = false) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime + 0.012;
+
+    // 1. Sub-bass chest / cranial impact punch
+    this.playDampedBodyPulse(
+      ctx,
+      now,
+      this.jitter(isHeadshot ? 145 : 96, 0.08),
+      32,
+      0.045,
+      isHeadshot ? 0.28 : 0.22,
+      'sine',
+      0.06,
+    );
+
+    // 2. Wet arterial flesh splatter squelch
+    this.playFilteredNoise(
+      ctx,
+      now,
+      isHeadshot ? 0.14 : 0.095,
+      'bandpass',
+      this.jitter(isHeadshot ? 1420 : 1120, 0.14),
+      this.jitter(540, 0.12),
+      1.35,
+      isHeadshot ? 0.25 : 0.19,
+      'pink',
+      { saturate: true, streetSend: 0.08 },
+    );
+
+    // 3. Secondary exit-spray mist hiss
+    this.playFilteredNoise(
+      ctx,
+      now + 0.024,
+      0.11,
+      'bandpass',
+      this.jitter(2400, 0.15),
+      920,
+      0.9,
+      isHeadshot ? 0.15 : 0.1,
+      'white',
+    );
+
+    // 4. Crisp bone/skull crack on headshots
+    if (isHeadshot) {
+      this.playFilteredNoise(
+        ctx,
+        now + 0.004,
+        0.048,
+        'bandpass',
+        this.jitter(2650, 0.1),
+        900,
+        1.7,
+        0.22,
+        'crackle',
+        { saturate: true, streetSend: 0.12 },
+      );
+    }
+  }
+
   private playGunBang(
     ctx: AudioContext,
     strength: number,
@@ -1299,6 +1360,20 @@ class SoundEngine {
       );
       this.playModalResonance(ctx, now + offset, [
         { freq: this.jitter(idx === 0 ? 3450 : 2890, 0.06), gain: 0.038, decay: 0.014 },
+      ]);
+    });
+  }
+
+  playBulletCasingDrop() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [0, 0.052, 0.092].forEach((offset, idx) => {
+      const vol = 0.045 / (idx + 1);
+      const freq = this.jitter(idx === 0 ? 3850 : 4320, 0.08);
+      this.playModalResonance(ctx, now + offset, [
+        { freq, gain: vol, decay: 0.024 },
+        { freq: freq * 1.48, gain: vol * 0.42, decay: 0.014 },
       ]);
     });
   }

@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { AABB } from '../types/game';
 import { buildSeveredLimbMesh, NpcStyle } from './character';
-import { LimbId, PedCombatTarget, SEVERED_LIMB_LIFETIME_SEC } from './combatPhysics';
+import {
+  computeGunshotBloodProfile,
+  LimbId,
+  PedCombatTarget,
+  SEVERED_LIMB_LIFETIME_SEC,
+} from './combatPhysics';
 import { TreeSpatialHash } from './forest';
 
 export const VAN_WHEEL_OFFSETS = [
@@ -526,7 +531,7 @@ export function stepDynamicProps(
   const vanCos = Math.cos(van.yaw);
 
   const staticCollide = (px: number, pz: number, r: number): boolean => {
-    if (px < -144 || px > 144 || pz < -134 || pz > 136) return true;
+    if (px < -260 || px > 260 || pz < -260 || pz > 260) return true;
     for (let i = 0; i < surfaceColliders.length; i++) {
       const c = surfaceColliders[i];
       if (c.maxY < 0.7) continue;
@@ -739,6 +744,33 @@ interface BloodDroplet {
   vz: number;
   scale: number;
   life: number;
+  maxLife: number;
+  grounded: boolean;
+}
+
+interface BloodMistPuff {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  startScale: number;
+  endScale: number;
+  life: number;
+  maxLife: number;
+}
+
+interface BloodSplatterDecal {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  scaleX: number;
+  scaleZ: number;
+  life: number;
 }
 
 interface GroundDecal {
@@ -748,21 +780,54 @@ interface GroundDecal {
   targetScale: number;
 }
 
+export interface BulletCasingParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rotX: number;
+  yaw: number;
+  rotZ: number;
+  angVelX: number;
+  angVelY: number;
+  angVelZ: number;
+  life: number;
+  grounded: boolean;
+}
+
 export class GoreSystem {
   private group = new THREE.Group();
+  private casings: BulletCasingParticle[] = [];
+  private casingGeo: THREE.BufferGeometry;
+  private casingMat: THREE.MeshStandardMaterial;
+  private casingInst: THREE.InstancedMesh;
   private limbs: SeveredLimbBody[] = [];
   private droplets: BloodDroplet[] = [];
+  private dropletGeo: THREE.BufferGeometry;
+  private dropletMat: THREE.MeshStandardMaterial;
   private dropletInst: THREE.InstancedMesh;
+  private mistPuffs: BloodMistPuff[] = [];
+  private mistGeo: THREE.BufferGeometry;
+  private mistMat: THREE.MeshBasicMaterial;
+  private mistInst: THREE.InstancedMesh;
+  private splatters: BloodSplatterDecal[] = [];
+  private splatterGeo: THREE.BufferGeometry;
+  private splatterMat: THREE.MeshStandardMaterial;
+  private splatterInst: THREE.InstancedMesh;
+  private splatterCursor = 0;
   private bloodPools: GroundDecal[] = [];
   private tireMarks: GroundDecal[] = [];
   private dummy = new THREE.Object3D();
   private poolGeo = new THREE.CircleGeometry(0.45, 14);
   private poolMat = new THREE.MeshStandardMaterial({
-    color: 0x6b0f12,
-    roughness: 0.16,
-    metalness: 0.08,
+    color: 0x6b0b0f,
+    roughness: 0.12,
+    metalness: 0.12,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.92,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -781,13 +846,17 @@ export class GoreSystem {
 
   constructor(parent: THREE.Group) {
     parent.add(this.group);
-    const dropGeo = new THREE.SphereGeometry(0.065, 6, 6);
-    const dropMat = new THREE.MeshStandardMaterial({
-      color: 0x881317,
-      roughness: 0.25,
+
+    this.dropletGeo = new THREE.SphereGeometry(0.072, 6, 5);
+    this.dropletMat = new THREE.MeshStandardMaterial({
+      color: 0x9f1218,
+      emissive: 0x3b0406,
+      emissiveIntensity: 0.25,
+      roughness: 0.18,
+      metalness: 0.08,
     });
-    const maxDrops = 140;
-    this.dropletInst = new THREE.InstancedMesh(dropGeo, dropMat, maxDrops);
+    const maxDrops = 360;
+    this.dropletInst = new THREE.InstancedMesh(this.dropletGeo, this.dropletMat, maxDrops);
     this.dropletInst.frustumCulled = false;
     this.dropletInst.count = 0;
     for (let i = 0; i < maxDrops; i++) {
@@ -801,9 +870,99 @@ export class GoreSystem {
         vz: 0,
         scale: 1,
         life: 0,
+        maxLife: 1.6,
+        grounded: false,
       });
     }
-    this.group.add(this.dropletInst);
+
+    this.mistGeo = new THREE.SphereGeometry(0.22, 7, 6);
+    this.mistMat = new THREE.MeshBasicMaterial({
+      color: 0xb91c1c,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    });
+    const maxMist = 48;
+    this.mistInst = new THREE.InstancedMesh(this.mistGeo, this.mistMat, maxMist);
+    this.mistInst.frustumCulled = false;
+    this.mistInst.count = 0;
+    for (let i = 0; i < maxMist; i++) {
+      this.mistPuffs.push({
+        active: false,
+        x: 0,
+        y: -100,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        startScale: 0.5,
+        endScale: 2.2,
+        life: 0,
+        maxLife: 0.36,
+      });
+    }
+
+    this.splatterGeo = new THREE.CircleGeometry(0.32, 9);
+    this.splatterGeo.rotateX(-Math.PI / 2);
+    this.splatterMat = new THREE.MeshStandardMaterial({
+      color: 0x700a0e,
+      roughness: 0.14,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const maxSplatters = 160;
+    this.splatterInst = new THREE.InstancedMesh(this.splatterGeo, this.splatterMat, maxSplatters);
+    this.splatterInst.frustumCulled = false;
+    this.splatterInst.count = 0;
+    for (let i = 0; i < maxSplatters; i++) {
+      this.splatters.push({
+        active: false,
+        x: 0,
+        y: -100,
+        z: 0,
+        yaw: 0,
+        scaleX: 1,
+        scaleZ: 1,
+        life: 0,
+      });
+    }
+
+    this.casingGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.046, 8);
+    this.casingMat = new THREE.MeshStandardMaterial({
+      color: 0xeab308,
+      metalness: 0.95,
+      roughness: 0.22,
+    });
+    const maxCasings = 32;
+    this.casingInst = new THREE.InstancedMesh(this.casingGeo, this.casingMat, maxCasings);
+    this.casingInst.frustumCulled = false;
+    this.casingInst.count = 0;
+    for (let i = 0; i < maxCasings; i++) {
+      this.casings.push({
+        active: false,
+        x: 0,
+        y: -100,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rotX: 0,
+        yaw: 0,
+        rotZ: 0,
+        angVelX: 0,
+        angVelY: 0,
+        angVelZ: 0,
+        life: 0,
+        grounded: false,
+      });
+    }
+
+    this.group.add(this.dropletInst, this.mistInst, this.splatterInst, this.casingInst);
   }
 
   spawnSeveredLimb(
@@ -850,27 +1009,162 @@ export class GoreSystem {
     });
   }
 
-  spawnBloodBurst(x: number, y: number, z: number, dirX: number, dirZ: number, speed: number, count = 24) {
+  spawnBloodBurst(
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    speed: number,
+    count = 24,
+    upwardBoost = 2.4,
+    directionalBias = 0.72,
+  ) {
     let spawned = 0;
-    const baseSpd = 2.2 + Math.min(8, Math.abs(speed) * 0.7);
+    const len = Math.hypot(dirX, dirZ);
+    const nx = len > 0.001 ? dirX / len : 0;
+    const nz = len > 0.001 ? dirZ / len : 1;
+    const baseSpd = 2.4 + Math.min(11, Math.abs(speed) * 0.78);
     for (let i = 0; i < this.droplets.length && spawned < count; i++) {
       const d = this.droplets[i];
       if (d.active) continue;
       d.active = true;
-      d.x = x + (Math.random() - 0.5) * 0.35;
-      d.y = y + 0.15 + Math.random() * 0.25;
-      d.z = z + (Math.random() - 0.5) * 0.35;
-      d.vx = dirX * baseSpd * (0.6 + Math.random() * 0.8) + (Math.random() - 0.5) * 3.5;
-      d.vy = 2.2 + Math.random() * 3.8;
-      d.vz = dirZ * baseSpd * (0.6 + Math.random() * 0.8) + (Math.random() - 0.5) * 3.5;
-      d.scale = 0.65 + Math.random() * 1.15;
-      d.life = 1.4 + Math.random() * 0.8;
+      d.grounded = false;
+      d.x = x + (Math.random() - 0.5) * 0.26;
+      d.y = y + (Math.random() - 0.35) * 0.26;
+      d.z = z + (Math.random() - 0.5) * 0.26;
+      const isBackSplash = Math.random() > directionalBias;
+      const dirSign = isBackSplash ? -0.45 : 1.0;
+      const spread = isBackSplash ? 4.4 : 3.2;
+      d.vx = nx * baseSpd * dirSign * (0.55 + Math.random() * 0.85) + (Math.random() - 0.5) * spread;
+      d.vy = upwardBoost * (0.45 + Math.random() * 0.95) + Math.random() * 2.1;
+      d.vz = nz * baseSpd * dirSign * (0.55 + Math.random() * 0.85) + (Math.random() - 0.5) * spread;
+      d.scale = 0.78 + Math.random() * 1.35;
+      d.maxLife = 1.65 + Math.random() * 0.95;
+      d.life = d.maxLife;
       spawned++;
     }
   }
 
+  spawnBloodMist(x: number, y: number, z: number, dirX: number, dirZ: number, count = 8, spreadSpeed = 3.6) {
+    let spawned = 0;
+    const len = Math.hypot(dirX, dirZ);
+    const nx = len > 0.001 ? dirX / len : 0;
+    const nz = len > 0.001 ? dirZ / len : 1;
+    for (let i = 0; i < this.mistPuffs.length && spawned < count; i++) {
+      const m = this.mistPuffs[i];
+      if (m.active) continue;
+      m.active = true;
+      m.x = x + (Math.random() - 0.5) * 0.2;
+      m.y = y + (Math.random() - 0.4) * 0.22;
+      m.z = z + (Math.random() - 0.5) * 0.2;
+      const cone = 0.45 + Math.random() * 0.9;
+      m.vx = nx * spreadSpeed * cone + (Math.random() - 0.5) * 2.8;
+      m.vy = 0.6 + Math.random() * 2.2;
+      m.vz = nz * spreadSpeed * cone + (Math.random() - 0.5) * 2.8;
+      m.startScale = 0.55 + Math.random() * 0.45;
+      m.endScale = 2.0 + Math.random() * 1.35;
+      m.maxLife = 0.34 + Math.random() * 0.16;
+      m.life = m.maxLife;
+      spawned++;
+    }
+  }
+
+  spawnGroundSplatter(x: number, y: number, z: number, yaw: number, scaleX = 1.0, scaleZ = 1.4) {
+    const idx = this.splatterCursor % this.splatters.length;
+    this.splatterCursor = (this.splatterCursor + 1) % this.splatters.length;
+    const s = this.splatters[idx];
+    s.active = true;
+    s.x = x;
+    s.y = y + 0.086;
+    s.z = z;
+    s.yaw = yaw;
+    s.scaleX = scaleX;
+    s.scaleZ = scaleZ;
+    s.life = SEVERED_LIMB_LIFETIME_SEC;
+  }
+
+  spawnBulletCasing(x: number, y: number, z: number, rightX: number, rightZ: number) {
+    for (let i = 0; i < this.casings.length; i++) {
+      const c = this.casings[i];
+      if (c.active) continue;
+      c.active = true;
+      c.grounded = false;
+      c.x = x;
+      c.y = y;
+      c.z = z;
+      const speed = 2.5 + Math.random() * 0.9;
+      c.vx = rightX * speed + (Math.random() - 0.5) * 0.5;
+      c.vy = 2.4 + Math.random() * 1.1;
+      c.vz = rightZ * speed + (Math.random() - 0.5) * 0.5;
+      c.rotX = Math.random() * Math.PI;
+      c.yaw = Math.random() * Math.PI * 2;
+      c.rotZ = Math.random() * Math.PI;
+      c.angVelX = (Math.random() - 0.5) * 36;
+      c.angVelY = (Math.random() - 0.5) * 28;
+      c.angVelZ = (Math.random() - 0.5) * 36;
+      c.life = 14.0;
+      break;
+    }
+  }
+
+  spawnGunshotBlood(
+    x: number,
+    woundY: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    isHeadshot: boolean,
+    knockedOut: boolean,
+    weaponId: string | null | undefined,
+    groundHeightAt: (gx: number, gz: number, underground: boolean) => number,
+  ) {
+    const profile = computeGunshotBloodProfile(isHeadshot, knockedOut, weaponId);
+    const len = Math.hypot(dirX, dirZ);
+    const nx = len > 0.001 ? dirX / len : 0;
+    const nz = len > 0.001 ? dirZ / len : 1;
+    const perpX = -nz;
+    const perpZ = nx;
+    const shotYaw = Math.atan2(nx, nz);
+
+    // 1. Immediate crimson blood mist cloud at entry & exit wound
+    this.spawnBloodMist(x, woundY, z, nx, nz, profile.mistPuffs, isHeadshot ? 4.8 : 3.6);
+
+    // 2. High-velocity arterial exit-wound fountain + entry spray
+    this.spawnBloodBurst(
+      x + nx * 0.18,
+      woundY,
+      z + nz * 0.18,
+      nx,
+      nz,
+      profile.spraySpeed,
+      profile.droplets,
+      profile.upwardBoost,
+      0.78,
+    );
+
+    // 3. Expanding dark-crimson blood puddle beneath target
+    const baseGroundY = groundHeightAt(x, z, false);
+    this.spawnBloodPool(x + nx * 0.25, baseGroundY, z + nz * 0.25, profile.poolScale);
+    if (isHeadshot || knockedOut) {
+      this.spawnBloodPool(x + nx * 1.15, groundHeightAt(x + nx * 1.15, z + nz * 1.15, false), z + nz * 1.15, profile.poolScale * 0.85);
+    }
+
+    // 4. Directional arterial splatter trail sprayed along exit bullet path behind target
+    for (let i = 0; i < profile.groundSplatters; i++) {
+      const dist = 0.4 + Math.random() * (isHeadshot ? 4.8 : 3.6);
+      const lat = (Math.random() - 0.5) * (0.45 + dist * 0.42);
+      const sx = x + nx * dist + perpX * lat;
+      const sz = z + nz * dist + perpZ * lat;
+      const sy = groundHeightAt(sx, sz, false);
+      const wScale = 0.55 + Math.random() * 0.9;
+      const lScale = 1.2 + Math.random() * 1.85;
+      this.spawnGroundSplatter(sx, sy, sz, shotYaw + (Math.random() - 0.5) * 0.55, wScale, lScale);
+    }
+  }
+
   spawnBloodPool(x: number, y: number, z: number, scale = 1.0) {
-    if (this.bloodPools.length >= 64) {
+    if (this.bloodPools.length >= 84) {
       const oldest = this.bloodPools.shift();
       if (oldest) this.group.remove(oldest.mesh);
     }
@@ -878,13 +1172,13 @@ export class GoreSystem {
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = Math.random() * Math.PI * 2;
     mesh.position.set(x, y + 0.082, z);
-    mesh.scale.setScalar(0.25);
+    mesh.scale.setScalar(0.32);
     this.group.add(mesh);
     this.bloodPools.push({
       mesh,
       life: SEVERED_LIMB_LIFETIME_SEC,
       maxLife: SEVERED_LIMB_LIFETIME_SEC,
-      targetScale: scale * (0.85 + Math.random() * 0.55),
+      targetScale: scale * (0.9 + Math.random() * 0.55),
     });
   }
 
@@ -964,8 +1258,8 @@ export class GoreSystem {
       }
     }
 
-    // Update blood droplets
-    let activeCount = 0;
+    // Update flying stretched blood droplets + ground splat flattening
+    let activeDropCount = 0;
     for (let i = 0; i < this.droplets.length; i++) {
       const d = this.droplets[i];
       if (!d.active) continue;
@@ -974,25 +1268,137 @@ export class GoreSystem {
         d.active = false;
         continue;
       }
-      d.vy -= 11.5 * dt;
-      d.x += d.vx * dt;
-      d.y += d.vy * dt;
-      d.z += d.vz * dt;
-      const gY = groundHeightAt(d.x, d.z, false) + 0.08;
-      if (d.y <= gY) {
-        d.y = gY;
-        d.vx *= 0.2;
-        d.vz *= 0.2;
-        d.vy = 0;
+      if (!d.grounded) {
+        d.vy -= 12.2 * dt;
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+        d.z += d.vz * dt;
+        const gY = groundHeightAt(d.x, d.z, false) + 0.084;
+        if (d.y <= gY) {
+          d.y = gY;
+          d.vx = 0;
+          d.vy = 0;
+          d.vz = 0;
+          d.grounded = true;
+        }
       }
       this.dummy.position.set(d.x, d.y, d.z);
-      this.dummy.rotation.set(0, 0, 0);
-      this.dummy.scale.setScalar(d.scale * Math.min(1, d.life * 2));
+      const fade = Math.min(1, d.life * 2.2);
+      if (d.grounded) {
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(d.scale * 1.55 * fade, 0.18 * fade, d.scale * 1.55 * fade);
+      } else {
+        const spd = Math.hypot(d.vx, d.vy, d.vz);
+        this.dummy.lookAt(d.x + d.vx, d.y + d.vy, d.z + d.vz);
+        this.dummy.scale.set(
+          d.scale * 0.78 * fade,
+          d.scale * 0.78 * fade,
+          d.scale * (1.1 + Math.min(2.6, spd * 0.18)) * fade,
+        );
+      }
       this.dummy.updateMatrix();
-      this.dropletInst.setMatrixAt(activeCount++, this.dummy.matrix);
+      this.dropletInst.setMatrixAt(activeDropCount++, this.dummy.matrix);
     }
-    this.dropletInst.count = activeCount;
+    this.dropletInst.count = activeDropCount;
     this.dropletInst.instanceMatrix.needsUpdate = true;
+
+    // Update crimson blood mist bursts
+    let activeMistCount = 0;
+    for (let i = 0; i < this.mistPuffs.length; i++) {
+      const m = this.mistPuffs[i];
+      if (!m.active) continue;
+      m.life -= dt;
+      if (m.life <= 0) {
+        m.active = false;
+        continue;
+      }
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.z += m.vz * dt;
+      m.vx *= Math.exp(-5.0 * dt);
+      m.vy -= 1.4 * dt;
+      m.vz *= Math.exp(-5.0 * dt);
+      const prog = 1 - m.life / m.maxLife;
+      const sc =
+        (m.startScale + (m.endScale - m.startScale) * prog) *
+        (prog > 0.68 ? (1 - prog) / 0.32 : 1.0);
+      this.dummy.position.set(m.x, m.y, m.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.setScalar(Math.max(0.01, sc));
+      this.dummy.updateMatrix();
+      this.mistInst.setMatrixAt(activeMistCount++, this.dummy.matrix);
+    }
+    this.mistInst.count = activeMistCount;
+    this.mistInst.instanceMatrix.needsUpdate = true;
+
+    // Update directional ground splatters
+    let activeSplatterCount = 0;
+    for (let i = 0; i < this.splatters.length; i++) {
+      const s = this.splatters[i];
+      if (!s.active) continue;
+      s.life -= dt;
+      if (s.life <= 0) {
+        s.active = false;
+        continue;
+      }
+      const fade = Math.min(1, s.life * 0.25);
+      this.dummy.position.set(s.x, s.y, s.z);
+      this.dummy.rotation.set(0, s.yaw, 0);
+      this.dummy.scale.set(s.scaleX * fade, 1, s.scaleZ * fade);
+      this.dummy.updateMatrix();
+      this.splatterInst.setMatrixAt(activeSplatterCount++, this.dummy.matrix);
+    }
+    this.splatterInst.count = activeSplatterCount;
+    this.splatterInst.instanceMatrix.needsUpdate = true;
+
+    // Update ejected brass bullet casings
+    let activeCasingCount = 0;
+    for (let i = 0; i < this.casings.length; i++) {
+      const c = this.casings[i];
+      if (!c.active) continue;
+      c.life -= dt;
+      if (c.life <= 0) {
+        c.active = false;
+        continue;
+      }
+      if (!c.grounded) {
+        c.vy -= 9.81 * dt;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        c.z += c.vz * dt;
+        c.rotX += c.angVelX * dt;
+        c.yaw += c.angVelY * dt;
+        c.rotZ += c.angVelZ * dt;
+        const floorY = groundHeightAt(c.x, c.z, false) + 0.02;
+        if (c.y <= floorY) {
+          c.y = floorY;
+          if (c.vy < -1.6) {
+            c.vy = -c.vy * 0.35;
+            c.vx *= 0.62;
+            c.vz *= 0.62;
+            c.angVelX *= 0.5;
+            c.angVelY *= 0.5;
+            c.angVelZ *= 0.5;
+          } else {
+            c.vy = 0;
+            c.vx = 0;
+            c.vz = 0;
+            c.angVelX = 0;
+            c.angVelY = 0;
+            c.angVelZ = 0;
+            c.rotX = Math.PI * 0.5;
+            c.grounded = true;
+          }
+        }
+      }
+      this.dummy.position.set(c.x, c.y, c.z);
+      this.dummy.rotation.set(c.rotX, c.yaw, c.rotZ);
+      this.dummy.scale.set(1, 1, 1);
+      this.dummy.updateMatrix();
+      this.casingInst.setMatrixAt(activeCasingCount++, this.dummy.matrix);
+    }
+    this.casingInst.count = activeCasingCount;
+    this.casingInst.instanceMatrix.needsUpdate = true;
 
     // Expand blood pools and fade expired decals
     for (let i = this.bloodPools.length - 1; i >= 0; i--) {
@@ -1000,7 +1406,7 @@ export class GoreSystem {
       p.life -= dt;
       const curScale = p.mesh.scale.x;
       if (curScale < p.targetScale) {
-        p.mesh.scale.setScalar(Math.min(p.targetScale, curScale + dt * 1.4));
+        p.mesh.scale.setScalar(Math.min(p.targetScale, curScale + dt * 2.1));
       }
       if (p.life <= 0) {
         this.group.remove(p.mesh);
@@ -1015,5 +1421,20 @@ export class GoreSystem {
         this.tireMarks.splice(i, 1);
       }
     }
+  }
+
+  dispose() {
+    this.dropletGeo.dispose();
+    this.dropletMat.dispose();
+    this.mistGeo.dispose();
+    this.mistMat.dispose();
+    this.splatterGeo.dispose();
+    this.splatterMat.dispose();
+    this.casingGeo.dispose();
+    this.casingMat.dispose();
+    this.poolGeo.dispose();
+    this.poolMat.dispose();
+    this.treadGeo.dispose();
+    this.treadMat.dispose();
   }
 }

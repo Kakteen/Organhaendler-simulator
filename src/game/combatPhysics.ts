@@ -59,6 +59,9 @@ export interface RagdollBody {
   limbVels: RagdollLimbAngles;
   severedLimbs: SeveredLimbMap;
   underVehicleTimer: number;
+  bleedTimer?: number;
+  bleedPulseTimer?: number;
+  bloodied?: boolean;
 }
 
 export interface PedCombatTarget extends RagdollBody {
@@ -145,6 +148,9 @@ export function stepShopWorkerRespawn(ped: ShopWorkerTarget, dt: number): boolea
   ped.state = 'walking';
   ped.respawnActive = false;
   ped.respawnTimer = 0;
+  ped.bleedTimer = 0;
+  ped.bleedPulseTimer = 0;
+  ped.bloodied = false;
   ped.severedLimbs = createInitialSeveredLimbs();
   return true;
 }
@@ -205,6 +211,61 @@ export function createRagdollState(x: number, z: number, yaw: number): RagdollBo
     limbVels: createInitialRagdollLimbs(),
     severedLimbs: createInitialSeveredLimbs(),
     underVehicleTimer: 0,
+    bleedTimer: 0,
+    bleedPulseTimer: 0,
+    bloodied: false,
+  };
+}
+
+export interface GunshotBloodProfile {
+  droplets: number;
+  mistPuffs: number;
+  groundSplatters: number;
+  poolScale: number;
+  spraySpeed: number;
+  upwardBoost: number;
+  bleedDurationSec: number;
+}
+
+/**
+ * Computes visceral gunshot blood burst parameters scaled by headshot, knockout, and weapon caliber.
+ */
+export function computeGunshotBloodProfile(
+  isHeadshot: boolean,
+  knockedOut: boolean,
+  weaponId?: string | null,
+): GunshotBloodProfile {
+  const caliberMult = weaponId === 'weapon-revolver' ? 1.28 : 1.0;
+  if (isHeadshot) {
+    return {
+      droplets: Math.round(76 * caliberMult),
+      mistPuffs: Math.round(14 * caliberMult),
+      groundSplatters: Math.round(9 * caliberMult),
+      poolScale: 1.75 * caliberMult,
+      spraySpeed: 10.6 * caliberMult,
+      upwardBoost: 5.2,
+      bleedDurationSec: 7.5,
+    };
+  }
+  if (knockedOut) {
+    return {
+      droplets: Math.round(58 * caliberMult),
+      mistPuffs: Math.round(10 * caliberMult),
+      groundSplatters: Math.round(6 * caliberMult),
+      poolScale: 1.48 * caliberMult,
+      spraySpeed: 9.2 * caliberMult,
+      upwardBoost: 3.4,
+      bleedDurationSec: 6.5,
+    };
+  }
+  return {
+    droplets: Math.round(42 * caliberMult),
+    mistPuffs: Math.round(7 * caliberMult),
+    groundSplatters: Math.round(4 * caliberMult),
+    poolScale: 1.08 * caliberMult,
+    spraySpeed: 7.6 * caliberMult,
+    upwardBoost: 2.8,
+    bleedDurationSec: 4.5,
   };
 }
 
@@ -344,7 +405,15 @@ export function applyPlayerAttackHit(
   const headshotKo = isRanged && isHeadshot;
 
   ped.hits += headshotKo ? hitsNeeded : 1;
-  ped.hitFlash = 0.25;
+  ped.hitFlash = isRanged ? 0.36 : 0.25;
+
+  if (isRanged) {
+    const isKo = ped.hits >= hitsNeeded;
+    const blood = computeGunshotBloodProfile(headshotKo, isKo, weaponDef?.id);
+    ped.bleedTimer = Math.max(ped.bleedTimer ?? 0, blood.bleedDurationSec);
+    ped.bleedPulseTimer = 0.06;
+    ped.bloodied = true;
+  }
 
   if (ped.hits >= hitsNeeded) {
     const hSpeed = isRanged ? 6.8 : isBat ? 7.6 : 4.2;
@@ -357,6 +426,16 @@ export function applyPlayerAttackHit(
       hitsNeeded: headshotKo ? 1 : hitsNeeded,
       headshot: headshotKo,
     };
+  }
+
+  if (isRanged) {
+    // Non-lethal bullet impact visibly staggers and recoils the target backward while bleeding
+    const len = Math.hypot(dirX, dirZ);
+    const nx = len > 0.001 ? dirX / len : 0;
+    const nz = len > 0.001 ? dirZ / len : 1;
+    ped.stumbleTimer = Math.max(ped.stumbleTimer, 0.72);
+    ped.vx = nx * 4.4;
+    ped.vz = nz * 4.4;
   }
 
   if (isBat) {
@@ -496,6 +575,7 @@ export function applySpikedVanImpact(
   launchRagdoll(ped, dirX, dirZ, launchHoriz, launchVert, true, 0, seed);
   ped.state = 'dismembered';
   ped.staysDown = true;
+  ped.bloodied = true;
 
   return {
     triggered: true,
