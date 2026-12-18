@@ -27,6 +27,8 @@ export interface CharacterRig {
   briefcase?: THREE.Group;
   weapons?: Record<string, THREE.Group>;
   pistolSuppressor?: THREE.Object3D;
+  pistolSlide?: THREE.Group;
+  revolverHammer?: THREE.Mesh;
   walkPhase: number;
   skinMat?: THREE.MeshStandardMaterial;
   shirtMat?: THREE.MeshStandardMaterial;
@@ -37,6 +39,7 @@ export interface CharacterRig {
   maskMesh?: THREE.Mesh;
   hatMesh?: THREE.Mesh;
   badgeMesh?: THREE.Mesh;
+  bloodWounds?: THREE.Group;
 }
 
 export function applyNpcStyleToRig(rig: CharacterRig, style?: NpcStyle) {
@@ -65,6 +68,7 @@ export function applyCharacterCustomization(
 export function buildPistolModel(): {
   pistol: THREE.Group;
   suppressor: THREE.Group;
+  slideGroup: THREE.Group;
 } {
   const pistol = new THREE.Group();
 
@@ -174,22 +178,40 @@ export function buildPistolModel(): {
   const rearDotR = rearDotL.clone();
   rearDotR.position.x = 0.011;
 
-  pistol.add(
+  // Group reciprocating upper slide elements for blowback recoil animation
+  const slideGroup = new THREE.Group();
+  slideGroup.add(
     slideMain,
     slideBevelTop,
     breechBlock,
     hammer,
-    barrelTip,
     rearSight,
     frontSight,
     frontDot,
     rearDotL,
     rearDotR,
   );
+  pistol.add(slideGroup);
+
+  // Muzzle tip anchor for exact flash & tracer origin
+  const muzzleTip = new THREE.Object3D();
+  muzzleTip.position.set(0, 0.285, -0.064);
+  pistol.add(muzzleTip);
+  pistol.userData.muzzleTip = muzzleTip;
+
+  // Ejection port anchor for brass casing ejection
+  const ejectionPort = new THREE.Object3D();
+  ejectionPort.position.set(0.04, 0.145, -0.076);
+  pistol.add(ejectionPort);
+  pistol.userData.ejectionPort = ejectionPort;
 
   // 5. Detachable Modular Tactical Suppressor (knurled collar + fluted tube + front cap)
   const suppressor = new THREE.Group();
   suppressor.position.set(0, 0.275, -0.064);
+  const suppMuzzleTip = new THREE.Object3D();
+  suppMuzzleTip.position.set(0, 0.255, 0);
+  suppressor.add(suppMuzzleTip);
+  suppressor.userData.muzzleTip = suppMuzzleTip;
 
   const lockCollar = new THREE.Mesh(
     new THREE.CylinderGeometry(0.024, 0.024, 0.026, 12),
@@ -222,7 +244,7 @@ export function buildPistolModel(): {
   suppressor.visible = false;
   pistol.add(suppressor);
 
-  return { pistol, suppressor };
+  return { pistol, suppressor, slideGroup };
 }
 
 export interface NpcStyle {
@@ -618,13 +640,24 @@ export function buildAgent47(anisotropy: number): CharacterRig {
     steelMat,
   );
   revBarrel.position.set(0, 0.25, -0.05);
-  revolver.add(revGrip, revFrame, revCylinder, revBarrel);
+
+  const revHammer = new THREE.Mesh(
+    new THREE.BoxGeometry(0.016, 0.034, 0.022),
+    steelMat,
+  );
+  revHammer.position.set(0, 0.048, -0.065);
+  const revMuzzleTip = new THREE.Object3D();
+  revMuzzleTip.position.set(0, 0.365, -0.05);
+
+  revolver.add(revGrip, revFrame, revCylinder, revBarrel, revHammer, revMuzzleTip);
+  revolver.userData.muzzleTip = revMuzzleTip;
+  revolver.userData.hammer = revHammer;
   revolver.visible = false;
   right.forearmGroup.add(revolver);
   weapons['weapon-revolver'] = revolver;
 
   // Detailed 9mm Pistol + detachable tactical Suppressor
-  const { pistol, suppressor } = buildPistolModel();
+  const { pistol, suppressor, slideGroup } = buildPistolModel();
   pistol.position.set(0, -0.37, 0.12);
   pistol.rotation.x = Math.PI * 0.5;
   pistol.scale.setScalar(1.42);
@@ -647,6 +680,8 @@ export function buildAgent47(anisotropy: number): CharacterRig {
     briefcase: right.briefcase,
     weapons,
     pistolSuppressor: suppressor,
+    pistolSlide: slideGroup,
+    revolverHammer: revHammer,
     walkPhase: 0,
     suitMat,
     pantsMat,
@@ -741,6 +776,30 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
   torso.castShadow = true;
   torso.receiveShadow = true;
   bodyPivot.add(torso);
+
+  const bloodWoundMat = new THREE.MeshStandardMaterial({
+    color: 0x7f0d12,
+    emissive: 0x3b0406,
+    emissiveIntensity: 0.25,
+    roughness: 0.16,
+    metalness: 0.08,
+  });
+  const bloodWounds = new THREE.Group();
+  const frontWound = new THREE.Mesh(new THREE.SphereGeometry(0.115, 8, 6), bloodWoundMat);
+  frontWound.position.set(0.03, 1.09, 0.125);
+  frontWound.scale.set(1.25, 1.45, 0.36);
+  const backWound = new THREE.Mesh(new THREE.SphereGeometry(0.145, 8, 6), bloodWoundMat);
+  backWound.position.set(-0.02, 1.08, -0.128);
+  backWound.scale.set(1.35, 1.65, 0.36);
+  const shoulderSplatter = new THREE.Mesh(new THREE.SphereGeometry(0.075, 6, 5), bloodWoundMat);
+  shoulderSplatter.position.set(-0.14, 1.24, 0.1);
+  shoulderSplatter.scale.set(1.1, 1.2, 0.45);
+  const headWound = new THREE.Mesh(new THREE.SphereGeometry(0.095, 7, 6), bloodWoundMat);
+  headWound.position.set(0.04, 1.59, 0.165);
+  headWound.scale.set(1.1, 1.25, 0.45);
+  bloodWounds.add(frontWound, backWound, shoulderSplatter, headWound);
+  bloodWounds.visible = false;
+  bodyPivot.add(bloodWounds);
 
   const beltMesh = new THREE.Mesh(
     new THREE.CylinderGeometry(0.232, 0.232, 0.075, 10),
@@ -903,6 +962,7 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
     shirtMat,
     pantsMat,
     walkPhase: Math.random() * Math.PI * 2,
+    bloodWounds,
   };
 }
 
@@ -1097,6 +1157,10 @@ export function animateCharacterRig(
   rig.leftLeg.rotation.z = THREE.MathUtils.damp(rig.leftLeg.rotation.z, 0, 14, dt);
   rig.rightLeg.rotation.z = THREE.MathUtils.damp(rig.rightLeg.rotation.z, 0, 14, dt);
 
+  const isFirearm = equippedWeapon === 'weapon-pistol' || equippedWeapon === 'weapon-revolver';
+  const isRevolver = equippedWeapon === 'weapon-revolver';
+  const isBat = equippedWeapon === 'weapon-bat';
+
   let targetLeftKnee = isCrouch ? 0.48 : 0;
   let targetRightKnee = isCrouch ? 0.48 : 0;
   let targetLeftElbow = isCarrying ? -0.75 : -0.14;
@@ -1120,17 +1184,36 @@ export function animateCharacterRig(
     // Realistic knee bend when leg passes forward/upward during stride
     targetLeftKnee = Math.max(isCrouch ? 0.45 : 0.04, Math.max(0, -armPhase) * 0.68 * (amp / 0.72));
     targetRightKnee = Math.max(isCrouch ? 0.45 : 0.04, Math.max(0, armPhase) * 0.68 * (amp / 0.72));
-    rig.leftArm.rotation.x = isCarrying ? -1.1 : -swing * 0.82;
-    rig.rightArm.rotation.x = isCarrying
-      ? -1.1
-      : isAiming
-        ? -Math.PI * 0.45
-        : hasBriefcase
-          ? swing * 0.25 + 0.12
-          : swing * 0.82;
-    if (!isCarrying) {
+
+    if (isCarrying) {
+      rig.leftArm.rotation.x = -1.1;
+      rig.rightArm.rotation.x = -1.1;
+    } else if (isAiming && isFirearm) {
+      // Two-handed tactical shooting stance while moving
+      const aimSway = Math.sin(rig.walkPhase) * 0.025;
+      rig.rightArm.rotation.x = -Math.PI * 0.46 + aimSway;
+      rig.rightArm.rotation.y = -0.06;
+      rig.rightArm.rotation.z = -0.04;
+      rig.leftArm.rotation.x = -Math.PI * 0.44 + aimSway;
+      rig.leftArm.rotation.y = 0.44;
+      rig.leftArm.rotation.z = 0.26;
+      targetRightElbow = -0.10;
+      targetLeftElbow = -0.36;
+    } else if (isAiming) {
+      rig.rightArm.rotation.x = -Math.PI * 0.45;
+      rig.leftArm.rotation.x = -swing * 0.45;
+    } else if (isFirearm) {
+      // Low-ready forward combat carry when armed but not aiming
+      rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, -0.42, 14, dt);
+      rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, 0.18, 14, dt);
+      targetRightElbow = -0.32;
+      rig.leftArm.rotation.x = -swing * 0.82;
       targetLeftElbow = -0.25 - Math.max(0, -swing) * 0.45;
-      if (!isAiming && !hasBriefcase) {
+    } else {
+      rig.leftArm.rotation.x = -swing * 0.82;
+      rig.rightArm.rotation.x = hasBriefcase ? swing * 0.25 + 0.12 : swing * 0.82;
+      targetLeftElbow = -0.25 - Math.max(0, -swing) * 0.45;
+      if (!hasBriefcase) {
         targetRightElbow = -0.25 - Math.max(0, swing) * 0.45;
       }
     }
@@ -1138,24 +1221,38 @@ export function animateCharacterRig(
   } else {
     rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, isCrouch ? -0.32 : 0, 12, dt);
     rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, isCrouch ? -0.32 : 0, 12, dt);
-    rig.leftArm.rotation.x = THREE.MathUtils.damp(
-      rig.leftArm.rotation.x,
-      isCarrying ? -1.15 : Math.sin(rig.walkPhase) * 0.03,
-      10,
-      dt,
-    );
-    rig.rightArm.rotation.x = THREE.MathUtils.damp(
-      rig.rightArm.rotation.x,
-      isCarrying
-        ? -1.15
-        : isAiming
-          ? -Math.PI * 0.45
-          : hasBriefcase
-            ? 0.08
-            : -Math.sin(rig.walkPhase) * 0.03,
-      isAiming ? 20 : 10,
-      dt,
-    );
+
+    if (isCarrying) {
+      rig.leftArm.rotation.x = -1.15;
+      rig.rightArm.rotation.x = -1.15;
+    } else if (isAiming && isFirearm) {
+      // Disciplined two-handed Isosceles/Weaver stance
+      rig.rightArm.rotation.x = -Math.PI * 0.46;
+      rig.rightArm.rotation.y = -0.06;
+      rig.rightArm.rotation.z = -0.04;
+      rig.leftArm.rotation.x = -Math.PI * 0.44;
+      rig.leftArm.rotation.y = 0.44;
+      rig.leftArm.rotation.z = 0.26;
+      targetRightElbow = -0.10;
+      targetLeftElbow = -0.36;
+    } else if (isAiming) {
+      rig.rightArm.rotation.x = -Math.PI * 0.45;
+      rig.leftArm.rotation.x = 0;
+    } else if (isFirearm) {
+      // Restful low-ready handgun hold at waist
+      rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, -0.42, 14, dt);
+      rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, 0.18, 14, dt);
+      targetRightElbow = -0.32;
+      rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, Math.sin(rig.walkPhase) * 0.03, 10, dt);
+    } else {
+      rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, Math.sin(rig.walkPhase) * 0.03, 10, dt);
+      rig.rightArm.rotation.x = THREE.MathUtils.damp(
+        rig.rightArm.rotation.x,
+        hasBriefcase ? 0.08 : -Math.sin(rig.walkPhase) * 0.03,
+        10,
+        dt,
+      );
+    }
   }
 
   if (rig.leftShin) {
@@ -1165,27 +1262,81 @@ export function animateCharacterRig(
     rig.rightShin.rotation.x = THREE.MathUtils.damp(rig.rightShin.rotation.x, targetRightKnee, 14, dt);
   }
   if (rig.leftForearm) {
-    rig.leftForearm.rotation.x = THREE.MathUtils.damp(rig.leftForearm.rotation.x, targetLeftElbow, 14, dt);
+    rig.leftForearm.rotation.x = THREE.MathUtils.damp(rig.leftForearm.rotation.x, targetLeftElbow, 16, dt);
   }
   if (rig.rightForearm) {
-    rig.rightForearm.rotation.x = THREE.MathUtils.damp(rig.rightForearm.rotation.x, targetRightElbow, 14, dt);
+    rig.rightForearm.rotation.x = THREE.MathUtils.damp(rig.rightForearm.rotation.x, targetRightElbow, 16, dt);
   }
 
   if (punchProgress > 0) {
-    const punchArc = Math.sin(punchProgress * Math.PI);
-    if (isAiming) {
-      // Crisp pistol recoil kick while aiming
-      rig.rightArm.rotation.x = -Math.PI * 0.45 - 0.22 * punchArc;
-      rig.bodyPivot.rotation.y = -0.14;
+    if (isFirearm) {
+      // Snappy physics-based gunshot recoil curve: explosive snap in first 18%, smooth spring decay return
+      const snap = punchProgress < 0.18
+        ? Math.sin((punchProgress / 0.18) * Math.PI * 0.5)
+        : Math.pow(Math.max(0, 1 - (punchProgress - 0.18) / 0.82), 2.2);
+      const recoilMag = isRevolver ? 0.44 : 0.28;
+
+      if (isAiming) {
+        // Aiming recoil: muzzle flips sharply upward, two-handed grip absorbs impulse
+        rig.rightArm.rotation.x = -Math.PI * 0.46 - recoilMag * snap;
+        if (rig.rightForearm) rig.rightForearm.rotation.x = -0.10 - recoilMag * 0.85 * snap;
+        rig.rightArm.rotation.z = -0.04 - 0.08 * snap;
+
+        rig.leftArm.rotation.x = -Math.PI * 0.44 - recoilMag * 0.72 * snap;
+        if (rig.leftForearm) rig.leftForearm.rotation.x = -0.36 - recoilMag * 0.65 * snap;
+
+        rig.bodyPivot.rotation.x += (isRevolver ? 0.085 : 0.055) * snap;
+        rig.bodyPivot.rotation.y = -0.12 - 0.08 * snap;
+        rig.bodyPivot.position.y -= (isRevolver ? 0.028 : 0.018) * snap;
+        rig.head.rotation.x -= 0.06 * snap;
+      } else {
+        // Hipfire gunshot: point-shooting presentation forward with explosive vertical barrel lift
+        const hipBaseX = -1.24;
+        const hipElbow = -0.38;
+        const hipRecoil = isRevolver ? 0.52 : 0.36;
+
+        rig.rightArm.rotation.x = hipBaseX - hipRecoil * snap;
+        if (rig.rightForearm) rig.rightForearm.rotation.x = hipElbow - hipRecoil * 0.8 * snap;
+        rig.rightArm.rotation.z = 0.12 + 0.14 * snap;
+
+        rig.leftArm.rotation.x = -0.48;
+        if (rig.leftForearm) rig.leftForearm.rotation.x = -0.42;
+
+        rig.bodyPivot.rotation.x += 0.07 * snap;
+        rig.bodyPivot.rotation.y = -0.18 * snap;
+        rig.head.rotation.x -= 0.05 * snap;
+      }
+
+      // Mechanical weapon action: pistol slide blowback & revolver hammer kick
+      if (rig.pistolSlide) {
+        rig.pistolSlide.position.y = -0.042 * snap;
+      }
+      if (rig.revolverHammer) {
+        rig.revolverHammer.rotation.x = 0.65 * snap;
+      }
+    } else if (isBat) {
+      // Baseball bat full-body slugger swing
+      const swingArc = Math.sin(punchProgress * Math.PI);
+      rig.rightArm.rotation.x = -Math.PI * 0.35 - 1.2 * swingArc;
+      rig.rightArm.rotation.y = -0.8 + 1.6 * swingArc;
+      if (rig.rightForearm) rig.rightForearm.rotation.x = -0.45 * (1 - swingArc);
+      rig.bodyPivot.rotation.y = -0.55 + 1.1 * swingArc;
     } else {
-      rig.rightArm.rotation.x = -1.75 * punchArc;
-      if (rig.rightForearm) rig.rightForearm.rotation.x = -0.25 * punchArc;
-      rig.bodyPivot.rotation.y = -0.35 * punchArc;
+      // Bare-knuckle boxing cross punch
+      const punchArc = Math.sin(punchProgress * Math.PI);
+      rig.rightArm.rotation.x = -Math.PI * 0.52 * punchArc;
+      if (rig.rightForearm) rig.rightForearm.rotation.x = -0.25 * (1 - punchArc);
+      rig.leftArm.rotation.x = -0.75;
+      rig.bodyPivot.rotation.y = -0.45 * punchArc;
     }
   } else {
+    // Reset weapon slide & hammer when not firing
+    if (rig.pistolSlide) rig.pistolSlide.position.y = 0;
+    if (rig.revolverHammer) rig.revolverHammer.rotation.x = 0;
+
     rig.bodyPivot.rotation.y = THREE.MathUtils.damp(
       rig.bodyPivot.rotation.y,
-      isAiming ? -0.14 : moving ? Math.sin(rig.walkPhase) * 0.05 : 0,
+      isAiming ? -0.12 : moving ? Math.sin(rig.walkPhase) * 0.05 : 0,
       14,
       dt,
     );
@@ -1200,13 +1351,13 @@ export function animateCharacterRig(
     });
     const pistolMesh = rig.weapons['weapon-pistol'];
     if (pistolMesh) {
-      const targetRotX = isAiming ? Math.PI * 0.98 : Math.PI * 0.5;
-      pistolMesh.rotation.x = THREE.MathUtils.damp(pistolMesh.rotation.x, targetRotX, 18, dt);
+      const targetRotX = (isAiming || (punchProgress > 0 && isFirearm)) ? Math.PI * 0.98 : Math.PI * 0.5;
+      pistolMesh.rotation.x = THREE.MathUtils.damp(pistolMesh.rotation.x, targetRotX, 22, dt);
     }
     const revMesh = rig.weapons['weapon-revolver'];
     if (revMesh) {
-      const targetRotX = isAiming ? Math.PI * 0.98 : Math.PI * 0.5;
-      revMesh.rotation.x = THREE.MathUtils.damp(revMesh.rotation.x, targetRotX, 18, dt);
+      const targetRotX = (isAiming || (punchProgress > 0 && isFirearm)) ? Math.PI * 0.98 : Math.PI * 0.5;
+      revMesh.rotation.x = THREE.MathUtils.damp(revMesh.rotation.x, targetRotX, 22, dt);
     }
   }
   if (rig.pistolSuppressor) {

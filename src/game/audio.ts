@@ -1178,6 +1178,67 @@ class SoundEngine {
     });
   }
 
+  playBulletFleshImpact(isHeadshot = false) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime + 0.012;
+
+    // 1. Sub-bass chest / cranial impact punch
+    this.playDampedBodyPulse(
+      ctx,
+      now,
+      this.jitter(isHeadshot ? 145 : 96, 0.08),
+      32,
+      0.045,
+      isHeadshot ? 0.28 : 0.22,
+      'sine',
+      0.06,
+    );
+
+    // 2. Wet arterial flesh splatter squelch
+    this.playFilteredNoise(
+      ctx,
+      now,
+      isHeadshot ? 0.14 : 0.095,
+      'bandpass',
+      this.jitter(isHeadshot ? 1420 : 1120, 0.14),
+      this.jitter(540, 0.12),
+      1.35,
+      isHeadshot ? 0.25 : 0.19,
+      'pink',
+      { saturate: true, streetSend: 0.08 },
+    );
+
+    // 3. Secondary exit-spray mist hiss
+    this.playFilteredNoise(
+      ctx,
+      now + 0.024,
+      0.11,
+      'bandpass',
+      this.jitter(2400, 0.15),
+      920,
+      0.9,
+      isHeadshot ? 0.15 : 0.1,
+      'white',
+    );
+
+    // 4. Crisp bone/skull crack on headshots
+    if (isHeadshot) {
+      this.playFilteredNoise(
+        ctx,
+        now + 0.004,
+        0.048,
+        'bandpass',
+        this.jitter(2650, 0.1),
+        900,
+        1.7,
+        0.22,
+        'crackle',
+        { saturate: true, streetSend: 0.12 },
+      );
+    }
+  }
+
   private playGunBang(
     ctx: AudioContext,
     strength: number,
@@ -1299,6 +1360,20 @@ class SoundEngine {
       );
       this.playModalResonance(ctx, now + offset, [
         { freq: this.jitter(idx === 0 ? 3450 : 2890, 0.06), gain: 0.038, decay: 0.014 },
+      ]);
+    });
+  }
+
+  playBulletCasingDrop() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [0, 0.052, 0.092].forEach((offset, idx) => {
+      const vol = 0.045 / (idx + 1);
+      const freq = this.jitter(idx === 0 ? 3850 : 4320, 0.08);
+      this.playModalResonance(ctx, now + offset, [
+        { freq, gain: vol, decay: 0.024 },
+        { freq: freq * 1.48, gain: vol * 0.42, decay: 0.014 },
       ]);
     });
   }
@@ -1712,36 +1787,6 @@ class SoundEngine {
 
     // 3. Wet ground splatter droplets
     this.playFilteredNoise(ctx, now + 0.085, 0.14, 'bandpass', 1650, 650, 1.3, 0.09, 'crackle');
-  }
-
-  playGunImpact(headshot: boolean) {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const strength = headshot ? 1 : 0.72;
-
-    // Wet body-impact thud
-    this.playDampedBodyPulse(ctx, now, headshot ? 110 : 140, 38, 0.13, 0.3 * strength, 'sine', 0.12);
-
-    // Splatter / wet crackle
-    this.playFilteredNoise(
-      ctx,
-      now + 0.004,
-      0.18,
-      'bandpass',
-      headshot ? 2100 : 1450,
-      520,
-      1.15,
-      0.2 * strength,
-      'pink',
-      { saturate: true, streetSend: 0.12 },
-    );
-    this.playFilteredNoise(ctx, now + 0.018, 0.12, 'highpass', 2600, 900, 1.35, 0.1 * strength, 'crackle');
-
-    // Low gore squelch tail
-    this.playFilteredNoise(ctx, now + 0.06, 0.22, 'lowpass', 620, 180, 0.9, 0.12 * strength, 'brown', {
-      saturate: true,
-    });
   }
 
   playCarUpgrade() {

@@ -1184,20 +1184,7 @@ export function buildOakbridgeWorld(
     buildBridge(b.x, b.z, b.span, b.width, b.orientation, b.peak, b.isMain);
   });
 
-  // River invisible barriers (aligned cleanly with bridge rails so no gaps & no bridge overlap!)
-  addSurfaceCollider(42, -136, 36, 16, 2.0, 'Oak River');
-  addSurfaceCollider(63, -85.6, 13.6, 104.8, 2.0, 'Oak River');
-  addSurfaceCollider(63, -2.0, 13.6, 41.6, 2.0, 'Oak River');
-  addSurfaceCollider(63, 42.1, 13.6, 25.8, 2.0, 'Oak River');
-  addSurfaceCollider(31.55, 55, 49.3, 13.4, 2.0, 'Oak River');
-  addSurfaceCollider(-26.2, 55, 48.6, 13.4, 2.0, 'Oak River');
-  addSurfaceCollider(-73.75, 57, 24.5, 13.4, 2.0, 'Oak River');
-  addSurfaceCollider(-92, 88, 14.0, 56.0, 2.0, 'Oak River');
-  addSurfaceCollider(-69.4, 121, 45.2, 14.0, 2.0, 'Oak River');
-  addSurfaceCollider(3.4, 123, 81.2, 13.4, 2.0, 'Oak River');
-  addSurfaceCollider(76, 114, 64, 14.0, 2.0, 'Oak River');
-  addSurfaceCollider(118, 98, 36, 14.0, 2.0, 'Oak River');
-  addSurfaceCollider(145, 20, 22, 175, 2.0, 'Hafenbecken');
+  // No river or harbor invisible barriers — players can walk freely to shorelines and bridges
 
   const scaleGeometryUVs = (geo: THREE.BufferGeometry, su: number, sv: number) => {
     const uv = geo.attributes.uv;
@@ -4237,7 +4224,7 @@ export function buildOakbridgeWorld(
   );
 
   const allForestTrees = [...interiorTrees, ...outerTrees];
-  const treeHash = new TreeSpatialHash(interiorTrees);
+  const treeHash = new TreeSpatialHash(allForestTrees);
 
   // --- REALISTIC MULTI-SPECIES TREES (Textured Bark Trunks + Conifer Tiers + Broadleaf Oaks + River Boulders) ---
   const pineTrees = allForestTrees.filter((_, idx) => idx % 9 !== 0 && idx % 5 !== 0);
