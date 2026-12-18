@@ -357,14 +357,14 @@ export function GameCanvas({
     // Render scale (render resolution)
     const renderScale = gs.renderScale;
 
-    // Depth & normal render targets for toon outline detection
+    // Depth & normal render targets for toon outline detection (full resolution, matches composer)
     const depthRenderTarget = createDepthRenderTarget(
-      Math.floor((container.clientWidth || window.innerWidth) * renderScale),
-      Math.floor((container.clientHeight || window.innerHeight) * renderScale),
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
     );
     const normalRenderTarget = createNormalRenderTarget(
-      Math.floor((container.clientWidth || window.innerWidth) * renderScale),
-      Math.floor((container.clientHeight || window.innerHeight) * renderScale),
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
     );
     const depthMaterial = new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
@@ -380,6 +380,9 @@ export function GameCanvas({
     toonPass.uniforms['cameraInverseProjectionMatrix'].value = camera.projectionMatrixInverse;
     toonPass.uniforms['cameraInverseViewMatrix'].value = camera.matrixWorldInverse;
     toonPass.uniforms['aspect'].value = camera.aspect;
+    // Pass actual texture dimensions for correct pixel size calculation
+    toonPass.uniforms['texWidth'].value = container.clientWidth || window.innerWidth;
+    toonPass.uniforms['texHeight'].value = container.clientHeight || window.innerHeight;
 
     // Rain particle system
     const rainSystem = new RainParticleSystem(gs.rainParticles);

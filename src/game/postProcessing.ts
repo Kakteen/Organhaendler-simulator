@@ -247,13 +247,13 @@ export const ToonShader = {
     cameraInverseProjectionMatrix: { value: new THREE.Matrix4() },
     cameraInverseViewMatrix: { value: new THREE.Matrix4() },
     aspect: { value: 1 },
-    // Toon parameters - Schedule I style: flat colors + bold outlines
-    lightBands: { value: 3 },        // minimal flat shading bands
-    outlineWidth: { value: 3.0 },    // bold black outlines
+    // Toon parameters - Schedule I style: flat colors + outlines
+    lightBands: { value: 4 },        // flat shading bands
+    outlineWidth: { value: 1.5 },    // outline thickness in pixels
     outlineColor: { value: new THREE.Color(0x000000) },
-    outlineThreshold: { value: 0.03 }, // edge detection sensitivity (lower = more edges)
-    saturationBoost: { value: 1.75 }, // strong color saturation
-    contrastBoost: { value: 1.15 },  // moderate contrast (flat look)
+    outlineThreshold: { value: 0.15 }, // edge detection sensitivity
+    saturationBoost: { value: 1.5 }, // color saturation multiplier
+    contrastBoost: { value: 1.1 },   // moderate contrast (flat look)
   },
   vertexShader: `
     varying vec2 vUv;
@@ -272,6 +272,8 @@ export const ToonShader = {
     uniform mat4 cameraInverseProjectionMatrix;
     uniform mat4 cameraInverseViewMatrix;
     uniform float aspect;
+    uniform float texWidth;
+    uniform float texHeight;
     uniform int lightBands;
     uniform float outlineWidth;
     uniform vec3 outlineColor;
@@ -325,15 +327,15 @@ export const ToonShader = {
       vec3 n21 = getNormal(uv + vec2(0.0, pixelSize));
       vec3 n22 = getNormal(uv + vec2(pixelSize, pixelSize));
 
-      // Depth Sobel
+      // Depth Sobel (normalized to [0,1] range)
       float depthGx = (d02 + 2.0 * d12 + d22) - (d00 + 2.0 * d10 + d20);
       float depthGy = (d20 + 2.0 * d21 + d22) - (d00 + 2.0 * d01 + d02);
-      float depthEdge = length(vec2(depthGx, depthGy)) * 20.0;
+      float depthEdge = length(vec2(depthGx, depthGy)) * 8.0;
 
       // Normal Sobel
       vec3 normalGx = (n02 + 2.0 * n12 + n22) - (n00 + 2.0 * n10 + n20);
       vec3 normalGy = (n20 + 2.0 * n21 + n22) - (n00 + 2.0 * n01 + n02);
-      float normalEdge = max(length(normalGx), length(normalGy)) * 1.5;
+      float normalEdge = max(length(normalGx), length(normalGy)) * 2.0;
 
       return min(1.0, max(depthEdge, normalEdge));
     }
@@ -355,8 +357,8 @@ export const ToonShader = {
       color = (color - 0.5) * contrastBoost + 0.5;
 
       // 4. Bold black outline detection (depth + normal Sobel)
-      float pixelSize = outlineWidth / min(float(aspect * 1080.0), 1080.0);
-      float outline = getOutline(uv, pixelSize);
+      float pixelSize = 1.0 / min(texWidth, texHeight);
+      float outline = getOutline(uv, pixelSize * outlineWidth);
       outline = smoothstep(outlineThreshold, outlineThreshold + 0.02, outline);
 
       // 5. Apply bold outline
@@ -385,7 +387,7 @@ export function createDepthRenderTarget(width: number, height: number): THREE.We
     magFilter: THREE.NearestFilter,
     format: THREE.RGBAFormat,
     type: THREE.UnsignedByteType,
-    depthBuffer: true,
+    depthBuffer: false,
     stencilBuffer: false,
   });
   rt.texture.generateMipmaps = false;
