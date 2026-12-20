@@ -322,7 +322,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || capturingKey) return;
       if (e.target instanceof HTMLInputElement && e.code !== 'Escape') return;
-      if (e.code === settings.keyBindings.map && !settingsOpen && !hud.inVanInterior) {
+      if (e.code === settings.keyBindings.map && !settingsOpen && !hud.inVanInterior && !hud.inBuildingInterior) {
         setOrganBuyerOpen(false);
         setWeaponDealerOpen(false);
         setTableModalOpen(false);
@@ -364,7 +364,8 @@ export default function App() {
         !autoShopOpen &&
         !gasShopState.open &&
         !hud.inVehicle &&
-        !hud.inVanInterior
+        !hud.inVanInterior &&
+        !hud.inBuildingInterior
       ) {
         const slotMap: Record<string, string | null> = {
           Digit1: null,
@@ -422,6 +423,7 @@ export default function App() {
     savedProgress.consumables,
     hud.inVehicle,
     hud.inVanInterior,
+    hud.inBuildingInterior,
     hud.carryingNpc,
   ]);
 

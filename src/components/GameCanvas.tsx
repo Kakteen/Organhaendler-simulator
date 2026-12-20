@@ -77,6 +77,15 @@ import {
   summarizeNpcRoutines,
 } from '../game/npcRoutine';
 import {
+  BuildingDoorDef,
+  isCrowbarOwned,
+  isNighttimeForRespawn,
+  resolveBuildingDoorAction,
+  shouldNpcRespawnOnNightfall,
+  shouldTriggerNightRespawn,
+} from '../game/buildingDoors';
+import { BUILDING_INTERIOR_Y } from '../game/buildingInteriors';
+import {
   formatKeyCode,
   generateNpcOrgans,
   getDistrictAt,
@@ -111,6 +120,11 @@ import {
   SUSPICIOUS_DIALOGS,
   updateSpeechBubbles,
 } from '../game/npcSimulation';
+import {
+  buildWorldWarmupPasses,
+  computeWarmupProgress,
+  getWarmupPhaseLabel,
+} from '../game/worldWarmup';
 
 interface GameCanvasProps {
   inputRef: React.MutableRefObject<InputState>;
@@ -204,6 +218,10 @@ export function GameCanvas({
 }: GameCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [warmupState, setWarmupState] = useState<{ progress: number; label: string } | null>(() => ({
+    progress: 0,
+    label: 'Oakbridge wird initialisiert',
+  }));
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
@@ -304,6 +322,7 @@ export function GameCanvas({
     const renderer = new THREE.WebGLRenderer({
       antialias: activeProfile.antialias,
       powerPreference: 'high-performance',
+      preserveDrawingBuffer: isSoftwareGl,
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -389,10 +408,11 @@ export function GameCanvas({
     const agent47 = buildAgent47(effectiveAnisotropy);
     scene.add(agent47.root);
 
-    // Pre-allocated pooled surface point lights (avoids dozens of active shader lights on iPad/mobile)
-    const surfaceLightPool: THREE.PointLight[] = [0, 1, 2, 3].map(() => {
+    // Pre-allocated pooled surface point lights kept visible at constant budget on surface
+    // so entering new regions never changes NUM_POINT_LIGHTS and recompiles shaders mid-frame.
+    const surfaceLightPool: THREE.PointLight[] = [0, 1, 2, 3].map((_, idx) => {
       const pl = new THREE.PointLight(0xfbbf24, 0, 16, 1.5);
-      pl.visible = false;
+      pl.visible = idx < activeProfile.maxPointLights;
       world.surfaceGroup.add(pl);
       return pl;
     });
@@ -406,10 +426,10 @@ export function GameCanvas({
     rainSystem.setParticleBudget(activeProfile.rainParticles);
     scene.add(rainSystem.mesh);
 
-    const drivingHeadlight = new THREE.SpotLight(0xfef3c7, 36, 38, Math.PI * 0.24, 0.52, 1.25);
+    const drivingHeadlight = new THREE.SpotLight(0xfef3c7, 0, 38, Math.PI * 0.24, 0.52, 1.25);
     drivingHeadlight.position.set(0, 1.0, 2.35);
     drivingHeadlight.target.position.set(0, -0.2, 15.0);
-    drivingHeadlight.visible = false;
+    drivingHeadlight.visible = true;
     world.playerVan.mesh.add(drivingHeadlight, drivingHeadlight.target);
 
     // Blue-hour lighting accents for the Title Screen (clear street + Black Van headlights)
@@ -474,7 +494,9 @@ export function GameCanvas({
     muzzleSpikeFwd.rotation.x = Math.PI / 2;
     muzzleSpikeFwd.position.z = 0.18;
     const muzzleLight = new THREE.PointLight(0xffedd5, 0, 9.5, 1.4);
-    muzzleFlashGroup.add(muzzleCore, muzzleSpikeH, muzzleSpikeV, muzzleSpikeD1, muzzleSpikeD2, muzzleSpikeFwd, muzzleLight);
+    muzzleLight.visible = true;
+    scene.add(muzzleLight);
+    muzzleFlashGroup.add(muzzleCore, muzzleSpikeH, muzzleSpikeV, muzzleSpikeD1, muzzleSpikeD2, muzzleSpikeFwd);
     muzzleFlashGroup.visible = false;
     scene.add(muzzleFlashGroup);
 
@@ -523,44 +545,57 @@ export function GameCanvas({
       return { mesh, mat, life: 0, maxLife: 1.2 };
     });
 
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
+    // GPU shaders, textures, and geometry VBOs across all regions are pre-warmed
+    // progressively below right before the gameplay loop begins.
 
-    // Spawn in West-Waldstück forest clearing right beside the Black Van (unless ?spawn=gas-west / police / northwood)
+    // Spawn in West-Waldstück forest clearing right beside the Black Van (unless ?spawn=gas-west / police / police-door / northwood / home-door)
     const spawnParam = new URLSearchParams(window.location.search).get('spawn');
     let playerX =
       spawnParam === 'gas-west'
         ? -76.0
         : spawnParam === 'police'
           ? -20.8
-          : spawnParam === 'northwood'
-            ? -42.0
-            : -125.5;
+          : spawnParam === 'police-door'
+            ? -10.0
+            : spawnParam === 'northwood'
+              ? -42.0
+              : spawnParam === 'home-door'
+                ? -40.0
+                : -125.5;
     let playerY = 0;
     let playerZ =
       spawnParam === 'gas-west'
         ? 10.5
         : spawnParam === 'police'
           ? -17.0
-          : spawnParam === 'northwood'
-            ? -96.0
-            : 74.8;
+          : spawnParam === 'police-door'
+            ? -7.6
+            : spawnParam === 'northwood'
+              ? -96.0
+              : spawnParam === 'home-door'
+                ? -106.2
+                : 74.8;
     let playerVelY = 0;
     let playerYaw =
       spawnParam === 'gas-west'
         ? -Math.PI * 0.5
         : spawnParam === 'police'
           ? Math.PI * 0.5
-          : spawnParam === 'northwood'
-            ? 0
-            : Math.PI * 0.45;
+          : spawnParam === 'police-door' || spawnParam === 'home-door'
+            ? Math.PI
+            : spawnParam === 'northwood'
+              ? 0
+              : Math.PI * 0.45;
     let isGrounded = true;
     let isUnderground = false;
     let vanUnderground = false;
     let inVehicle = false;
     let activeCar: (WorldTrafficCar | WorldParkedCar) | null = null;
     let inVanInterior = false;
+    let inBuildingInterior = false;
+    let activeBuilding: BuildingDoorDef | null = null;
+    const unlockedHomes = new Set<string>();
+    const lootedHomes = new Set<string>();
     let carriedPed: WorldPedestrian | null = null;
     let punchAnimTimer = 0;
     let punchCooldown = 0;
@@ -684,13 +719,31 @@ export function GameCanvas({
       }
     };
 
-    const setEnvironmentLayer = (layer: 'surface' | 'underground' | 'van_interior') => {
+    const setEnvironmentLayer = (
+      layer: 'surface' | 'underground' | 'van_interior' | 'building_interior',
+    ) => {
       isUnderground = layer === 'underground';
       inVanInterior = layer === 'van_interior';
+      inBuildingInterior = layer === 'building_interior';
       cameraSnapped = false;
       world.surfaceGroup.visible = layer === 'surface';
       world.undergroundGroup.visible = layer === 'underground';
       world.vanInteriorGroup.visible = layer === 'van_interior';
+      world.buildingInteriors.group.visible = layer === 'building_interior';
+
+      const onSurfaceLayer = layer === 'surface';
+      drivingHeadlight.visible = onSurfaceLayer;
+      muzzleLight.visible = onSurfaceLayer;
+      if (!onSurfaceLayer) {
+        drivingHeadlight.intensity = 0;
+        muzzleLight.intensity = 0;
+      }
+      for (let i = 0; i < surfaceLightPool.length; i++) {
+        surfaceLightPool[i].visible = onSurfaceLayer && i < activeProfile.maxPointLights;
+        if (!onSurfaceLayer || i >= activeProfile.maxPointLights) {
+          surfaceLightPool[i].intensity = 0;
+        }
+      }
 
       if (layer === 'underground') {
         scene.background = sewerBgColor.clone();
@@ -718,10 +771,63 @@ export function GameCanvas({
         rimLight.intensity = 0.15;
         renderer.toneMappingExposure = 1.12;
         rainSystem.mesh.visible = false;
+      } else if (layer === 'building_interior') {
+        scene.background = new THREE.Color(0x1e2430);
+        scene.fog = null;
+        scene.environmentIntensity = 0.55;
+        world.skyDome.visible = false;
+        sunLight.color.setHex(0xfef9c3);
+        sunLight.intensity = 0.28;
+        hemiLight.color.setHex(0xf8fafc);
+        hemiLight.groundColor.setHex(0x64748b);
+        hemiLight.intensity = 1.05;
+        rimLight.intensity = 0.2;
+        renderer.toneMappingExposure = 1.12;
+        rainSystem.mesh.visible = false;
       } else {
         world.skyDome.visible = true;
         const lighting = getLightingForClock(worldClock, lightningTimer);
         applySurfaceWeatherVisuals(lighting, worldClock.wetness, lighting.streetLampsOn);
+      }
+    };
+
+    const respawnKilledNpcsAtNight = () => {
+      let respawned = 0;
+      for (const ped of world.pedestrians) {
+        if (
+          !shouldNpcRespawnOnNightfall({
+            state: ped.state,
+            isShopWorker: ped.isShopWorker,
+            isEjectedDriver: ped.isEjectedDriver,
+          })
+        ) {
+          continue;
+        }
+        const homeDoor = ped.schedule?.home;
+        const fallbackWp = ped.waypoints[0] ?? { x: ped.x, y: ped.z };
+        const rx = homeDoor ? homeDoor.doorX : fallbackWp.x;
+        const rz = homeDoor ? homeDoor.doorZ : fallbackWp.y;
+        Object.assign(ped, createRagdollState(rx, rz, 0));
+        ped.currentIdx = ped.waypoints.length > 0 ? 1 % ped.waypoints.length : 0;
+        ped.hits = 0;
+        ped.state = 'walking';
+        ped.respawnTimer = 0;
+        ped.fleeTimer = 0;
+        ped.organs = generateNpcOrgans(ped.wealthClass);
+        ped.severedLimbs = createInitialSeveredLimbs();
+        syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
+        ped.rig.root.rotation.set(0, 0, 0);
+        ped.rig.root.position.set(rx, world.groundHeightAt(rx, rz, false), rz);
+        ped.rig.root.visible = !isNighttimeForRespawn(worldClock.timeMinutes) || !homeDoor;
+        applyRagdollPose(ped.rig, ped.limbs);
+        respawned++;
+      }
+      if (respawned > 0) {
+        showToast(
+          respawned === 1
+            ? 'Nacht bricht an — 1 Bewohner ist zurückgekehrt'
+            : `Nacht bricht an — ${respawned} Bewohner sind zurückgekehrt`,
+        );
       }
     };
 
@@ -815,8 +921,10 @@ export function GameCanvas({
         const sens = settingsRef.current.cameraSensitivity;
         const ySign = settingsRef.current.invertY ? -1 : 1;
         camYaw -= dx * 0.0055 * sens;
-        const minPitch = inVanInterior ? -0.85 : inputRef.current.aimActive ? -0.35 : 0.08;
-        const maxPitch = inVanInterior ? 0.95 : inputRef.current.aimActive ? 0.72 : 1.15;
+        const minPitch =
+          inVanInterior || inBuildingInterior ? -0.75 : inputRef.current.aimActive ? -0.35 : 0.08;
+        const maxPitch =
+          inVanInterior || inBuildingInterior ? 0.9 : inputRef.current.aimActive ? 0.72 : 1.15;
         camPitch = THREE.MathUtils.clamp(
           camPitch + dy * 0.0045 * sens * ySign,
           minPitch,
@@ -859,6 +967,7 @@ export function GameCanvas({
         }
       } else if (
         !inVanInterior &&
+        !inBuildingInterior &&
         !inVehicle &&
         !pausedRef.current &&
         e.pointerType === 'mouse' &&
@@ -868,7 +977,7 @@ export function GameCanvas({
         canAimWeapon(
           progressRef.current.equippedWeapon,
           inVehicle,
-          inVanInterior,
+          inVanInterior || inBuildingInterior,
           Boolean(carriedPed),
         )
       ) {
@@ -878,7 +987,7 @@ export function GameCanvas({
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      if (inVanInterior) return;
+      if (inVanInterior || inBuildingInterior) return;
       camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.004, 3.8, 12.0);
     };
 
@@ -898,6 +1007,15 @@ export function GameCanvas({
     window.addEventListener('resize', onResize);
 
     const collidesAt = (nx: number, nz: number, py: number, ignoreVan = false): boolean => {
+      if (inBuildingInterior) {
+        const r = 0.34;
+        for (let i = 0; i < world.buildingInteriors.colliders.length; i++) {
+          if (colliderContains(world.buildingInteriors.colliders[i], nx, nz, r)) {
+            return true;
+          }
+        }
+        return false;
+      }
       if (inVanInterior) {
         const r = 0.28;
         for (let i = 0; i < world.vanInteriorColliders.length; i++) {
@@ -1344,10 +1462,14 @@ export function GameCanvas({
           if (world.puddleInst) world.puddleInst.visible = false;
           rainSystem.mesh.visible = false;
           drivingHeadlight.visible = false;
+          drivingHeadlight.intensity = 0;
+          muzzleLight.visible = false;
+          muzzleLight.intensity = 0;
           titleNightGroup.visible = true;
           agent47.root.visible = false;
           for (let i = 0; i < surfaceLightPool.length; i++) {
             surfaceLightPool[i].visible = false;
+            surfaceLightPool[i].intensity = 0;
           }
 
           world.playerVan.x = -1.2;
@@ -1383,6 +1505,8 @@ export function GameCanvas({
         vanPhys.chassisY = spawnY;
         setVanHeadlights(false);
         setEnvironmentLayer('surface');
+        drivingHeadlight.intensity = 0;
+        muzzleLight.intensity = 0;
         agent47.root.visible = true;
         cameraSnapped = false;
         lastPoolLimit = -1;
@@ -1396,6 +1520,7 @@ export function GameCanvas({
         prevSettingsWeatherMode = curSettings.weatherMode;
         urlWeatherLock = false;
       }
+      const prevClockMinutes = worldClock.timeMinutes;
       if (pendingTimePresetRef.current !== null) {
         worldClock.timeMinutes = pendingTimePresetRef.current;
         pendingTimePresetRef.current = null;
@@ -1434,18 +1559,27 @@ export function GameCanvas({
         if (lightningFlash) {
           lightningTimer = 0.24;
         }
-        if (thunderTrigger && !curSettings.muted && !isUnderground && !inVanInterior) {
+        if (
+          thunderTrigger &&
+          !curSettings.muted &&
+          !isUnderground &&
+          !inVanInterior &&
+          !inBuildingInterior
+        ) {
           soundEngine.playThunder();
         }
       } else {
         stepWorldClock(worldClock, 0);
+      }
+      if (shouldTriggerNightRespawn(prevClockMinutes, worldClock.timeMinutes)) {
+        respawnKilledNpcsAtNight();
       }
       if (lightningTimer > 0) {
         lightningTimer = Math.max(0, lightningTimer - dt);
       }
 
       const activeLighting = getLightingForClock(worldClock, lightningTimer);
-      if (!isUnderground && !inVanInterior) {
+      if (!isUnderground && !inVanInterior && !inBuildingInterior) {
         applySurfaceWeatherVisuals(activeLighting, worldClock.wetness, activeLighting.streetLampsOn);
         const headlightsActive =
           (inVehicle && !activeCar) ||
@@ -1456,13 +1590,19 @@ export function GameCanvas({
         const vanNearPlayer =
           !vanUnderground &&
           Math.hypot(playerX - world.playerVan.x, playerZ - world.playerVan.z) < 42;
-        drivingHeadlight.visible =
+        const headlightsOn =
           inVehicle && activeCar
             ? true
             : headlightsActive && (inVehicle || (activeLighting.streetLampsOn && vanNearPlayer));
+        drivingHeadlight.visible = true;
+        drivingHeadlight.intensity = headlightsOn ? 36 : 0;
+        muzzleLight.visible = true;
       } else {
         setVanHeadlights(false);
         drivingHeadlight.visible = false;
+        drivingHeadlight.intensity = 0;
+        muzzleLight.visible = false;
+        muzzleLight.intensity = 0;
       }
 
       const rainIntensity =
@@ -1474,18 +1614,19 @@ export function GameCanvas({
       soundEngine.updateWeatherAudio(
         worldClock.isRaining,
         rainIntensity > 0 ? Math.max(worldClock.wetness, rainIntensity) : 0,
-        isUnderground || inVanInterior,
+        isUnderground || inVanInterior || inBuildingInterior,
         pausedRef.current,
       );
 
       const inp = inputRef.current;
       const kb = curSettings.keyBindings;
 
-      // Update pooled dynamic surface lights based on player proximity and active profile
-      if (isUnderground || inVanInterior || activeProfile.maxPointLights <= 0) {
+      // Update pooled dynamic surface lights while keeping active slot count fixed at maxPointLights
+      if (isUnderground || inVanInterior || inBuildingInterior || activeProfile.maxPointLights <= 0) {
         if (lastPoolLimit !== 0) {
           for (let i = 0; i < surfaceLightPool.length; i++) {
             surfaceLightPool[i].visible = false;
+            surfaceLightPool[i].intensity = 0;
           }
           lastPoolLimit = 0;
         }
@@ -1520,7 +1661,11 @@ export function GameCanvas({
               pl.decay = src.decay;
               pl.position.set(src.x, src.y, src.z);
               pl.visible = true;
+            } else if (i < activeProfile.maxPointLights) {
+              pl.intensity = 0;
+              pl.visible = true;
             } else {
+              pl.intensity = 0;
               pl.visible = false;
             }
           }
@@ -1566,7 +1711,7 @@ export function GameCanvas({
       const aimEligibleNow = canAimWeapon(
         progressRef.current.equippedWeapon,
         inVehicle,
-        inVanInterior,
+        inVanInterior || inBuildingInterior,
         Boolean(carriedPed),
       );
       if (!aimEligibleNow && inp.aimActive) {
@@ -1576,7 +1721,7 @@ export function GameCanvas({
 
       // Sync walk-in / drive-in cutaway roofs (gas stations + auto-shop)
       inGasStationShop = false;
-      if (!isUnderground && !inVanInterior) {
+      if (!isUnderground && !inVanInterior && !inBuildingInterior) {
         for (const gs of world.gasStationInteriors) {
           const checkAllowed = !inVehicle || Boolean(gs.hideInVehicle);
           const inside =
@@ -1606,8 +1751,10 @@ export function GameCanvas({
       if (inp.cameraDeltaYaw !== 0 || inp.cameraDeltaPitch !== 0) {
         const ySign = curSettings.invertY ? -1 : 1;
         camYaw += inp.cameraDeltaYaw * curSettings.cameraSensitivity;
-        const minPitch = inVanInterior ? -0.85 : isAiming ? -0.38 : 0.08;
-        const maxPitch = inVanInterior ? 0.95 : isAiming ? 0.24 : 1.15;
+        const minPitch =
+          inVanInterior || inBuildingInterior ? -0.75 : isAiming ? -0.38 : 0.08;
+        const maxPitch =
+          inVanInterior || inBuildingInterior ? 0.9 : isAiming ? 0.24 : 1.15;
         camPitch = THREE.MathUtils.clamp(
           camPitch + inp.cameraDeltaPitch * curSettings.cameraSensitivity * ySign,
           minPitch,
@@ -1721,7 +1868,7 @@ export function GameCanvas({
       if (pausedRef.current) {
         soundEngine.updateVehicleAudio(false, 0, 0, true);
         soundEngine.updateAmbientAudio(false, isUnderground, true);
-        if (!inVanInterior) {
+        if (!inVanInterior && !inBuildingInterior) {
           sunLight.position.set(
             playerX + activeLighting.sunPosition.x * 0.55,
             activeLighting.sunPosition.y,
@@ -1735,7 +1882,11 @@ export function GameCanvas({
           lastHudEmit = -1;
         }
       } else {
-        soundEngine.updateAmbientAudio(true, isUnderground && !inVanInterior, false);
+        soundEngine.updateAmbientAudio(
+          true,
+          isUnderground && !inVanInterior && !inBuildingInterior,
+          false,
+        );
         let kbX = 0;
         let kbY = 0;
         if (keys[kb.forward] || keys['ArrowUp']) kbY += 1;
@@ -1748,7 +1899,7 @@ export function GameCanvas({
         const isSprinting =
           inp.sprint || Boolean(keys[kb.sprint] || keys['ShiftLeft'] || keys['ShiftRight']);
         const isBraking = inp.brake || Boolean(keys[kb.jump]);
-        const isCrouching = !inVehicle && !inVanInterior && inp.crouch;
+        const isCrouching = !inVehicle && !inVanInterior && !inBuildingInterior && inp.crouch;
 
         const pendingCons = pendingConsumableRef.current;
         if (pendingCons) {
@@ -1998,6 +2149,33 @@ export function GameCanvas({
           if (!collidesAt(playerX, nextZ, playerY)) playerZ = nextZ;
 
           playerY = -32;
+          playerYaw = camYaw;
+          agent47.root.visible = false;
+          inp.jumpPressed = false;
+          inp.punchPressed = false;
+        } else if (inBuildingInterior) {
+          // --- FIRST-PERSON MOVEMENT INSIDE HOUSES & PUBLIC BUILDINGS ---
+          _fwd.set(Math.sin(camYaw), 0, Math.cos(camYaw));
+          _right.set(-Math.cos(camYaw), 0, Math.sin(camYaw));
+
+          let wishX = _fwd.x * moveY + _right.x * moveX;
+          let wishZ = _fwd.z * moveY + _right.z * moveX;
+          const wishLen = Math.hypot(wishX, wishZ);
+          if (wishLen > 1) {
+            wishX /= wishLen;
+            wishZ /= wishLen;
+          }
+
+          const moveSpeed = Math.min(wishLen, 1) * 3.6;
+          const vx = wishLen > 0.01 ? (wishX / (wishLen || 1)) * moveSpeed : 0;
+          const vz = wishLen > 0.01 ? (wishZ / (wishLen || 1)) * moveSpeed : 0;
+
+          const nextX = playerX + vx * dt;
+          if (!collidesAt(nextX, playerZ, playerY)) playerX = nextX;
+          const nextZ = playerZ + vz * dt;
+          if (!collidesAt(playerX, nextZ, playerY)) playerZ = nextZ;
+
+          playerY = BUILDING_INTERIOR_Y;
           playerYaw = camYaw;
           agent47.root.visible = false;
           inp.jumpPressed = false;
@@ -2348,6 +2526,7 @@ export function GameCanvas({
                 muzzleFlashMat.color.setHex(pistolHasSuppressor ? 0xbae6fd : 0xfef08a);
                 muzzleSpikeMat.color.setHex(pistolHasSuppressor ? 0x7dd3fc : 0xf97316);
                 muzzleFlashGroup.position.set(muzzleX, muzzleY, muzzleZ);
+                muzzleLight.position.set(muzzleX, muzzleY, muzzleZ);
                 muzzleFlashGroup.lookAt(
                   muzzleX + _shotDir.x,
                   muzzleY + _shotDir.y,
@@ -3158,20 +3337,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             applyRagdollPose(ped.rig, ped.limbs);
             syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
           } else if (!ped.isShopWorker && !ped.isEjectedDriver && ped.state === 'done') {
-            ped.respawnTimer -= dt;
-            if (ped.respawnTimer <= 0) {
-              const startWp = ped.waypoints[0];
-              Object.assign(ped, createRagdollState(startWp.x, startWp.y, 0));
-              ped.currentIdx = 1 % ped.waypoints.length;
-              ped.hits = 0;
-              ped.state = 'walking';
-              ped.organs = generateNpcOrgans(ped.wealthClass);
-              ped.severedLimbs = createInitialSeveredLimbs();
-              syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
-              ped.rig.root.visible = true;
-              ped.rig.root.rotation.set(0, 0, 0);
-              applyRagdollPose(ped.rig, ped.limbs);
-            }
+            // Non-shop citizens stay down until nightfall (22:00) when killed/collected
+            ped.rig.root.visible = false;
           }
 
           // Shop workers (gas station clerks & KFZ-Meister) respawn 1 minute after being killed/KO'd
@@ -3522,7 +3689,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
         );
 
         // Update Gore System (Severed Limbs, Blood Spray, Ground Pools & Tire Marks)
-        if (!isUnderground && !inVanInterior) {
+        if (!isUnderground && !inVanInterior && !inBuildingInterior) {
           world.goreSystem.update(dt, world.groundHeightAt, (nx, nz) =>
             npcCollidesAt(nx, nz, true),
           );
@@ -3531,8 +3698,14 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
         // District Discovery Check (surface & underground)
         const currentDistrict = inVanInterior
           ? getDistrictAt(van.x, van.z, false)
-          : getDistrictAt(playerX, playerZ, isUnderground);
-        if (!inVanInterior && !progressRef.current.discoveredDistricts.includes(currentDistrict.id)) {
+          : inBuildingInterior && activeBuilding
+            ? getDistrictAt(activeBuilding.doorX, activeBuilding.doorZ, false)
+            : getDistrictAt(playerX, playerZ, isUnderground);
+        if (
+          !inVanInterior &&
+          !inBuildingInterior &&
+          !progressRef.current.discoveredDistricts.includes(currentDistrict.id)
+        ) {
           const updated: SavedProgress = {
             ...progressRef.current,
             discoveredDistricts: [
@@ -3636,6 +3809,42 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           vanInteriorCandidates.sort((a, b) => a.dist - b.dist);
           if (vanInteriorCandidates.length > 0) {
             closest = vanInteriorCandidates[0].point;
+          }
+        } else if (inBuildingInterior) {
+          const exitP = world.buildingInteriors.exitPos;
+          const lootP = world.buildingInteriors.lootPos;
+          const dExit = Math.hypot(playerX - exitP.x, playerZ - exitP.z);
+          const dLoot = Math.hypot(playerX - lootP.x, playerZ - lootP.z);
+          if (
+            activeBuilding &&
+            !activeBuilding.isPublic &&
+            !lootedHomes.has(activeBuilding.id) &&
+            dLoot <= 1.85 &&
+            dLoot <= dExit
+          ) {
+            closest = {
+              id: `loot-${activeBuilding.id}`,
+              type: 'building_loot',
+              title: `Bargeld einstecken (+$${activeBuilding.lootCash ?? 90})`,
+              subtitle: `Verstecktes Geld in ${activeBuilding.name}`,
+              district: currentDistrict.id,
+              x: lootP.x,
+              y: lootP.y,
+              z: lootP.z,
+              radius: 1.85,
+            };
+          } else if (dExit <= 1.95) {
+            closest = {
+              id: 'building-exit',
+              type: 'building_exit',
+              title: `${activeBuilding?.name ?? 'Gebäude'} verlassen`,
+              subtitle: 'Zurück nach draußen auf die Straße',
+              district: currentDistrict.id,
+              x: exitP.x,
+              y: exitP.y,
+              z: exitP.z,
+              radius: 1.95,
+            };
           }
         } else if (inVehicle) {
           if (!activeCar && !vanUnderground && Math.hypot(van.x - 99, van.z - 54) < 9.5) {
@@ -3821,6 +4030,50 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                   y: 0,
                   z: tc.z,
                   radius: 3.85,
+                };
+                closestDist = d;
+              }
+            }
+          }
+
+          // Enterable public buildings (free) & private homes (crowbar required)
+          if (!isUnderground && !carriedPed) {
+            const hasCrowbar = isCrowbarOwned(
+              progressRef.current.ownedWeapons,
+              progressRef.current.ownedUpgrades,
+            );
+            for (const door of world.buildingDoors) {
+              const d = Math.hypot(playerX - door.doorX, playerZ - door.doorZ);
+              if (d <= 2.65 && d < closestDist) {
+                const action = resolveBuildingDoorAction(
+                  door,
+                  hasCrowbar,
+                  unlockedHomes.has(door.id),
+                );
+                const title =
+                  action === 'enter'
+                    ? `${door.name} betreten`
+                    : action === 'break_in'
+                      ? `${door.name} aufbrechen (Brecheisen)`
+                      : `${door.name} verschlossen`;
+                const subtitle =
+                  action === 'enter'
+                    ? door.isPublic
+                      ? 'Öffentliches Gebäude · Frei zugänglich'
+                      : 'Aufgebrochenes Privathaus betreten'
+                    : action === 'break_in'
+                      ? 'Mit dem Brecheisen einbrechen & durchsuchen'
+                      : 'Brecheisen ($300) bei Viktor im Schwarzmarkt kaufen';
+                closest = {
+                  id: door.id,
+                  type: 'building_enter',
+                  title,
+                  subtitle,
+                  district: door.district,
+                  x: door.doorX,
+                  y: world.groundHeightAt(door.doorX, door.doorZ, false),
+                  z: door.doorZ,
+                  radius: 2.65,
                 };
                 closestDist = d;
               }
@@ -4080,7 +4333,118 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               } else {
                 onOpenAutoShopRef.current();
               }
+            } else if (closest.type === 'building_enter') {
+              const door = world.buildingDoors.find((b) => b.id === closest!.id);
+              if (door) {
+                const hasCrowbar = isCrowbarOwned(
+                  progressRef.current.ownedWeapons,
+                  progressRef.current.ownedUpgrades,
+                );
+                const action = resolveBuildingDoorAction(
+                  door,
+                  hasCrowbar,
+                  unlockedHomes.has(door.id),
+                );
+                if (action === 'locked') {
+                  showToast(
+                    `${door.name} verschlossen — kaufe das Brecheisen ($300) bei Viktor im Schwarzmarkt`,
+                  );
+                } else {
+                  if (action === 'break_in') {
+                    unlockedHomes.add(door.id);
+                    showToast(`${door.name} mit dem Brecheisen aufgebrochen!`);
+                  } else {
+                    showToast(`${door.name} betreten`);
+                  }
+                  activeBuilding = door;
+                  world.buildingInteriors.setTemplate(door.template, {
+                    showSleeper: !door.isPublic && isNighttimeForRespawn(worldClock.timeMinutes),
+                    showLoot: !door.isPublic && !lootedHomes.has(door.id),
+                    wallHex: door.wallHex,
+                  });
+                  setEnvironmentLayer('building_interior');
+                  const sp = world.buildingInteriors.spawnPos;
+                  playerX = sp.x;
+                  playerY = sp.y;
+                  playerZ = sp.z;
+                  playerYaw = Math.PI;
+                  camYaw = Math.PI;
+                  camPitch = 0.08;
+                  agent47.root.visible = false;
+                  soundEngine.playDoorLatch();
+                }
+              }
+            } else if (closest.type === 'building_loot') {
+              if (activeBuilding && !lootedHomes.has(activeBuilding.id)) {
+                const amount = activeBuilding.lootCash ?? 90;
+                lootedHomes.add(activeBuilding.id);
+                const updated: SavedProgress = {
+                  ...progressRef.current,
+                  cash: progressRef.current.cash + amount,
+                };
+                progressRef.current = updated;
+                onProgressRef.current(updated);
+                world.buildingInteriors.setTemplate(activeBuilding.template, {
+                  showSleeper:
+                    !activeBuilding.isPublic && isNighttimeForRespawn(worldClock.timeMinutes),
+                  showLoot: false,
+                  wallHex: activeBuilding.wallHex,
+                });
+                soundEngine.playPickup();
+                showToast(`+$${amount} aus ${activeBuilding.name} gestohlen!`);
+              }
+            } else if (closest.type === 'building_exit') {
+              const exitBuilding = activeBuilding;
+              activeBuilding = null;
+              setEnvironmentLayer('surface');
+              if (exitBuilding) {
+                const fwdX = Math.sin(exitBuilding.exitYaw);
+                const fwdZ = Math.cos(exitBuilding.exitYaw);
+                const rightX = Math.cos(exitBuilding.exitYaw);
+                const rightZ = -Math.sin(exitBuilding.exitYaw);
+                let ex = exitBuilding.doorX + fwdX * 0.55;
+                let ez = exitBuilding.doorZ + fwdZ * 0.55;
+                let foundSafe = false;
+                for (const fwdOff of [0.35, 0.9, 1.5, 2.2, 3.0, 4.0]) {
+                  for (const latOff of [0, 1.2, -1.2, 2.2, -2.2]) {
+                    const cx = exitBuilding.doorX + fwdX * fwdOff + rightX * latOff;
+                    const cz = exitBuilding.doorZ + fwdZ * fwdOff + rightZ * latOff;
+                    const gy = world.groundHeightAt(cx, cz, false);
+                    if (
+                      !collidesAt(cx, cz, gy) &&
+                      (!collidesAt(cx + fwdX * 0.45, cz + fwdZ * 0.45, gy) ||
+                        !collidesAt(cx + rightX * 0.45, cz + rightZ * 0.45, gy) ||
+                        !collidesAt(cx - rightX * 0.45, cz - rightZ * 0.45, gy))
+                    ) {
+                      ex = cx;
+                      ez = cz;
+                      foundSafe = true;
+                      break;
+                    }
+                  }
+                  if (foundSafe) break;
+                }
+                playerX = ex;
+                playerZ = ez;
+                playerY = world.groundHeightAt(playerX, playerZ, false);
+                // Face toward the building doorway on the sidewalk with camera cleanly outside over the street
+                const faceDoorYaw = exitBuilding.exitYaw + Math.PI;
+                playerYaw = faceDoorYaw;
+                camYaw = faceDoorYaw;
+              }
+              playerVelY = 0;
+              isGrounded = true;
+              prevPlayerX = playerX;
+              prevPlayerZ = playerZ;
+              camPitch = 0.28;
+              cameraSnapped = false;
+              agent47.root.visible = true;
+              agent47.root.position.set(playerX, playerY, playerZ);
+              soundEngine.playDoorLatch();
+              showToast(`${exitBuilding?.name ?? 'Gebäude'} verlassen`);
             }
+            closest = null;
+            clockHudDirty = true;
           } else if (carriedPed && !isUnderground) {
             // Drop carried NPC / Torso gently on the ground if nowhere near the van
             const dropX = playerX + Math.sin(playerYaw) * 0.9;
@@ -4110,7 +4474,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           if (toastTimer <= 0) toastText = null;
         }
 
-        if (!inVanInterior) {
+        if (!inVanInterior && !inBuildingInterior) {
           sunLight.position.set(
             playerX + activeLighting.sunPosition.x * 0.55,
             activeLighting.sunPosition.y,
@@ -4140,7 +4504,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               })),
           );
           let nearbyNpcStatus: string | null = null;
-          if (!inVehicle && !isUnderground && !inVanInterior) {
+          if (!inVehicle && !isUnderground && !inVanInterior && !inBuildingInterior) {
             let bestNpcD = 5.5;
             for (const p of world.pedestrians) {
               if (p.isEjectedDriver || p.state !== 'walking' || !p.rig.root.visible || !p.routinePhase) continue;
@@ -4161,6 +4525,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             vanInAutoShop,
             inVehicle,
             inVanInterior,
+            inBuildingInterior,
+            activeBuildingName: activeBuilding?.name ?? null,
             inGasStationShop,
             carryingNpc: Boolean(carriedPed),
             tableHasNpc: hasTableNpcRef.current,
@@ -4233,9 +4599,34 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                                     ? 'shop'
                                     : closest.type === 'auto_shop'
                                       ? 'auto_shop'
-                                      : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
-                                        ? 'vendor'
-                                        : 'sewer',
+                                      : closest.type === 'building_enter'
+                                        ? (() => {
+                                            const d = world.buildingDoors.find(
+                                              (b) => b.id === closest!.id,
+                                            );
+                                            if (!d) return 'door';
+                                            const act = resolveBuildingDoorAction(
+                                              d,
+                                              isCrowbarOwned(
+                                                progressRef.current.ownedWeapons,
+                                                progressRef.current.ownedUpgrades,
+                                              ),
+                                              unlockedHomes.has(d.id),
+                                            );
+                                            return act === 'locked'
+                                              ? 'door_locked'
+                                              : act === 'break_in'
+                                                ? 'door_crowbar'
+                                                : 'door';
+                                          })()
+                                        : closest.type === 'building_exit'
+                                          ? 'door'
+                                          : closest.type === 'building_loot'
+                                            ? 'shop'
+                                            : closest.type === 'organ_buyer' ||
+                                                closest.type === 'weapon_dealer'
+                                              ? 'vendor'
+                                              : 'sewer',
               };
             })(),
             isCrouching,
@@ -4243,8 +4634,16 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             isAiming,
             aimTargetInSight,
             aimHeadLocked,
-            playerX: inVanInterior ? van.x : playerX,
-            playerZ: inVanInterior ? van.z : playerZ,
+            playerX: inVanInterior
+              ? van.x
+              : inBuildingInterior && activeBuilding
+                ? activeBuilding.doorX
+                : playerX,
+            playerZ: inVanInterior
+              ? van.z
+              : inBuildingInterior && activeBuilding
+                ? activeBuilding.doorZ
+                : playerZ,
             playerYaw,
             patrols: world.patrols.map((p) => ({
               id: p.id,
@@ -4272,9 +4671,9 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
         camera.updateProjectionMatrix();
       }
 
-      // Camera Update: First-Person inside Van Interior, Third-Person Orbit / Over-Shoulder Aim outside
-      if (inVanInterior) {
-        const eyeY = playerY + 1.64;
+      // Camera Update: First-Person inside Van / Building Interiors, Third-Person Orbit / Over-Shoulder Aim outside
+      if (inVanInterior || inBuildingInterior) {
+        const eyeY = playerY + 1.62;
         camera.position.set(playerX, eyeY, playerZ);
         const lookDist = 3.0;
         _camTarget.set(
@@ -4350,7 +4749,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
 
       rainSystem.update(
         camera.position,
-        worldClock.isRaining && !isUnderground && !inVanInterior,
+        worldClock.isRaining && !isUnderground && !inVanInterior && !inBuildingInterior,
         rainIntensity,
         pausedRef.current ? 0 : dt,
       );
@@ -4372,11 +4771,82 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
       }
     };
 
-    if (isSoftwareGl) {
-      afterDraw(tick);
-    } else {
-      frameId = requestAnimationFrame(tick);
-    }
+    const warmupPasses = buildWorldWarmupPasses(isSoftwareGl);
+    let warmupIdx = 0;
+    const scheduleWarmupNext = (cb: () => void) => {
+      if (isSoftwareGl) {
+        frameId = window.setTimeout(cb, 16);
+      } else {
+        frameId = requestAnimationFrame(cb);
+      }
+    };
+
+    const runWarmupStep = () => {
+      if (disposed) return;
+      if (warmupIdx >= warmupPasses.length) {
+        camera.fov = 58;
+        camera.updateProjectionMatrix();
+        puddleOpacitySmooth = 0;
+        rainSystem.mesh.visible = false;
+        setEnvironmentLayer('surface');
+        lastPoolLimit = -1;
+        cameraSnapped = false;
+        clock.getDelta();
+        tick();
+        if (!disposed) {
+          setWarmupState(null);
+        }
+        return;
+      }
+
+      const pass = warmupPasses[warmupIdx];
+      setWarmupState({
+        progress: computeWarmupProgress(warmupIdx, warmupPasses.length),
+        label: getWarmupPhaseLabel(pass),
+      });
+
+      setEnvironmentLayer(pass.layer);
+      if (pass.layer === 'surface') {
+        drivingHeadlight.visible = true;
+        drivingHeadlight.intensity = 0;
+        muzzleLight.visible = true;
+        muzzleLight.intensity = 0;
+        for (let i = 0; i < surfaceLightPool.length; i++) {
+          const pl = surfaceLightPool[i];
+          pl.visible = i < activeProfile.maxPointLights;
+          pl.position.set(pass.lookX, 3.2, pass.lookZ);
+          pl.intensity = i === 0 && activeProfile.maxPointLights > 0 ? 4 : 0;
+        }
+        sunLight.position.set(pass.lookX - 45, 72, pass.lookZ + 85);
+        sunLight.target.position.set(pass.lookX, 0, pass.lookZ);
+        sunLight.target.updateMatrixWorld();
+        if (world.puddleInst) {
+          world.puddleInst.visible = Boolean(pass.enablePuddles);
+          world.puddleMat.opacity = pass.enablePuddles ? 0.35 : 0;
+        }
+        rainSystem.mesh.visible = Boolean(pass.enablePuddles);
+        world.lampBulbMat.emissiveIntensity = pass.enableNightProps ? 2.1 : 0.14;
+        world.warmWindowMat.emissiveIntensity = pass.enableNightProps ? 0.96 : 0.14;
+      }
+
+      camera.fov = pass.fov;
+      camera.updateProjectionMatrix();
+      camera.position.set(pass.camX, pass.camY, pass.camZ);
+      camera.lookAt(pass.lookX, pass.lookY, pass.lookZ);
+      if (world.skyDome.visible) {
+        world.skyDome.position.set(camera.position.x, 0, camera.position.z);
+      }
+      renderer.render(scene, camera);
+
+      warmupIdx++;
+      setWarmupState({
+        progress: computeWarmupProgress(warmupIdx, warmupPasses.length),
+        label: getWarmupPhaseLabel(warmupPasses[warmupIdx]),
+      });
+      scheduleWarmupNext(runWarmupStep);
+    };
+
+    scheduleWarmupNext(runWarmupStep);
 
     return () => {
       disposed = true;
@@ -4409,6 +4879,61 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
   return (
     <div className="fixed inset-0 w-full h-full touch-none">
       <div ref={mountRef} className="w-full h-full touch-none" />
+      {warmupState && (
+        <div
+          data-testid="loading-screen"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#07090d] p-6 select-none"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-amber-500/25 bg-[#0d1118] p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <svg viewBox="0 0 48 48" className="h-10 w-10 shrink-0" aria-hidden="true">
+                <path
+                  d="M24 3L42 12v14c0 10.5-7.6 16.9-18 19-10.4-2.1-18-8.5-18-19V12L24 3z"
+                  fill="#0d1117"
+                  stroke="#f59e0b"
+                  strokeWidth="2.4"
+                />
+                <path
+                  d="M14 29c4-10 16-10 20 0"
+                  fill="none"
+                  stroke="#f59e0b"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                <line x1="24" y1="13" x2="24" y2="21" stroke="#f4f4f5" strokeWidth="2.4" strokeLinecap="round" />
+                <circle cx="24" cy="29" r="3" fill="#f59e0b" />
+              </svg>
+              <div>
+                <h2 className="font-display text-xl font-bold tracking-tight text-white leading-none">
+                  Oakbridge
+                </h2>
+                <p className="mt-1 text-xs font-medium text-neutral-300">
+                  {warmupState.label}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(warmupState.progress * 100)}
+                className="h-2 w-full overflow-hidden rounded-full bg-neutral-800"
+              >
+                <div
+                  className="h-full rounded-full bg-amber-500 transition-[width] duration-150 ease-out"
+                  style={{ width: `${Math.round(warmupState.progress * 100)}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-mono-num text-neutral-400">
+                <span>Regionen & Texturen werden vorgeladen</span>
+                <span>{Math.round(warmupState.progress * 100)}%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {contextLost && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/90 text-center p-6">
           <div className="max-w-sm rounded-xl border border-neutral-800 bg-neutral-900 p-6">

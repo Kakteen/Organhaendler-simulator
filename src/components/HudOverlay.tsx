@@ -435,7 +435,7 @@ export function HudOverlay({
       >
         {/* TOP-LEFT: Minimap + District & Status Cluster */}
         <div className="pointer-events-auto flex min-w-0 items-start gap-2 sm:gap-2.5">
-          {!hud.inVanInterior && showMinimap && (
+          {!hud.inVanInterior && !hud.inBuildingInterior && showMinimap && (
             <div className="hidden sm:block shrink-0">
               <Minimap
                 playerX={hud.playerX}
@@ -459,12 +459,22 @@ export function HudOverlay({
               <div className="flex items-center gap-1.5 min-w-0">
                 <MapPin
                   className="h-4 w-4 shrink-0"
-                  style={{ color: hud.inVanInterior ? '#f59e0b' : hud.district.accentColor }}
+                  style={{
+                    color: hud.inVanInterior
+                      ? '#f59e0b'
+                      : hud.inBuildingInterior
+                        ? '#10b981'
+                        : hud.district.accentColor,
+                  }}
                 />
                 <span className="font-display truncate text-sm sm:text-base font-bold tracking-wide text-white leading-tight">
-                  {hud.inVanInterior ? 'Van · Laderaum' : hud.district.name}
+                  {hud.inVanInterior
+                    ? 'Van · Laderaum'
+                    : hud.inBuildingInterior
+                      ? (hud.activeBuildingName ?? 'Innenraum')
+                      : hud.district.name}
                 </span>
-                {!hud.inVanInterior && hud.district.wealthLabel && (
+                {!hud.inVanInterior && !hud.inBuildingInterior && hud.district.wealthLabel && (
                   <span
                     data-testid="hud-district-wealth"
                     className={`shrink-0 text-[10px] font-semibold font-mono-num ${
@@ -499,6 +509,7 @@ export function HudOverlay({
                 )}
                 {!hud.isUnderground &&
                   !hud.inVanInterior &&
+                  !hud.inBuildingInterior &&
                   typeof hud.activeNpcCount === 'number' && (
                     <>
                       <span aria-hidden="true" className="hidden sm:inline">·</span>
@@ -513,6 +524,12 @@ export function HudOverlay({
                       </span>
                     </>
                   )}
+                {hud.inBuildingInterior && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-emerald-300">Innenraum</span>
+                  </>
+                )}
                 {hud.inVanInterior && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -527,7 +544,10 @@ export function HudOverlay({
                     <span className="text-amber-300 font-semibold">Trägt NPC</span>
                   </>
                 )}
-                {!hud.carryingNpc && equippedWeaponInfo && !hud.inVanInterior && (
+                {!hud.carryingNpc &&
+                  equippedWeaponInfo &&
+                  !hud.inVanInterior &&
+                  !hud.inBuildingInterior && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="text-sky-300 truncate max-w-[140px]">
@@ -854,29 +874,37 @@ export function HudOverlay({
         )}
 
         {/* Subtle Nearby NPC Routine Status */}
-        {!hud.nearbyPrompt && hud.nearbyNpcStatus && !hud.inVehicle && !hud.inVanInterior && (
-          <div className="ob-panel rounded-lg px-3 py-1 text-[11px] font-medium text-neutral-200">
-            {hud.nearbyNpcStatus}
-          </div>
-        )}
+        {!hud.nearbyPrompt &&
+          hud.nearbyNpcStatus &&
+          !hud.inVehicle &&
+          !hud.inVanInterior &&
+          !hud.inBuildingInterior && (
+            <div className="ob-panel rounded-lg px-3 py-1 text-[11px] font-medium text-neutral-200">
+              {hud.nearbyNpcStatus}
+            </div>
+          )}
 
         {/* Contextual Interact Prompt */}
         {hud.nearbyPrompt && (
           <div
             data-testid="hud-interact-prompt"
             className={`ob-panel animate-ob-prompt rounded-xl px-4 py-2 text-center ${
-              hud.nearbyPrompt.actionType === 'carjack'
+              hud.nearbyPrompt.actionType === 'carjack' ||
+              hud.nearbyPrompt.actionType === 'door_locked'
                 ? 'border-rose-500/55'
-                : hud.nearbyPrompt.actionType === 'car'
-                  ? 'border-amber-400/50'
+                : hud.nearbyPrompt.actionType === 'car' ||
+                    hud.nearbyPrompt.actionType === 'door_crowbar'
+                  ? 'border-amber-400/55'
                   : 'border-emerald-500/45'
             }`}
           >
             <div
               className={`flex items-center justify-center gap-2 text-xs font-bold ${
-                hud.nearbyPrompt.actionType === 'carjack'
+                hud.nearbyPrompt.actionType === 'carjack' ||
+                hud.nearbyPrompt.actionType === 'door_locked'
                   ? 'text-rose-300'
-                  : hud.nearbyPrompt.actionType === 'car'
+                  : hud.nearbyPrompt.actionType === 'car' ||
+                      hud.nearbyPrompt.actionType === 'door_crowbar'
                     ? 'text-amber-300'
                     : 'text-emerald-300'
               }`}
@@ -893,7 +921,7 @@ export function HudOverlay({
         )}
 
         {/* Unified Weapon & Consumable Dock */}
-        {!hud.inVehicle && !hud.inVanInterior && (
+        {!hud.inVehicle && !hud.inVanInterior && !hud.inBuildingInterior && (
           <div className="pointer-events-auto flex max-w-[96vw] items-center justify-center gap-1.5">
             <div
               data-testid="weapon-hotbar"
@@ -1056,7 +1084,7 @@ export function HudOverlay({
                 <span aria-hidden="true">·</span>
                 <span>{formatKeyCode(kb.map)} Karte</span>
               </>
-            ) : hud.inVanInterior ? (
+            ) : hud.inVanInterior || hud.inBuildingInterior ? (
               <>
                 <span>WASD Bewegen</span>
                 <span aria-hidden="true">·</span>

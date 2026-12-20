@@ -145,7 +145,10 @@ export interface InteractablePoint {
     | 'wardrobe'
     | 'contract'
     | 'car_enter'
-    | 'car_hijack';
+    | 'car_hijack'
+    | 'building_enter'
+    | 'building_exit'
+    | 'building_loot';
   title: string;
   subtitle: string;
   district: DistrictId;
@@ -387,7 +390,10 @@ export interface HudSnapshot {
       | 'wardrobe'
       | 'contract'
       | 'car'
-      | 'carjack';
+      | 'carjack'
+      | 'door'
+      | 'door_locked'
+      | 'door_crowbar';
   } | null;
   isCrouching: boolean;
   isSprinting: boolean;
@@ -410,6 +416,8 @@ export interface HudSnapshot {
   activeNpcCount?: number;
   commutingNpcCount?: number;
   sleepingNpcCount?: number;
+  inBuildingInterior?: boolean;
+  activeBuildingName?: string | null;
 }
 
 export interface SavedProgress {

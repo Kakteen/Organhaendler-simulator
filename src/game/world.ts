@@ -61,6 +61,14 @@ import {
   NpcRoutinePhase,
   NpcScheduleDef,
 } from './npcRoutine';
+import {
+  buildOakbridgeBuildingDoors,
+  BuildingDoorDef,
+} from './buildingDoors';
+import {
+  buildBuildingInteriorSystem,
+  BuiltBuildingInteriors,
+} from './buildingInteriors';
 
 import {
   buildDynamicPropMesh,
@@ -243,6 +251,8 @@ export interface BuiltWorld {
   surfaceGroup: THREE.Group;
   undergroundGroup: THREE.Group;
   vanInteriorGroup: THREE.Group;
+  buildingDoors: BuildingDoorDef[];
+  buildingInteriors: BuiltBuildingInteriors;
   dynamicLightSources: DynamicPointLightSource[];
   asphaltMat: THREE.MeshStandardMaterial;
   sidewalkMat: THREE.MeshStandardMaterial;
@@ -1906,6 +1916,8 @@ export function buildOakbridgeWorld(
   };
 
   const chimneyBrickMat = new THREE.MeshStandardMaterial({ map: brickRedTex, roughness: 0.85 });
+  const houseWhiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
+  const houseBrassMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.8, metalness: 0.1 });
 
   // --- REWORKED SUBURBAN HOUSES (Textured Plaster, Pitched Gable Shingle Roof, Porch, 360° Windows, Chimneys & Planters) ---
   const buildSuburbanHouse = (
@@ -1920,19 +1932,17 @@ export function buildOakbridgeWorld(
     hGroup.position.set(hx, 0, hz);
     hGroup.rotation.y = rotY;
 
-    const wallMat = new THREE.MeshStandardMaterial({
+    const wallMat = getColorMat('houseWall', wallHex, {
       map: plasterTex,
-      color: wallHex,
       roughness: 1.0,
     });
-    const roofMat = new THREE.MeshStandardMaterial({
+    const roofMat = getColorMat('houseRoof', roofHex, {
       map: shingleTex,
-      color: roofHex,
       roughness: 1.0,
     });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
-    const shutterMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 1.0 });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.8, metalness: 0.1 });
+    const whiteMat = houseWhiteMat;
+    const shutterMat = getColorMat('houseShutter', roofHex, { roughness: 1.0 });
+    const brassMat = houseBrassMat;
     const hw = 10.6 * scale;
     const hh = 5.8 * scale;
     const hd = 8.6 * scale;
@@ -2196,6 +2206,47 @@ export function buildOakbridgeWorld(
     addSurfaceCollider(hx, hz, hw + 0.4, hd + 1.8, hh + 3.2, 'Wohnhaus', rotY);
   };
 
+  // Shared materials across all 3 walk-in gas stations to cut duplicate shader programs
+  const gasShopTileMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
+  const gasWallCreamMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
+  const gasStoreGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x81d4fa,
+    roughness: 0.4,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.45,
+  });
+  const gasDoorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
+  const gasBollardMat = new THREE.MeshStandardMaterial({ color: 0xff9800, roughness: 1.0 });
+  const gasKioskTrimMat = new THREE.MeshStandardMaterial({ color: 0xc62828, roughness: 1.0 });
+  const gasKioskAcMat = new THREE.MeshStandardMaterial({ color: 0x90a4ae, roughness: 1.0, metalness: 0.0 });
+  const gasShopBulbMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+  const gasCoolerFrameMat = new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 1.0, metalness: 0.0 });
+  const gasCoolerBackGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x81d4fa,
+    emissive: 0x03a9f4,
+    emissiveIntensity: 0.6,
+  });
+  const gasColaRedMat = new THREE.MeshStandardMaterial({ color: 0xc62828, roughness: 1.0 });
+  const gasBeerGreenMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 1.0 });
+  const gasShelfMat = new THREE.MeshStandardMaterial({ color: 0x546e7a, roughness: 1.0 });
+  const gasBananaMat = new THREE.MeshStandardMaterial({ color: 0xffd600, roughness: 1.0 });
+  const gasChipsMat = new THREE.MeshStandardMaterial({ color: 0xff9800, roughness: 1.0 });
+  const gasCounterBaseMat = new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 1.0 });
+  const gasCounterTopMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
+  const gasPinkDonutMat = new THREE.MeshStandardMaterial({ color: 0xf06292, roughness: 1.0 });
+  const gasChocoDonutMat = new THREE.MeshStandardMaterial({ color: 0x6d4c41, roughness: 1.0 });
+  const gasCigRackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+  const gasCigPackMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.4 });
+  const gasCanopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
+  const gasCanopyRedMat = new THREE.MeshStandardMaterial({ color: 0xc62828, roughness: 1.0 });
+  const gasPillarMat = new THREE.MeshStandardMaterial({ color: 0xd5d8dc, metalness: 0.0, roughness: 1.0 });
+  const gasPumpScreenMat = new THREE.MeshStandardMaterial({
+    color: 0x4db6ac,
+    emissive: 0x009688,
+    emissiveIntensity: 0.7,
+  });
+
   // --- COMPOSITE HERO LANDMARK BUILDERS (WALK-IN GAS STATIONS WITH CLERKS & SHELVES) ---
   const buildGasStation = (
     id: string,
@@ -2217,20 +2268,14 @@ export function buildOakbridgeWorld(
     gs.add(pad);
 
     // Tiled interior shop floor (lx: -5.7..5.7, lz: -5.9..-0.9)
-    const shopTileMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
+    const shopTileMat = gasShopTileMat;
     const shopFloor = new THREE.Mesh(new THREE.BoxGeometry(11.3, 0.08, 4.95), shopTileMat);
     shopFloor.position.set(0, 0.13, -3.4);
     shopFloor.receiveShadow = true;
     gs.add(shopFloor);
 
-    const wallCreamMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
-    const storeGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x81d4fa,
-      roughness: 0.4,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.45,
-    });
+    const wallCreamMat = gasWallCreamMat;
+    const storeGlassMat = gasStoreGlassMat;
 
     // Walk-in Shop Perimeter Walls (leaving center 2.5m doorway lx: -1.25..1.25 open)
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(11.4, 3.85, 0.26), wallCreamMat);
@@ -2264,15 +2309,13 @@ export function buildOakbridgeWorld(
     doorFrameL.position.set(-1.26, 1.48, -0.96);
     const doorFrameR = doorFrameL.clone();
     doorFrameR.position.x = 1.26;
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
-    const welcomeMat = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.03, 0.85), doorMat);
+    const welcomeMat = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.03, 0.85), gasDoorMat);
     welcomeMat.position.set(0, 0.165, -0.95);
     gs.add(backWall, leftWall, rightWall, doorHeader, doorFrameL, doorFrameR, welcomeMat);
 
     // Low vehicle-blocking bollards outside doorway (1.86m clear walkway for people, stops Van)
-    const bollardMat = new THREE.MeshStandardMaterial({ color: 0xff9800, roughness: 1.0 });
     [-1.05, 1.05].forEach((bx) => {
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.78, 8), bollardMat);
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.78, 8), gasBollardMat);
       b.position.set(bx, 0.48, -0.35);
       gs.add(b);
     });
@@ -2284,12 +2327,13 @@ export function buildOakbridgeWorld(
     shopRoof.castShadow = true;
     const kioskTrim = new THREE.Mesh(
       new THREE.BoxGeometry(11.8, 0.52, 5.4),
-      new THREE.MeshStandardMaterial({ color: 0xc62828, roughness: 1.0 }),
+      gasKioskTrimMat,
     );
     kioskTrim.position.set(0, 4.24, -3.4);
     const kioskAc = new THREE.Mesh(
       new THREE.BoxGeometry(2.0, 0.65, 1.4),
-      new THREE.MeshStandardMaterial({ color: 0x90a4ae, roughness: 1.0, metalness: 0.0 }),    );
+      gasKioskAcMat,
+    );
     kioskAc.position.set(2.8, 4.78, -3.6);
     roofGroup.add(shopRoof, kioskTrim, kioskAc);
     gs.add(roofGroup);
@@ -2297,7 +2341,7 @@ export function buildOakbridgeWorld(
     // Interior Warm Ceiling Light (emissive fixture + pooled dynamic light)
     const shopBulb = new THREE.Mesh(
       new THREE.BoxGeometry(2.8, 0.08, 0.45),
-      new THREE.MeshBasicMaterial({ color: 0xfef9c3 }),
+      gasShopBulbMat,
     );
     shopBulb.position.set(0, 3.78, -3.3);
     gs.add(shopBulb);
@@ -2306,40 +2350,31 @@ export function buildOakbridgeWorld(
     // 1. Back Wall Beverage Coolers (Bier & Cola) at lx = -2.6, lz = -5.25
     const coolerFrame = new THREE.Mesh(
       new THREE.BoxGeometry(3.4, 2.25, 0.8),
-      new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 1.0, metalness: 0.0 }),
+      gasCoolerFrameMat,
     );
     coolerFrame.position.set(-2.6, 1.25, -5.28);
     const coolerBackGlow = new THREE.Mesh(
       new THREE.BoxGeometry(3.1, 1.65, 0.06),
-      new THREE.MeshStandardMaterial({
-        color: 0x81d4fa,
-        emissive: 0x03a9f4,
-        emissiveIntensity: 0.6,
-      }),
+      gasCoolerBackGlowMat,
     );
     coolerBackGlow.position.set(-2.6, 1.38, -4.92);
     gs.add(coolerFrame, coolerBackGlow);
     // Cola cans & Beer bottles visible inside the cooler
-    const colaRedMat = new THREE.MeshStandardMaterial({ color: 0xc62828, roughness: 1.0 });
-    const beerGreenMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 1.0 });
     for (let cx = -3.9; cx <= -1.3; cx += 0.36) {
-      const colaCan = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.2, 8), colaRedMat);
+      const colaCan = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.2, 8), gasColaRedMat);
       colaCan.position.set(cx, 1.72, -4.84);
-      const beerBtl = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.28, 8), beerGreenMat);
+      const beerBtl = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.28, 8), gasBeerGreenMat);
       beerBtl.position.set(cx, 1.12, -4.84);
       gs.add(colaCan, beerBtl);
     }
 
     // 2. Center-Left Snack Gondola (Bananen & Chips) at lx = -2.8, lz = -3.1
-    const shelfMat = new THREE.MeshStandardMaterial({ color: 0x546e7a, roughness: 1.0 });
-    const snackShelf = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.48, 0.68), shelfMat);
+    const snackShelf = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.48, 0.68), gasShelfMat);
     snackShelf.position.set(-2.8, 0.88, -3.1);
-    const bananaMat = new THREE.MeshStandardMaterial({ color: 0xffd600, roughness: 1.0 });
-    const chipsMat = new THREE.MeshStandardMaterial({ color: 0xff9800, roughness: 1.0 });
     [-3.5, -3.0, -2.5, -2.0].forEach((sx) => {
-      const chipsBag = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.16), chipsMat);
+      const chipsBag = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.16), gasChipsMat);
       chipsBag.position.set(sx, 1.78, -3.0);
-      const bananaCrate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.22), bananaMat);
+      const bananaCrate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.22), gasBananaMat);
       bananaCrate.position.set(sx, 1.7, -3.22);
       gs.add(chipsBag, bananaCrate);
     });
@@ -2348,12 +2383,12 @@ export function buildOakbridgeWorld(
     // 3. Checkout Counter (Kasse & Donut-Vitrine) on Right at lx = 3.1, lz = -3.6
     const counterBase = new THREE.Mesh(
       new THREE.BoxGeometry(3.0, 1.05, 0.88),
-      new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 1.0 }),
+      gasCounterBaseMat,
     );
     counterBase.position.set(3.1, 0.65, -3.6);
     const counterTop = new THREE.Mesh(
       new THREE.BoxGeometry(3.12, 0.08, 0.96),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 }),
+      gasCounterTopMat,
     );
     counterTop.position.set(3.1, 1.21, -3.6);
     const register = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.32, 0.4), darkTrimMat);
@@ -2361,12 +2396,10 @@ export function buildOakbridgeWorld(
     // Glass Donut Case + Pink & Chocolate Donuts
     const donutCase = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.42, 0.54), storeGlassMat);
     donutCase.position.set(2.35, 1.46, -3.55);
-    const pinkDonutMat = new THREE.MeshStandardMaterial({ color: 0xf06292, roughness: 1.0 });
-    const chocoDonutMat = new THREE.MeshStandardMaterial({ color: 0x6d4c41, roughness: 1.0 });
     [2.1, 2.35, 2.6].forEach((dx, di) => {
       const donut = new THREE.Mesh(
         new THREE.TorusGeometry(0.08, 0.035, 8, 12),
-        di % 2 === 0 ? pinkDonutMat : chocoDonutMat,
+        di % 2 === 0 ? gasPinkDonutMat : gasChocoDonutMat,
       );
       donut.rotation.x = Math.PI / 2;
       donut.position.set(dx, 1.32, -3.55);
@@ -2375,12 +2408,11 @@ export function buildOakbridgeWorld(
     // Cigarette Display Rack behind the clerk on back wall
     const cigRack = new THREE.Mesh(
       new THREE.BoxGeometry(2.3, 1.15, 0.35),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }),
+      gasCigRackMat,
     );
     cigRack.position.set(3.2, 1.65, -5.52);
-    const cigPackMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.4 });
     for (let cx = 2.3; cx <= 4.1; cx += 0.35) {
-      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.25, 0.08), cigPackMat);
+      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.25, 0.08), gasCigPackMat);
       pack.position.set(cx, 1.85, -5.32);
       gs.add(pack);
     }
@@ -2436,8 +2468,8 @@ export function buildOakbridgeWorld(
     });
 
     // Tall wide forecourt canopy supported by steel pillars over 4 fuel pump islands
-    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 });
-    const canopyRedMat = new THREE.MeshStandardMaterial({ color: 0xc62828, roughness: 1.0 });
+    const canopyMat = gasCanopyMat;
+    const canopyRedMat = gasCanopyRedMat;
     const canopy = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.5, 5.8), canopyMat);
     canopy.position.set(0, 4.7, 2.9);
     canopy.castShadow = true;
@@ -2453,31 +2485,26 @@ export function buildOakbridgeWorld(
     canopySign.position.set(0, 4.95, 5.95);
     gs.add(canopySign);
 
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0xd5d8dc, metalness: 0.0, roughness: 1.0 });
     [-5.9, -3.35, 3.35, 5.9].forEach((px) => {
       [0.45, 5.35].forEach((pz) => {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 4.55, 8), pillarMat);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 4.55, 8), gasPillarMat);
         col.position.set(px, 2.32, pz);
         gs.add(col);
       });
     });
 
-    const pumpScreenMat = new THREE.MeshStandardMaterial({
-      color: 0x4db6ac,
-      emissive: 0x009688,
-      emissiveIntensity: 0.7,
-    });
     // Wide center walkway (lx: -1.175..+1.175) between pumps straight into shop entrance!
     [-4.6, -1.9, 1.9, 4.6].forEach((ix) => {
       const island = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.24, 1.15), concreteMat);
       island.position.set(ix, 0.18, 2.9);
       const pumpBody = new THREE.Mesh(
         new THREE.BoxGeometry(0.86, 1.55, 0.6),
-        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0 }),      );
+        gasCanopyMat,
+      );
       pumpBody.position.set(ix, 1.04, 2.9);
       const pumpTop = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.32, 0.66), canopyRedMat);
       pumpTop.position.set(ix, 1.94, 2.9);
-      const pumpScreen = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.36, 0.64), pumpScreenMat);
+      const pumpScreen = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.36, 0.64), gasPumpScreenMat);
       pumpScreen.position.set(ix, 1.42, 2.9);
       gs.add(island, pumpBody, pumpTop, pumpScreen);
     });
@@ -6240,6 +6267,38 @@ export function buildOakbridgeWorld(
 
   vanInteriorGroup.visible = false;
 
+  // Build enterable building door registry (9 public + 21 private homes) and shared interior system
+  const buildingDoors = buildOakbridgeBuildingDoors();
+  const buildingInteriors = buildBuildingInteriorSystem(scene);
+
+  // Subtle single-draw-call doorway welcome mat markers so players spot enterable doors immediately
+  const matGeo = new THREE.BoxGeometry(1.45, 0.045, 0.82);
+  const matBaseMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.05,
+    emissive: 0x111827,
+    emissiveIntensity: 0.25,
+  });
+  const doorMatInst = new THREE.InstancedMesh(matGeo, matBaseMat, buildingDoors.length);
+  doorMatInst.receiveShadow = true;
+  doorMatInst.castShadow = false;
+  const _doorMatDummy = new THREE.Object3D();
+  const _doorMatColor = new THREE.Color();
+  buildingDoors.forEach((door, i) => {
+    const gy = groundHeightAt(door.doorX, door.doorZ, false);
+    _doorMatDummy.position.set(door.doorX, gy + 0.028, door.doorZ);
+    _doorMatDummy.rotation.set(0, door.exitYaw, 0);
+    _doorMatDummy.updateMatrix();
+    doorMatInst.setMatrixAt(i, _doorMatDummy.matrix);
+    // Emerald tint for freely enterable public buildings, warm amber for crowbar-locked private homes
+    _doorMatColor.setHex(door.isPublic ? 0x10b981 : 0xf59e0b);
+    doorMatInst.setColorAt(i, _doorMatColor);
+  });
+  doorMatInst.instanceMatrix.needsUpdate = true;
+  if (doorMatInst.instanceColor) doorMatInst.instanceColor.needsUpdate = true;
+  surfaceGroup.add(doorMatInst);
+
   return {
     surfaceColliders,
     undergroundColliders,
@@ -6270,6 +6329,8 @@ export function buildOakbridgeWorld(
     surfaceGroup,
     undergroundGroup,
     vanInteriorGroup,
+    buildingDoors,
+    buildingInteriors,
     dynamicLightSources,
     asphaltMat,
     sidewalkMat,

@@ -675,6 +675,17 @@ export const WEAPON_SHOP_ITEMS: WeaponItem[] = [
     effectLabel: 'Nach Pistole · Van Crafting-Table · Leiser Schuss',
   },
   {
+    id: 'item-crowbar',
+    name: 'Brecheisen',
+    description:
+      'Schweres Stahl-Brecheisen zum Aufbrechen verschlossener Privathäuser in Oakbridge. Öffentliche Gebäude sind immer frei betretbar.',
+    price: 300,
+    hitsToKnockout: 3,
+    range: 2.5,
+    isGear: true,
+    effectLabel: 'Bricht alle Privathäuser auf',
+  },
+  {
     id: 'item-runners',
     name: 'Schmuggel-Sneaker',
     description: 'Leichte Sohlen für schnelleres Laufen und Sprinten durch Oakbridge.',
