@@ -275,10 +275,10 @@ function MapSvg({
       <rect x={0} y={0} width={toMapX(-100)} height={H} fill="#183217" fillOpacity={0.62} />
       <rect x={0} y={0} width={W} height={toMapY(-118)} fill="#183217" fillOpacity={0.5} />
       <rect
-        x={toMapX(68)}
-        y={toMapY(-46)}
-        width={toMapX(134) - toMapX(68)}
-        height={toMapY(92) - toMapY(-46)}
+        x={toMapX(70)}
+        y={toMapY(-54)}
+        width={toMapX(132.2) - toMapX(70)}
+        height={toMapY(88) - toMapY(-54)}
         fill="#334155"
         fillOpacity={0.42}
         rx={4}
@@ -305,9 +305,9 @@ function MapSvg({
 
       {/* East Harbor Water Bay */}
       <rect
-        x={toMapX(134)}
+        x={toMapX(132.2)}
         y={0}
-        width={W - toMapX(134)}
+        width={W - toMapX(132.2)}
         height={H}
         fill="#0891b2"
         fillOpacity={0.88}
@@ -357,15 +357,90 @@ function MapSvg({
         );
       })}
 
-      {/* East Pier */}
-      <rect
-        x={toMapX(122)}
-        y={toMapY(8)}
-        width={toMapX(138) - toMapX(122)}
-        height={toMapY(36) - toMapY(8)}
-        fill="#92400e"
-        fillOpacity={0.85}
-      />
+      {/* East Harbor Waterfront Promenade, 3 Piers, Gantry Crane, Vessels & Lighthouse */}
+      <g>
+        <rect
+          x={toMapX(125.4)}
+          y={toMapY(-54)}
+          width={toMapX(132.2) - toMapX(125.4)}
+          height={toMapY(87) - toMapY(-54)}
+          fill="#64748b"
+          fillOpacity={0.82}
+        />
+        {/* North Cargo & Crane Pier */}
+        <rect
+          x={toMapX(132.2)}
+          y={toMapY(-35.0)}
+          width={toMapX(156.0) - toMapX(132.2)}
+          height={toMapY(-15.0) - toMapY(-35.0)}
+          fill="#94a3b8"
+          fillOpacity={0.92}
+        />
+        {/* Portal Crane */}
+        <rect
+          x={toMapX(137.0)}
+          y={toMapY(-30.2)}
+          width={toMapX(146.2) - toMapX(137.0)}
+          height={toMapY(-19.8) - toMapY(-30.2)}
+          fill="none"
+          stroke="#f97316"
+          strokeWidth={large ? 2.2 : 0.9}
+        />
+        {/* Moored Freighter MS Oakbridge */}
+        <rect
+          x={toMapX(158.4)}
+          y={toMapY(-39.6)}
+          width={toMapX(168.6) - toMapX(158.4)}
+          height={toMapY(-5.4) - toMapY(-39.6)}
+          fill="#1e293b"
+          stroke="#dc2626"
+          strokeWidth={large ? 1.4 : 0.6}
+          rx={2}
+        />
+        {/* Central Marina & Fishing Pier */}
+        <rect
+          x={toMapX(132.2)}
+          y={toMapY(13.5)}
+          width={toMapX(152.0) - toMapX(132.2)}
+          height={toMapY(32.5) - toMapY(13.5)}
+          fill="#92400e"
+          fillOpacity={0.92}
+        />
+        {/* Fishing Trawler & Sailboat */}
+        <rect
+          x={toMapX(137.2)}
+          y={toMapY(6.4)}
+          width={toMapX(149.8) - toMapX(137.2)}
+          height={toMapY(11.2) - toMapY(6.4)}
+          fill="#1e3a8a"
+          rx={1.5}
+        />
+        <rect
+          x={toMapX(154.7)}
+          y={toMapY(17.8)}
+          width={toMapX(158.9) - toMapX(154.7)}
+          height={toMapY(29.2) - toMapY(17.8)}
+          fill="#f8fafc"
+          rx={1.5}
+        />
+        {/* South Breakwater & Lighthouse Jetty */}
+        <rect
+          x={toMapX(132.2)}
+          y={toMapY(75.5)}
+          width={toMapX(149.0) - toMapX(132.2)}
+          height={toMapY(86.5) - toMapY(75.5)}
+          fill="#94a3b8"
+          fillOpacity={0.92}
+        />
+        <circle
+          cx={toMapX(145.4)}
+          cy={toMapY(81.0)}
+          r={large ? 4.8 : 1.7}
+          fill="#fef08a"
+          stroke="#dc2626"
+          strokeWidth={large ? 1.8 : 0.7}
+        />
+      </g>
 
       {/* Landmarks */}
       {/* Motel */}

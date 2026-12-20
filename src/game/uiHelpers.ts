@@ -188,14 +188,36 @@ export const OAKBRIDGE_POIS: readonly MapPoi[] = [
   },
   {
     id: 'poi-pier',
-    name: 'Ost-Pier & Kran',
-    subtitle: 'Anlegestelle am Hafenbecken',
+    name: 'Marina-Pier & Fischkutter',
+    subtitle: 'Zentraler Holzpier, Segelboot & Hafen-Kiosk',
     category: 'landmark',
     district: 'hafenviertel',
-    x: 128,
-    z: 18,
+    x: 142,
+    z: 23,
     color: '#fb923c',
-    shortCode: 'PK',
+    shortCode: 'MP',
+  },
+  {
+    id: 'poi-cargo-pier',
+    name: 'Frachtpier & Portalkran',
+    subtitle: 'Schwerlast-Pier & Frachtschiff MS Oakbridge',
+    category: 'landmark',
+    district: 'hafenviertel',
+    x: 142,
+    z: -25,
+    color: '#f59e0b',
+    shortCode: 'FP',
+  },
+  {
+    id: 'poi-lighthouse',
+    name: 'Leuchtturm Osthafen',
+    subtitle: 'Südmole & Hafeneinfahrt',
+    category: 'landmark',
+    district: 'hafenviertel',
+    x: 145,
+    z: 81,
+    color: '#ef4444',
+    shortCode: 'LT',
   },
   // Underground POIs
   {
@@ -365,7 +387,7 @@ export function sanitizeHudScale(raw: unknown): HudScale {
 
 export function getMapCoord(wx: number, wz: number, w: number, h: number): { x: number; y: number } {
   return {
-    x: ((wx + 152) / 304) * w,
+    x: ((wx + 174) / 348) * w,
     y: ((wz + 138) / 276) * h,
   };
 }
@@ -384,7 +406,7 @@ export function mapSvgClickToWorld(
     };
   }
   return {
-    x: cx * 304 - 152,
+    x: cx * 348 - 174,
     z: cy * 276 - 138,
   };
 }

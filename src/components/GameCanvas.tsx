@@ -41,6 +41,7 @@ import {
   isShopWorkerAvailable,
   launchRagdoll,
   MAX_VAN_HOOKS,
+  raycastSurfaceColliders,
   resolveVehicleDriveOverAndWheels,
   type SeveredLimbMap,
   SHOP_WORKER_RESPAWN_SEC,
@@ -548,7 +549,7 @@ export function GameCanvas({
     // GPU shaders, textures, and geometry VBOs across all regions are pre-warmed
     // progressively below right before the gameplay loop begins.
 
-    // Spawn in West-Waldstück forest clearing right beside the Black Van (unless ?spawn=gas-west / police / police-door / northwood / home-door)
+    // Spawn in West-Waldstück forest clearing right beside the Black Van (unless ?spawn=gas-west / police / police-door / northwood / home-door / harbor / harbor-cargo / harbor-yard)
     const spawnParam = new URLSearchParams(window.location.search).get('spawn');
     let playerX =
       spawnParam === 'gas-west'
@@ -561,7 +562,11 @@ export function GameCanvas({
               ? -42.0
               : spawnParam === 'home-door'
                 ? -40.0
-                : -125.5;
+                : spawnParam === 'harbor' || spawnParam === 'harbor-cargo'
+                  ? 127.5
+                  : spawnParam === 'harbor-yard'
+                    ? 88.0
+                    : -125.5;
     let playerY = 0;
     let playerZ =
       spawnParam === 'gas-west'
@@ -574,7 +579,13 @@ export function GameCanvas({
               ? -96.0
               : spawnParam === 'home-door'
                 ? -106.2
-                : 74.8;
+                : spawnParam === 'harbor'
+                  ? 23.0
+                  : spawnParam === 'harbor-cargo'
+                    ? -25.0
+                    : spawnParam === 'harbor-yard'
+                      ? 44.0
+                      : 74.8;
     let playerVelY = 0;
     let playerYaw =
       spawnParam === 'gas-west'
@@ -585,7 +596,11 @@ export function GameCanvas({
             ? Math.PI
             : spawnParam === 'northwood'
               ? 0
-              : Math.PI * 0.45;
+              : spawnParam === 'harbor' || spawnParam === 'harbor-cargo'
+                ? Math.PI * 0.48
+                : spawnParam === 'harbor-yard'
+                  ? Math.PI * 0.35
+                  : Math.PI * 0.45;
     let isGrounded = true;
     let isUnderground = false;
     let vanUnderground = false;
@@ -1028,6 +1043,7 @@ export function GameCanvas({
       }
 
       if (!isUnderground && (nx < -262 || nx > 262 || nz < -262 || nz > 262)) return true;
+      if (!isUnderground && world.groundHeightAt(nx, nz, false) < -0.58) return true;
       const r = 0.42;
       const list = isUnderground ? world.undergroundColliders : world.surfaceColliders;
       for (let i = 0; i < list.length; i++) {
@@ -1142,6 +1158,9 @@ export function GameCanvas({
       for (const off of offsets) {
         const cx = vx + sinY * off;
         const cz = vz + cosY * off;
+        if (!underground && world.groundHeightAt(cx, cz, false) < -0.58) {
+          return true;
+        }
         for (let i = 0; i < colliderList.length; i++) {
           const c = colliderList[i];
           if (colliderContains(c, cx, cz, r)) {
@@ -1175,6 +1194,7 @@ export function GameCanvas({
       ignoreCar?: WorldTrafficCar | WorldParkedCar | null,
     ): boolean => {
       if (cx < -260 || cx > 260 || cz < -260 || cz > 260) return true;
+      if (world.groundHeightAt(cx, cz, false) < -0.58) return true;
       const r = 1.2;
       for (let i = 0; i < world.surfaceColliders.length; i++) {
         const c = world.surfaceColliders[i];
@@ -1828,6 +1848,15 @@ export function GameCanvas({
         camera.updateMatrixWorld();
         _ndc.set(0, 0);
         _raycaster.setFromCamera(_ndc, camera);
+        const solidWallHit = raycastSurfaceColliders(
+          _raycaster.ray.origin,
+          _raycaster.ray.direction,
+          range,
+          isUnderground ? world.undergroundColliders : world.surfaceColliders,
+          0.4,
+          0.2,
+        );
+        const maxSightDist = solidWallHit ? solidWallHit.distance + 0.25 : range;
         let closestPed: WorldPedestrian | null = null;
         let closestIsHeadshot = false;
         let closestCamDist = Infinity;
@@ -1852,7 +1881,7 @@ export function GameCanvas({
             toPedX * _raycaster.ray.direction.x +
             toPedY * _raycaster.ray.direction.y +
             toPedZ * _raycaster.ray.direction.z;
-          if (fwdDist <= 0.6) continue;
+          if (fwdDist <= 0.6 || fwdDist > maxSightDist) continue;
           const bodySq = _raycaster.ray.distanceSqToPoint(_tmpVec);
           const headSq = _raycaster.ray.distanceSqToPoint(_tmpHeadVec);
           const raySq = Math.min(bodySq, headSq);
@@ -2422,6 +2451,7 @@ export function GameCanvas({
               }
 
               let downedShotPed: WorldPedestrian | null = null;
+              const activeShotColliders = isUnderground ? world.undergroundColliders : world.surfaceColliders;
               if (isRanged && !bestPed) {
                 let bestDownDist = Infinity;
                 for (const ped of world.pedestrians) {
@@ -2438,6 +2468,16 @@ export function GameCanvas({
                   if (dist > range) continue;
                   const dot = dist > 0.05 ? (pdx / dist) * fX + (pdz / dist) * fZ : 1;
                   if (dot > 0.86 && dist < bestDownDist) {
+                    const invD = 1 / Math.max(0.05, dist);
+                    const wallCheck = raycastSurfaceColliders(
+                      { x: playerX, y: playerY + 1.1, z: playerZ },
+                      { x: pdx * invD, y: (ped.y + 0.34 - (playerY + 1.1)) * invD, z: pdz * invD },
+                      dist,
+                      activeShotColliders,
+                      0.4,
+                      0.15,
+                    );
+                    if (wallCheck && wallCheck.distance < dist - 0.3) continue;
                     downedShotPed = ped;
                     bestDownDist = dist;
                   }
@@ -2491,14 +2531,30 @@ export function GameCanvas({
                   tracerEnd.set(bestPed.x, bestPed.y + (bestIsHeadshot ? 1.62 : 1.05), bestPed.z);
                 } else if (downedShotPed) {
                   tracerEnd.set(downedShotPed.x, downedShotPed.y + 0.34, downedShotPed.z);
-                } else if (isAiming) {
-                  tracerEnd.set(
-                    _raycaster.ray.origin.x + _raycaster.ray.direction.x * range,
-                    _raycaster.ray.origin.y + _raycaster.ray.direction.y * range,
-                    _raycaster.ray.origin.z + _raycaster.ray.direction.z * range,
-                  );
                 } else {
-                  tracerEnd.set(muzzleX + fX * range, muzzleY, muzzleZ + fZ * range);
+                  const wallOrigin = isAiming
+                    ? _raycaster.ray.origin
+                    : { x: muzzleX, y: muzzleY, z: muzzleZ };
+                  const wallDir = isAiming
+                    ? _raycaster.ray.direction
+                    : { x: fX, y: 0, z: fZ };
+                  const wallHit = raycastSurfaceColliders(
+                    wallOrigin,
+                    wallDir,
+                    range,
+                    activeShotColliders,
+                    0.4,
+                    0.2,
+                  );
+                  if (wallHit) {
+                    tracerEnd.set(wallHit.x, wallHit.y, wallHit.z);
+                  } else {
+                    tracerEnd.set(
+                      wallOrigin.x + wallDir.x * range,
+                      wallOrigin.y + wallDir.y * range,
+                      wallOrigin.z + wallDir.z * range,
+                    );
+                  }
                 }
 
                 tracerPositions[0] = tracerStart.x;
@@ -4722,6 +4778,34 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           clampedCamY,
           playerZ + offRightZ - Math.cos(camYaw) * horiz,
         );
+
+        // Prevent third-person camera from clipping through containers, ships, seawalls, or buildings
+        if (!inVanInterior && !inBuildingInterior) {
+          const camColliders = isUnderground ? world.undergroundColliders : world.surfaceColliders;
+          const camDx = _desiredCamPos.x - _camTarget.x;
+          const camDy = _desiredCamPos.y - _camTarget.y;
+          const camDz = _desiredCamPos.z - _camTarget.z;
+          const camDist = Math.hypot(camDx, camDy, camDz);
+          if (camDist > 0.35 && camColliders.length > 0) {
+            const camHit = raycastSurfaceColliders(
+              _camTarget,
+              { x: camDx / camDist, y: camDy / camDist, z: camDz / camDist },
+              camDist,
+              camColliders,
+              isUnderground ? -20 : 1.4,
+              0.25,
+            );
+            if (camHit) {
+              const safeDist = Math.max(0.55, camHit.distance - 0.32);
+              const pullFrac = Math.min(1, safeDist / camDist);
+              _desiredCamPos.set(
+                _camTarget.x + camDx * pullFrac,
+                _camTarget.y + camDy * pullFrac,
+                _camTarget.z + camDz * pullFrac,
+              );
+            }
+          }
+        }
 
         if (!cameraSnapped) {
           camera.position.copy(_desiredCamPos);

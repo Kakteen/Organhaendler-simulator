@@ -21,6 +21,7 @@ import {
   launchRagdoll,
   MAX_VAN_HOOKS,
   NPC_GRAVITY,
+  raycastSurfaceColliders,
   resolveVehicleDriveOverAndWheels,
   SEVERED_LIMB_LIFETIME_SEC,
   SHOP_WORKER_RESPAWN_SEC,
@@ -742,6 +743,57 @@ test('all requested Oakbridge landmarks exist in the correct districts', () => {
     );
   }
 });
+
+test('raycastSurfaceColliders stops shots and camera rays at solid walls and rotated OBBs', () => {
+  const colliders = [
+    { minX: 8, maxX: 12, minZ: -2, maxZ: 2, maxY: 4.0, label: 'Container' },
+    {
+      minX: 18,
+      maxX: 22,
+      minZ: -2,
+      maxZ: 2,
+      maxY: 4.0,
+      rotY: Math.PI / 4,
+      cx: 20,
+      cz: 0,
+      hw: 2,
+      hd: 2,
+      label: 'RotatedBox',
+    },
+  ];
+
+  // Direct hit on front face of container at x = 8
+  const hit1 = raycastSurfaceColliders(
+    { x: 0, y: 1.5, z: 0 },
+    { x: 1, y: 0, z: 0 },
+    18,
+    colliders,
+  );
+  assert.ok(hit1);
+  assert.equal(hit1.collider.label, 'Container');
+  assert.ok(Math.abs(hit1.distance - 8) < 1e-4);
+
+  // Shooting over the container (y = 5.0 > maxY = 4.0) hits nothing
+  const missOver = raycastSurfaceColliders(
+    { x: 0, y: 5.0, z: 0 },
+    { x: 1, y: 0, z: 0 },
+    18,
+    colliders,
+  );
+  assert.equal(missOver, null);
+
+  // Rotated OBB hit from x = 15 toward x = 20
+  const hitRot = raycastSurfaceColliders(
+    { x: 15, y: 1.5, z: 0 },
+    { x: 1, y: 0, z: 0 },
+    10,
+    colliders,
+  );
+  assert.ok(hitRot);
+  assert.equal(hitRot.collider.label, 'RotatedBox');
+  assert.ok(hitRot.distance < 3.0);
+});
+
 
 
 

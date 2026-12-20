@@ -418,6 +418,17 @@ export const OAKBRIDGE_CITIZEN_DEFS: CitizenSpawnDef[] = [
     hat: '#374151',
     waypoints: [[90, 45], [95, 45], [95, 62], [90, 62]],
   },
+  {
+    id: 'ped-harbor-matrose',
+    name: 'Matrose Hannes',
+    district: 'hafenviertel',
+    wealthClass: 'middle',
+    shirt: '#1d4ed8',
+    pants: '#1e293b',
+    skin: '#f0c8a8',
+    hat: '#f8fafc',
+    waypoints: [[128, 22], [148, 22], [148, 26], [128, 26]],
+  },
 
   // Downtown (Reich) — hauptsächlich reiche Bürger & Geschäftsleute
   {

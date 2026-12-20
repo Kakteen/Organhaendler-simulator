@@ -57,6 +57,12 @@ import {
   RoadSegmentDef,
 } from './worldLayout';
 import {
+  buildHarborColliderAabbs,
+  getHarborDeckHeightAt,
+  HARBOR_PIER_DECK_Y,
+  HARBOR_PROMENADE,
+} from './harborLayout';
+import {
   buildNpcSchedule,
   NpcRoutinePhase,
   NpcScheduleDef,
@@ -782,6 +788,8 @@ export function buildOakbridgeWorld(
     if (x >= -81.9 && x <= -76.9 && z >= 4.7 && z <= 16.1) return 0.17;
     if (x >= -29.7 && x <= -18.3 && z >= 84.65 && z <= 89.65) return 0.17;
     if (x >= 93.8 && x <= 110.2 && z >= -43.8 && z <= -34.8) return 0.15;
+    const harborDeckY = getHarborDeckHeightAt(x, z);
+    if (harborDeckY !== null) return harborDeckY;
     return terrainElevationAt(x, z);
   };
 
@@ -1006,7 +1014,6 @@ export function buildOakbridgeWorld(
   addBankStrip(24, 62.6, 52, 1.3, { cx: 2.5, halfW: 4.7 });
   addBankStrip(-31, 47.4, 38, 1.3);
   addBankStrip(-31, 62.6, 38, 1.3);
-  addBankStrip(132.5, 22, 1.6, 130);
 
   // --- ROAD NETWORK (Connected, Clean Grid + Roundabouts + West Forest Dirt Track) ---
   const roadDashMatrices: THREE.Matrix4[] = [];
@@ -2930,31 +2937,627 @@ export function buildOakbridgeWorld(
   buildCafe(14.0, 84.2, Math.PI, 'CAFÉ AM FLUSS', 8.0);
 
   // =========================================================================
-  // 4. OSTHAFEN (WERKSTATT, FISCH LADEN, PIER, KRAN, BOOT & SCHWARZMARKT-LAGER)
+  // 4. OSTHAFEN (KAIMAUER, 3 PIERS, PORTALKRAN, SCHIFFE, LEUCHTTURM & HAFENYARD)
   // =========================================================================
-  const harborPad = new THREE.Mesh(new THREE.BoxGeometry(58, 0.08, 138), concreteMat);
-  harborPad.position.set(104, 0.04, 16);
-  harborPad.receiveShadow = true;
-  surfaceGroup.add(harborPad);
-  addExclusionBox(104, 16, 61, 141);
+  const harborIndustrialPad = new THREE.Mesh(new THREE.BoxGeometry(42, 0.06, 144), concreteMat);
+  harborIndustrialPad.position.set(93.8, 0.03, 16);
+  harborIndustrialPad.receiveShadow = true;
+  surfaceGroup.add(harborIndustrialPad);
+  addExclusionBox(94, 16, 44, 146);
+  addExclusionBox(124.2, 16.5, 21.0, 148.0);
+  addExclusionBox(144.0, -25.0, 32.0, 24.0);
+  addExclusionBox(143.0, 23.0, 28.0, 24.0);
+  addExclusionBox(141.0, 81.0, 22.0, 16.0);
 
-  // Wooden harbor dock extending into East Harbor Basin with pilings down to seabed
-  const pier = new THREE.Mesh(new THREE.BoxGeometry(18, 0.32, 30), woodDeckMat);
-  pier.position.set(129, 0.22, 22);
-  pier.receiveShadow = true;
-  pier.castShadow = true;
-  surfaceGroup.add(pier);
-  for (let pz = 8; pz <= 36; pz += 7) {
-    [121, 129, 137].forEach((px) => {
-      const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 2.6, 8), darkTrimMat);
-      piling.position.set(px, -0.95, pz);
-      surfaceGroup.add(piling);
+  // East Harbor Waterfront Promenade (x = 125.4..132.2, z = -54..87) & Seawall
+  {
+    const promW = HARBOR_PROMENADE.maxX - HARBOR_PROMENADE.minX;
+    const promD = HARBOR_PROMENADE.maxZ - HARBOR_PROMENADE.minZ;
+    const promCx = (HARBOR_PROMENADE.minX + HARBOR_PROMENADE.maxX) / 2;
+    const promCz = (HARBOR_PROMENADE.minZ + HARBOR_PROMENADE.maxZ) / 2;
+
+    const promenadeGroup = new THREE.Group();
+    const promSlab = new THREE.Mesh(new THREE.BoxGeometry(promW, 0.16, promD), cobbleMat);
+    promSlab.position.set(promCx, HARBOR_PROMENADE.surfaceY - 0.08, promCz);
+    promSlab.receiveShadow = true;
+    promenadeGroup.add(promSlab);
+
+    // Continuous underwater stone seawall + concrete quay coping along x = 132.2
+    const seawallBody = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.48, promD + 1.0), stoneWallMat);
+    seawallBody.position.set(132.2, -0.96, promCz);
+    seawallBody.receiveShadow = true;
+    const seawallCap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.2, promD + 1.2), concreteMat);
+    seawallCap.position.set(132.2, 0.18, promCz);
+    seawallCap.receiveShadow = true;
+    promenadeGroup.add(seawallBody, seawallCap);
+
+    // Helper for crisp safety pipe-railings matching HARBOR_COLLIDERS
+    const railSteelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42, metalness: 0.65 });
+    const hazardYellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.48, metalness: 0.18 });
+    const bollardIronMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.6 });
+    const addRailingSegment = (x1: number, z1: number, x2: number, z2: number, baseY: number) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.2) return;
+      const mx = (x1 + x2) / 2;
+      const mz = (z1 + z2) / 2;
+      const ang = Math.atan2(dx, dz);
+      const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, len), railSteelMat);
+      railTop.position.set(mx, baseY + 1.02, mz);
+      railTop.rotation.y = ang;
+      const railMid = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, len), railSteelMat);
+      railMid.position.set(mx, baseY + 0.56, mz);
+      railMid.rotation.y = ang;
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, len), concreteMat);
+      curb.position.set(mx, baseY + 0.09, mz);
+      curb.rotation.y = ang;
+      promenadeGroup.add(railTop, railMid, curb);
+      const postCount = Math.max(2, Math.round(len / 3.4) + 1);
+      for (let i = 0; i < postCount; i++) {
+        const t = postCount === 1 ? 0.5 : i / (postCount - 1);
+        const px = x1 + dx * t;
+        const pz = z1 + dz * t;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.05, 0.09), darkTrimMat);
+        post.position.set(px, baseY + 0.525, pz);
+        promenadeGroup.add(post);
+      }
+    };
+
+    // Waterfront quay railings (leaves 3 openings at z=-31.5..-18.5, 17.5..28.5, 77.5..84.5)
+    addRailingSegment(131.95, -54.0, 131.95, -31.5, HARBOR_PROMENADE.surfaceY);
+    addRailingSegment(131.95, -18.5, 131.95, 17.5, HARBOR_PROMENADE.surfaceY);
+    addRailingSegment(131.95, 28.5, 131.95, 77.5, HARBOR_PROMENADE.surfaceY);
+    addRailingSegment(131.95, 84.5, 131.95, 87.0, HARBOR_PROMENADE.surfaceY);
+    addRailingSegment(125.4, -54.2, 132.0, -54.2, HARBOR_PROMENADE.surfaceY);
+    addRailingSegment(125.4, 87.2, 132.0, 87.2, HARBOR_PROMENADE.surfaceY);
+
+    // Cast-iron mooring bollards & quay lanterns along promenade
+    for (let bz = -50; bz <= 82; bz += 12) {
+      if ((bz > -33 && bz < -17) || (bz > 16 && bz < 30) || (bz > 76 && bz < 86)) continue;
+      const bBase = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.52, 8), bollardIronMat);
+      bBase.position.set(131.35, HARBOR_PROMENADE.surfaceY + 0.26, bz);
+      const bCap = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.22, 0.14, 8), hazardYellowMat);
+      bCap.position.set(131.35, HARBOR_PROMENADE.surfaceY + 0.56, bz);
+      promenadeGroup.add(bBase, bCap);
+
+      const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.2, 8), darkTrimMat);
+      lampPole.position.set(126.4, HARBOR_PROMENADE.surfaceY + 2.1, bz);
+      const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.35), lanternGlowMat);
+      lampHead.position.set(126.75, HARBOR_PROMENADE.surfaceY + 4.15, bz);
+      promenadeGroup.add(lampPole, lampHead);
+    }
+
+    mergeGroupStaticMeshes(promenadeGroup);
+    surfaceGroup.add(promenadeGroup);
+
+    // Helper for elevated pier ramp + deck slab + deep pilings
+    const addPierPlatform = (
+      targetGroup: THREE.Group,
+      minX: number,
+      maxX: number,
+      minZ: number,
+      maxZ: number,
+      rampMinZ: number,
+      rampMaxZ: number,
+      deckMat: THREE.Material,
+    ) => {
+      const deckW = maxX - minX;
+      const deckD = maxZ - minZ;
+      const deckCx = (minX + maxX) / 2;
+      const deckCz = (minZ + maxZ) / 2;
+      const deckMesh = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.44, deckD), deckMat);
+      deckMesh.position.set(deckCx, HARBOR_PIER_DECK_Y - 0.22, deckCz);
+      deckMesh.receiveShadow = true;
+      deckMesh.castShadow = true;
+      targetGroup.add(deckMesh);
+
+      // Sloped approach ramp x = 129.8..132.2 matching getHarborDeckHeightAt
+      const rampLen = 2.4;
+      const rampRise = HARBOR_PIER_DECK_Y - HARBOR_PROMENADE.surfaceY;
+      const rampSlopeAngle = Math.atan2(rampRise, rampLen);
+      const rampHyp = Math.hypot(rampLen, rampRise);
+      const rampMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(rampHyp + 0.16, 0.22, rampMaxZ - rampMinZ),
+        concreteMat,
+      );
+      rampMesh.position.set(
+        131.0,
+        (HARBOR_PROMENADE.surfaceY + HARBOR_PIER_DECK_Y) / 2 - 0.11,
+        (rampMinZ + rampMaxZ) / 2,
+      );
+      rampMesh.rotation.z = rampSlopeAngle;
+      rampMesh.receiveShadow = true;
+      targetGroup.add(rampMesh);
+
+      // Concrete/timber pilings into riverbed & rubber dock fenders along pier edges
+      for (let px = minX + 1.5; px <= maxX - 1.0; px += 5.5) {
+        for (let pz = minZ + 1.2; pz <= maxZ - 1.0; pz += 6.0) {
+          const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 2.55, 8), darkTrimMat);
+          piling.position.set(px, -0.95, pz);
+          targetGroup.add(piling);
+        }
+      }
+    };
+
+    const addPierRailing = (targetGroup: THREE.Group, x1: number, z1: number, x2: number, z2: number) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.2) return;
+      const mx = (x1 + x2) / 2;
+      const mz = (z1 + z2) / 2;
+      const ang = Math.atan2(dx, dz);
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, len), railSteelMat);
+      topBar.position.set(mx, HARBOR_PIER_DECK_Y + 1.02, mz);
+      topBar.rotation.y = ang;
+      const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, len), railSteelMat);
+      midBar.position.set(mx, HARBOR_PIER_DECK_Y + 0.56, mz);
+      midBar.rotation.y = ang;
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, len), hazardYellowMat);
+      curb.position.set(mx, HARBOR_PIER_DECK_Y + 0.1, mz);
+      curb.rotation.y = ang;
+      targetGroup.add(topBar, midBar, curb);
+      const posts = Math.max(2, Math.round(len / 3.4) + 1);
+      for (let i = 0; i < posts; i++) {
+        const t = posts === 1 ? 0.5 : i / (posts - 1);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.04, 0.1), darkTrimMat);
+        post.position.set(x1 + dx * t, HARBOR_PIER_DECK_Y + 0.52, z1 + dz * t);
+        targetGroup.add(post);
+      }
+    };
+
+    // -----------------------------------------------------------------------
+    // PIER 1: NORTH CARGO & PORTAL CRANE PIER (x=132.2..156, z=-35..-15)
+    // -----------------------------------------------------------------------
+    const cargoPierGroup = new THREE.Group();
+    addPierPlatform(cargoPierGroup, 132.2, 156.0, -35.0, -15.0, -31.5, -18.5, concreteMat);
+    addPierRailing(cargoPierGroup, 132.25, -35.0, 132.25, -31.5);
+    addPierRailing(cargoPierGroup, 132.25, -18.5, 132.25, -15.0);
+    addPierRailing(cargoPierGroup, 132.25, -34.78, 155.78, -34.78);
+    addPierRailing(cargoPierGroup, 132.25, -15.22, 155.78, -15.22);
+    addPierRailing(cargoPierGroup, 155.78, -34.78, 155.78, -15.22);
+
+    // Crane steel rails embedded along cargo pier (z = -29.8 & z = -20.2)
+    [-29.8, -20.2].forEach((rz) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(20.5, 0.12, 0.24), darkTrimMat);
+      rail.position.set(144.2, HARBOR_PIER_DECK_Y + 0.06, rz);
+      cargoPierGroup.add(rail);
     });
-    const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.45, 8), darkTrimMat);
-    bollard.position.set(137.4, 0.56, pz);
-    surfaceGroup.add(bollard);
+
+    // Rail-Mounted Portal Gantry Crane (4 legs at x=137.4/145.6, z=-29.8/-20.2; drivable/walkable center)
+    const craneOrangeMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.44, metalness: 0.38 });
+    const craneYellowMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.46, metalness: 0.32 });
+    const craneLegCoords: [number, number][] = [
+      [137.4, -29.8],
+      [145.6, -29.8],
+      [137.4, -20.2],
+      [145.6, -20.2],
+    ];
+    craneLegCoords.forEach(([lx, lz]) => {
+      const bogie = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.65, 1.05), darkTrimMat);
+      bogie.position.set(lx, HARBOR_PIER_DECK_Y + 0.38, lz);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.88, 10.6, 0.88), craneOrangeMat);
+      leg.position.set(lx, HARBOR_PIER_DECK_Y + 5.7, lz);
+      leg.castShadow = true;
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.9, 1.18), hazardYellowMat);
+      bumper.position.set(lx, HARBOR_PIER_DECK_Y + 0.85, lz);
+      cargoPierGroup.add(bogie, leg, bumper);
+    });
+    // Portal crossbeams + cantilevered jib extending over MS Oakbridge
+    [-29.8, -20.2].forEach((lz) => {
+      const gantrySide = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 0.9), craneOrangeMat);
+      gantrySide.position.set(141.5, HARBOR_PIER_DECK_Y + 10.8, lz);
+      gantrySide.scale.set(9.4, 1, 1);
+      const boom = new THREE.Mesh(new THREE.BoxGeometry(27.5, 0.95, 0.72), craneYellowMat);
+      boom.position.set(149.5, HARBOR_PIER_DECK_Y + 11.75, lz);
+      boom.castShadow = true;
+      cargoPierGroup.add(gantrySide, boom);
+    });
+    [-25.0].forEach((midZ) => {
+      const bridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 10.6), craneOrangeMat);
+      bridgeBeam.position.set(137.4, HARBOR_PIER_DECK_Y + 10.8, midZ);
+      const bridgeBeamE = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 10.6), craneOrangeMat);
+      bridgeBeamE.position.set(145.6, HARBOR_PIER_DECK_Y + 10.8, midZ);
+      const catwalk = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.25, 2.2), darkTrimMat);
+      catwalk.position.set(141.5, HARBOR_PIER_DECK_Y + 11.2, midZ);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.3, 2.4), craneOrangeMat);
+      cab.position.set(148.2, HARBOR_PIER_DECK_Y + 10.1, -22.2);
+      const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(2.66, 1.15, 2.1), windowGlassMat);
+      cabGlass.position.set(148.2, HARBOR_PIER_DECK_Y + 10.2, -22.2);
+      // Trolley + steel hoist cables + suspended teal container over the water gap
+      const trolley = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 10.2), darkTrimMat);
+      trolley.position.set(158.8, HARBOR_PIER_DECK_Y + 11.7, midZ);
+      const spreader = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.45, 7.1), hazardYellowMat);
+      spreader.position.set(158.8, 7.4, -24.5);
+      for (const [cxOff, czOff] of [[-1.1, -3.1], [1.1, -3.1], [-1.1, 3.1], [1.1, 3.1]]) {
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 4.4, 6), darkTrimMat);
+        cable.position.set(158.8 + cxOff, 9.65, -24.5 + czOff);
+        cargoPierGroup.add(cable);
+      }
+      const slungCont = new THREE.Mesh(
+        new THREE.BoxGeometry(2.55, 2.6, 6.8),
+        getColorMat('slung', 0x0f766e, { roughness: 0.58, metalness: 0.28 }),
+      );
+      slungCont.position.set(158.8, 5.9, -24.5);
+      cargoPierGroup.add(bridgeBeam, bridgeBeamE, catwalk, cab, cabGlass, trolley, spreader, slungCont);
+    });
+
+    // Pier stacked containers at (150.5, -29.8) & pallets at (150.8, -19.5)
+    const addPierCont = (cx: number, cz: number, colorHex: number, stackY: number) => {
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(2.7, 2.65, 7.2),
+        getColorMat('pcont', colorHex, { roughness: 0.6, metalness: 0.28 }),
+      );
+      box.position.set(cx, stackY + 1.325, cz);
+      box.castShadow = true;
+      cargoPierGroup.add(box);
+      for (let rz = -3.0; rz <= 3.0; rz += 1.0) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(2.78, 2.55, 0.12), darkTrimMat);
+        rib.position.set(cx, stackY + 1.325, cz + rz);
+        cargoPierGroup.add(rib);
+      }
+    };
+    addPierCont(150.5, -29.8, 0x1d4ed8, HARBOR_PIER_DECK_Y);
+    addPierCont(150.5, -29.8, 0xb91c1c, HARBOR_PIER_DECK_Y + 2.65);
+
+    for (let px = 0; px < 2; px++) {
+      for (let pz = 0; pz < 2; pz++) {
+        const pallet = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 1.3), woodDeckMat);
+        pallet.position.set(150.15 + px * 1.3, HARBOR_PIER_DECK_Y + 0.1, -20.2 + pz * 1.45);
+        const crate = new THREE.Mesh(
+          new THREE.BoxGeometry(0.95, 0.95, 1.1),
+          getColorMat('crate', px === pz ? 0x92400e : 0x0369a1, { roughness: 0.72 }),
+        );
+        crate.position.set(150.15 + px * 1.3, HARBOR_PIER_DECK_Y + 0.68, -20.2 + pz * 1.45);
+        crate.castShadow = true;
+        cargoPierGroup.add(pallet, crate);
+      }
+    }
+
+    mergeGroupStaticMeshes(cargoPierGroup);
+    surfaceGroup.add(cargoPierGroup);
+
+    // Moored Cargo Freighter MS Oakbridge at (163.5, -0.22, -22.5)
+    {
+      const ship = new THREE.Group();
+      ship.position.set(163.5, -0.22, -22.5);
+      const hullLowerMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.65 });
+      const hullUpperMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.48, metalness: 0.28 });
+      const shipDeckMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72 });
+      const bridgeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
+
+      const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.6, 32.0), hullLowerMat);
+      lowerHull.position.y = 0.65;
+      const upperHull = new THREE.Mesh(new THREE.BoxGeometry(10.0, 2.2, 33.4), hullUpperMat);
+      upperHull.position.y = 2.45;
+      upperHull.castShadow = true;
+      const bow = new THREE.Mesh(new THREE.ConeGeometry(5.1, 4.4, 4), hullUpperMat);
+      bow.rotation.x = Math.PI / 2;
+      bow.rotation.y = Math.PI / 4;
+      bow.scale.set(1.0, 0.7, 0.68);
+      bow.position.set(0, 2.2, 16.4);
+      const mainDeck = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.22, 31.2), shipDeckMat);
+      mainDeck.position.y = 3.55;
+
+      // Deck cargo containers (2 layers)
+      const shipContColors = [0xb45309, 0x0f766e, 0x1d4ed8, 0x9f1239, 0x3f6212, 0x475569];
+      for (let row = 0; row < 3; row++) {
+        for (let col = -1; col <= 1; col += 2) {
+          const cz = 10.5 - row * 6.8;
+          const cx = col * 1.9;
+          const c1 = new THREE.Mesh(
+            new THREE.BoxGeometry(2.6, 2.5, 6.1),
+            getColorMat('scont', shipContColors[(row * 2 + (col > 0 ? 1 : 0)) % shipContColors.length], {
+              roughness: 0.58,
+              metalness: 0.25,
+            }),
+          );
+          c1.position.set(cx, 4.9, cz);
+          c1.castShadow = true;
+          ship.add(c1);
+          if (row < 2) {
+            const c2 = new THREE.Mesh(
+              new THREE.BoxGeometry(2.6, 2.5, 6.1),
+              getColorMat('scont', shipContColors[(row + col + 3) % shipContColors.length], {
+                roughness: 0.58,
+                metalness: 0.25,
+              }),
+            );
+            c2.position.set(cx, 7.4, cz);
+            c2.castShadow = true;
+            ship.add(c2);
+          }
+        }
+      }
+
+      // Aft 3-tier superstructure, bridge windows, funnel & radar mast
+      const tier1 = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.6, 6.2), bridgeWhiteMat);
+      tier1.position.set(0, 4.9, -11.8);
+      const tier2 = new THREE.Mesh(new THREE.BoxGeometry(7.8, 2.2, 5.0), bridgeWhiteMat);
+      tier2.position.set(0, 7.2, -12.0);
+      const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.8, 3.6), bridgeWhiteMat);
+      bridgeDeck.position.set(0, 9.1, -11.5);
+      const bridgeGlass = new THREE.Mesh(new THREE.BoxGeometry(9.68, 0.72, 3.2), windowGlassMat);
+      bridgeGlass.position.set(0, 9.25, -11.4);
+      const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.92, 2.8, 10), craneOrangeMat);
+      funnel.position.set(0, 10.6, -13.6);
+      const radarMast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 3.2, 8), darkTrimMat);
+      radarMast.position.set(0, 11.4, -11.2);
+      const radarBar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.16, 0.24), bridgeWhiteMat);
+      radarBar.position.set(0, 12.7, -11.2);
+      ship.add(
+        lowerHull,
+        upperHull,
+        bow,
+        mainDeck,
+        tier1,
+        tier2,
+        bridgeDeck,
+        bridgeGlass,
+        funnel,
+        radarMast,
+        radarBar,
+      );
+      mergeGroupStaticMeshes(ship);
+      surfaceGroup.add(ship);
+    }
+
+    // -----------------------------------------------------------------------
+    // PIER 2: CENTRAL MARINA, HAFEN-KIOSK, FISCHKUTTER & SAILBOAT (z=13.5..32.5)
+    // -----------------------------------------------------------------------
+    const marinaPierGroup = new THREE.Group();
+    addPierPlatform(marinaPierGroup, 132.2, 152.0, 13.5, 32.5, 17.5, 28.5, woodDeckMat);
+    addPierRailing(marinaPierGroup, 132.25, 13.5, 132.25, 17.5);
+    addPierRailing(marinaPierGroup, 132.25, 28.5, 132.25, 32.5);
+    addPierRailing(marinaPierGroup, 132.25, 13.72, 151.78, 13.72);
+    addPierRailing(marinaPierGroup, 132.25, 32.28, 151.78, 32.28);
+    addPierRailing(marinaPierGroup, 151.78, 13.72, 151.78, 32.28);
+
+    // Timber Hafen-Kiosk gazebo at (140.5, 16.5)
+    {
+      const kx = 140.5;
+      const kz = 16.5;
+      const kDeck = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.18, 2.9), darkTrimMat);
+      kDeck.position.set(kx, HARBOR_PIER_DECK_Y + 0.09, kz);
+      const kBase = new THREE.Mesh(
+        new THREE.BoxGeometry(4.1, 2.1, 2.7),
+        getColorMat('kiosk', 0x0f766e, { roughness: 0.72 }),
+      );
+      kBase.position.set(kx, HARBOR_PIER_DECK_Y + 1.15, kz);
+      kBase.castShadow = true;
+      const kCounter = new THREE.Mesh(new THREE.BoxGeometry(4.35, 0.14, 0.55), woodDeckMat);
+      kCounter.position.set(kx, HARBOR_PIER_DECK_Y + 1.1, kz + 1.48);
+      const kAwning = new THREE.Mesh(
+        new THREE.BoxGeometry(4.65, 0.25, 3.4),
+        getColorMat('kawk', 0x0284c7, { roughness: 0.62 }),
+      );
+      kAwning.position.set(kx, HARBOR_PIER_DECK_Y + 2.55, kz + 0.1);
+      kAwning.castShadow = true;
+      const kSignTex = createSignTexture('HAFEN KIOSK', '#0c4a6e', '#e0f2fe', '#38bdf8', anisotropy);
+      const kSign = new THREE.Mesh(
+        new THREE.BoxGeometry(3.3, 0.62, 0.16),
+        new THREE.MeshStandardMaterial({ map: kSignTex, emissive: 0x0369a1, emissiveIntensity: 0.35 }),
+      );
+      kSign.position.set(kx, HARBOR_PIER_DECK_Y + 2.95, kz + 1.55);
+      marinaPierGroup.add(kDeck, kBase, kCounter, kAwning, kSign);
+    }
+
+    // Ice Chests (147.8, 16.0) & Rope Spool + Crates (148.2, 29.8)
+    const iceBox = new THREE.Mesh(
+      new THREE.BoxGeometry(2.0, 0.95, 1.3),
+      getColorMat('ice', 0xe2e8f0, { roughness: 0.45 }),
+    );
+    iceBox.position.set(147.8, HARBOR_PIER_DECK_Y + 0.475, 16.0);
+    iceBox.castShadow = true;
+    const ropeSpool = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.85, 10), woodDeckMat);
+    ropeSpool.position.set(148.2, HARBOR_PIER_DECK_Y + 0.425, 29.8);
+    const pierCrate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.85, 0.9), getColorMat('crate', 0x92400e, { roughness: 0.72 }));
+    pierCrate.position.set(147.1, HARBOR_PIER_DECK_Y + 0.425, 29.8);
+    marinaPierGroup.add(iceBox, ropeSpool, pierCrate);
+
+    // Mooring bollards & lanterns along Central Marina Pier
+    for (const [lx, lz] of [[136.0, 14.3], [146.5, 14.3], [136.0, 31.7], [146.5, 31.7]]) {
+      const lampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.0, 8), darkTrimMat);
+      lampPost.position.set(lx, HARBOR_PIER_DECK_Y + 1.5, lz);
+      const lampGlow = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), lanternGlowMat);
+      lampGlow.position.set(lx, HARBOR_PIER_DECK_Y + 3.05, lz);
+      marinaPierGroup.add(lampPost, lampGlow);
+    }
+
+    mergeGroupStaticMeshes(marinaPierGroup);
+    surfaceGroup.add(marinaPierGroup);
+
+    // Moored Fishing Trawler "Fischkutter Möwe" at (143.5, -0.22, 8.8)
+    {
+      const trawler = new THREE.Group();
+      trawler.position.set(143.5, -0.22, 8.8);
+      const kHullMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.52 });
+      const kTrimMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
+      const kCabMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.48 });
+
+      const kHull = new THREE.Mesh(new THREE.BoxGeometry(11.6, 1.85, 4.4), kHullMat);
+      kHull.position.y = 0.85;
+      kHull.castShadow = true;
+      const kStripe = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.28, 4.5), kTrimMat);
+      kStripe.position.y = 1.62;
+      const kBow = new THREE.Mesh(new THREE.ConeGeometry(2.2, 3.0, 4), kHullMat);
+      kBow.rotation.z = -Math.PI / 2;
+      kBow.rotation.x = Math.PI / 4;
+      kBow.position.set(5.9, 1.1, 0);
+      const kDeck = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.16, 4.0), woodDeckMat);
+      kDeck.position.y = 1.8;
+      const kCab = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 2.9), kCabMat);
+      kCab.position.set(-2.6, 2.9, 0);
+      kCab.castShadow = true;
+      const kCabWin = new THREE.Mesh(new THREE.BoxGeometry(3.46, 0.72, 2.4), windowGlassMat);
+      kCabWin.position.set(-2.6, 3.25, 0);
+      const kMast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 4.2, 8), darkTrimMat);
+      kMast.position.set(1.2, 3.9, 0);
+      const kBoom = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.14, 0.14), kTrimMat);
+      kBoom.position.set(2.9, 4.4, 0);
+      kBoom.rotation.z = 0.22;
+      trawler.add(kHull, kStripe, kBow, kDeck, kCab, kCabWin, kMast, kBoom);
+      mergeGroupStaticMeshes(trawler);
+      surfaceGroup.add(trawler);
+    }
+
+    // -----------------------------------------------------------------------
+    // PIER 3: SOUTH BREAKWATER & OAKBRIDGE LIGHTHOUSE JETTY (z=75.5..86.5)
+    // -----------------------------------------------------------------------
+    const lighthousePierGroup = new THREE.Group();
+    addPierPlatform(lighthousePierGroup, 132.2, 149.0, 75.5, 86.5, 77.5, 84.5, concreteMat);
+    addPierRailing(lighthousePierGroup, 132.25, 75.5, 132.25, 77.5);
+    addPierRailing(lighthousePierGroup, 132.25, 84.5, 132.25, 86.5);
+    addPierRailing(lighthousePierGroup, 132.25, 75.75, 148.75, 75.75);
+    addPierRailing(lighthousePierGroup, 132.25, 86.25, 148.75, 86.25);
+    addPierRailing(lighthousePierGroup, 148.75, 75.75, 148.75, 86.25);
+
+    // Riprap breakwater boulders flanking the South jetty
+    const boulderCoords: [number, number, number][] = [
+      [134.8, 74.0, 1.3],
+      [139.2, 74.2, 1.15],
+      [144.0, 74.1, 1.4],
+      [149.8, 77.2, 1.25],
+      [150.2, 81.5, 1.35],
+      [149.6, 85.4, 1.2],
+      [143.5, 87.8, 1.35],
+      [136.5, 87.7, 1.25],
+    ];
+    boulderCoords.forEach(([bx, bz, bs], idx) => {
+      const rockGeo = new THREE.IcosahedronGeometry(bs, 1);
+      rockGeo.scale(1.25, 0.72, 1.1);
+      const rock = new THREE.Mesh(rockGeo, stoneWallMat);
+      rock.position.set(bx, -0.32, bz);
+      rock.rotation.set(idx * 0.5, idx * 1.1, 0);
+      lighthousePierGroup.add(rock);
+    });
+
+    // Oakbridge Lighthouse at (145.4, 81.0)
+    {
+      const lx = 145.4;
+      const lz = 81.0;
+      const lhWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
+      const lhRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.52 });
+      const lhPlinth = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.35, 1.6, 12), stoneWallMat);
+      lhPlinth.position.set(lx, HARBOR_PIER_DECK_Y + 0.8, lz);
+      lhPlinth.castShadow = true;
+      lighthousePierGroup.add(lhPlinth);
+
+      // 5 alternating red & white tower bands
+      for (let seg = 0; seg < 5; seg++) {
+        const rBot = 1.92 - seg * 0.14;
+        const rTop = 1.78 - seg * 0.14;
+        const band = new THREE.Mesh(
+          new THREE.CylinderGeometry(rTop, rBot, 2.3, 12),
+          seg % 2 === 0 ? lhWhiteMat : lhRedMat,
+        );
+        band.position.set(lx, HARBOR_PIER_DECK_Y + 2.75 + seg * 2.3, lz);
+        band.castShadow = true;
+        lighthousePierGroup.add(band);
+      }
+      const gallery = new THREE.Mesh(new THREE.CylinderGeometry(1.58, 1.38, 0.45, 12), darkTrimMat);
+      gallery.position.set(lx, HARBOR_PIER_DECK_Y + 13.35, lz);
+      const lanternGlass = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 1.65, 12), windowGlassMat);
+      lanternGlass.position.set(lx, HARBOR_PIER_DECK_Y + 14.4, lz);
+      const beaconCore = new THREE.Mesh(new THREE.SphereGeometry(0.62, 10, 10), lanternGlowMat);
+      beaconCore.position.set(lx, HARBOR_PIER_DECK_Y + 14.4, lz);
+      const lhCap = new THREE.Mesh(new THREE.ConeGeometry(1.32, 1.3, 12), lhRedMat);
+      lhCap.position.set(lx, HARBOR_PIER_DECK_Y + 15.85, lz);
+      lighthousePierGroup.add(gallery, lanternGlass, beaconCore, lhCap);
+
+      dynamicLightSources.push({
+        x: lx,
+        y: HARBOR_PIER_DECK_Y + 14.5,
+        z: lz,
+        color: 0xfef08a,
+        dayIntensity: 3.0,
+        nightIntensity: 18.0,
+        distance: 42,
+        decay: 1.4,
+      });
+    }
+
+    mergeGroupStaticMeshes(lighthousePierGroup);
+    surfaceGroup.add(lighthousePierGroup);
+
+    // -----------------------------------------------------------------------
+    // CONTAINER YARD LOGISTICS (Hafenmeisterei, Dieseltank & Gabelstapler)
+    // -----------------------------------------------------------------------
+    {
+      const yardProps = new THREE.Group();
+      // Hafenmeisterei dispatch cabin at (95.4, 35.0)
+      const hx = 95.4;
+      const hz = 35.0;
+      const hSlab = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.14, 4.6), concreteMat);
+      hSlab.position.set(hx, 0.07, hz);
+      const hWalls = new THREE.Mesh(
+        new THREE.BoxGeometry(5.3, 3.1, 4.3),
+        getColorMat('hmw', 0xcbd5e1, { roughness: 0.72 }),
+      );
+      hWalls.position.set(hx, 1.65, hz);
+      hWalls.castShadow = true;
+      const hWinE = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.15, 2.8), windowGlassMat);
+      hWinE.position.set(hx + 2.66, 1.9, hz);
+      const hWinS = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.15, 0.14), windowGlassMat);
+      hWinS.position.set(hx, 1.9, hz + 2.16);
+      const hRoof = new THREE.Mesh(new THREE.BoxGeometry(5.85, 0.34, 4.85), darkTrimMat);
+      hRoof.position.set(hx, 3.35, hz);
+      const hSignTex = createSignTexture('HAFENMEISTEREI', '#0f172a', '#f8fafc', '#38bdf8', anisotropy);
+      const hSign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.62, 3.6),
+        new THREE.MeshStandardMaterial({ map: hSignTex, emissive: 0x0284c7, emissiveIntensity: 0.3 }),
+      );
+      hSign.position.set(hx + 2.72, 3.05, hz);
+      yardProps.add(hSlab, hWalls, hWinE, hWinS, hRoof, hSign);
+
+      // Harbor Diesel Fuel Skid at (95.0, 42.6)
+      const fx = 95.0;
+      const fz = 42.6;
+      const fBase = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.22, 2.5), darkTrimMat);
+      fBase.position.set(fx, 0.11, fz);
+      const fTank = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.88, 0.88, 3.4, 12),
+        getColorMat('dtank', 0xeab308, { roughness: 0.45, metalness: 0.3 }),
+      );
+      fTank.rotation.z = Math.PI / 2;
+      fTank.position.set(fx - 0.15, 1.15, fz);
+      fTank.castShadow = true;
+      const fPump = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.5, 0.65), getColorMat('dpump', 0xdc2626, { roughness: 0.45 }));
+      fPump.position.set(fx + 1.55, 0.9, fz + 0.65);
+      yardProps.add(fBase, fTank, fPump);
+
+      // Yellow Dock Forklift at (101.8, 39.2)
+      const gx = 101.8;
+      const gz = 39.2;
+      const fkBody = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.05, 1.85), craneYellowMat);
+      fkBody.position.set(gx, 0.68, gz - 0.35);
+      fkBody.castShadow = true;
+      const fkCab = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.15, 1.25), darkTrimMat);
+      fkCab.position.set(gx, 1.65, gz - 0.35);
+      const fkMast = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.2, 0.18), darkTrimMat);
+      fkMast.position.set(gx, 1.2, gz + 0.72);
+      const fkForkL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 1.15), railSteelMat);
+      fkForkL.position.set(gx - 0.34, 0.2, gz + 1.25);
+      const fkForkR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 1.15), railSteelMat);
+      fkForkR.position.set(gx + 0.34, 0.2, gz + 1.25);
+      yardProps.add(fkBody, fkCab, fkMast, fkForkL, fkForkR);
+
+      mergeGroupStaticMeshes(yardProps);
+      surfaceGroup.add(yardProps);
+    }
+
+    // Register every harbor barrier, pier edge, crane leg, vessel, yard structure, and open container door
+    buildHarborColliderAabbs().forEach((hc) => {
+      surfaceColliders.push(hc);
+      const cw = Math.abs(Math.cos(hc.rotY ?? 0)) * (hc.maxX - hc.minX) + Math.abs(Math.sin(hc.rotY ?? 0)) * (hc.maxZ - hc.minZ);
+      const cd = Math.abs(Math.sin(hc.rotY ?? 0)) * (hc.maxX - hc.minX) + Math.abs(Math.cos(hc.rotY ?? 0)) * (hc.maxZ - hc.minZ);
+      addExclusionBox(hc.cx ?? (hc.minX + hc.maxX) / 2, hc.cz ?? (hc.minZ + hc.maxZ) / 2, cw + 1.4, cd + 1.4);
+    });
   }
-  addExclusionBox(129, 22, 21, 33);
+  addExclusionBox(149, -22, 42, 42);
+  addExclusionBox(147, 20, 34, 30);
+  addExclusionBox(142, 81, 24, 18);
 
   // Werkstatt Ost (Walk-In & Drive-In Auto-Shop at (102.0, -39.25), 16.4m x 9.2m)
   {
@@ -3270,19 +3873,30 @@ export function buildOakbridgeWorld(
     const cGroup = new THREE.Group();
     cGroup.position.set(cx, stackY, cz);
     cGroup.rotation.y = rotY;
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(7.2, 2.7, 2.7),
-      getColorMat('cont', colorHex, { roughness: 0.6, metalness: 0.25 }),
-    );
-    body.position.y = 1.35;
+    const contMat = getColorMat('cont', colorHex, { roughness: 0.58, metalness: 0.28 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.75, 2.7), contMat);
+    body.position.y = 1.375;
     body.castShadow = true;
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(7.3, 2.74, 0.25), darkTrimMat);
-    frame.position.set(0, 1.35, 0);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(7.32, 2.78, 0.26), darkTrimMat);
+    frame.position.set(0, 1.375, 0);
     cGroup.add(body, frame);
+    // Corrugated steel side ribs + end lock bars
+    for (let rx = -3.0; rx <= 3.0; rx += 0.85) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.62, 2.78), contMat);
+      rib.position.set(rx, 1.375, 0);
+      cGroup.add(rib);
+    }
+    [-3.58, 3.58].forEach((ex) => {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.55, 0.14), darkTrimMat);
+      bar.position.set(ex, 1.375, -0.55);
+      const bar2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.55, 0.14), darkTrimMat);
+      bar2.position.set(ex, 1.375, 0.55);
+      cGroup.add(bar, bar2);
+    });
     mergeGroupStaticMeshes(cGroup);
     surfaceGroup.add(cGroup);
     if (stackY === 0) {
-      addSurfaceCollider(cx, cz, 7.2, 2.7, 5.5, 'Container', rotY);
+      addSurfaceCollider(cx, cz, 7.2, 2.7, 5.6, 'Container', rotY);
     }
   };
   OAKBRIDGE_CONTAINERS.forEach((c) => {
@@ -3446,24 +4060,9 @@ export function buildOakbridgeWorld(
     targetSpawn: { x: 15.0, y: -14, z: -62, yaw: -Math.PI / 2, underground: true },
   });
 
-  // Yellow Harbor Crane & Sailboat on East Harbor Pier
-  const crane = new THREE.Group();
-  crane.position.set(128, 0.08, 12);
-  const craneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.42, metalness: 0.35 });
-  const craneMast = new THREE.Mesh(new THREE.BoxGeometry(1.5, 13.5, 1.5), craneMat);
-  craneMast.position.y = 6.75;
-  craneMast.castShadow = true;
-  const craneBoom = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 13), craneMat);
-  craneBoom.position.set(0, 13.2, 3.5);
-  const craneCab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.0, 2.4), darkTrimMat);
-  craneCab.position.set(0, 12.1, -0.4);
-  crane.add(craneMast, craneBoom, craneCab);
-  mergeGroupStaticMeshes(crane);
-  surfaceGroup.add(crane);
-  addSurfaceCollider(128, 12, 2.2, 2.2, 14, 'Hafenkran');
-
+  // Moored Sailboat "Segelyacht" beside Central Marina Pier at (156.8, -0.22, 23.5)
   const boatMesh = new THREE.Group();
-  boatMesh.position.set(140, -0.22, 24);
+  boatMesh.position.set(156.8, -0.22, 23.5);
   const hullShape = new THREE.Shape();
   hullShape.moveTo(0, -5.4);
   hullShape.lineTo(1.75, -4.4);
@@ -3501,8 +4100,11 @@ export function buildOakbridgeWorld(
   cabin.castShadow = true;
   const cabinGlass = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.52, 2.7), windowGlassMat);
   cabinGlass.position.set(0, 1.72, -1.15);
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 9.2, 8), darkTrimMat);
-  mast.position.set(0, 5.6, 0.4);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 9.6, 8), darkTrimMat);
+  mast.position.set(0, 5.8, 0.4);
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4.4, 8), darkTrimMat);
+  boom.rotation.x = Math.PI / 2;
+  boom.position.set(0, 2.15, -1.75);
   const sailShape = new THREE.Shape();
   sailShape.moveTo(0, 0);
   sailShape.lineTo(3.8, 0.35);
@@ -3514,7 +4116,18 @@ export function buildOakbridgeWorld(
   );
   sail.rotation.y = Math.PI / 2;
   sail.position.set(-0.03, 2.2, 0.35);
-  boatMesh.add(hull, sheerStripe, deck, cabin, cabinGlass, mast, sail);
+  const jibShape = new THREE.Shape();
+  jibShape.moveTo(0, 0);
+  jibShape.lineTo(-4.3, -0.2);
+  jibShape.lineTo(0, 5.8);
+  jibShape.closePath();
+  const jibSail = new THREE.Mesh(
+    new THREE.ExtrudeGeometry(jibShape, { depth: 0.05, bevelEnabled: false }),
+    new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.82 }),
+  );
+  jibSail.rotation.y = Math.PI / 2;
+  jibSail.position.set(-0.02, 2.0, 0.55);
+  boatMesh.add(hull, sheerStripe, deck, cabin, cabinGlass, mast, boom, sail, jibSail);
   mergeGroupStaticMeshes(boatMesh);
   surfaceGroup.add(boatMesh);
 
@@ -4444,8 +5057,8 @@ export function buildOakbridgeWorld(
       sub: 'RESTRICTED FREIGHT',
       col: '#10b981',
       glow: '#059669',
-      pos: [129, 6.4, 22],
-      rotY: -Math.PI / 2,
+      pos: [95.4, 4.25, 35.0],
+      rotY: Math.PI / 2,
       lightCol: 0x10b981,
     },
   ];
@@ -5075,7 +5688,7 @@ export function buildOakbridgeWorld(
     surfaceGroup.add(flowerInst);
   }
 
-  // Riverbank Reeds / Cattails lining the river edge
+  // Riverbank Reeds / Cattails lining the river edge (excluded inside East Harbor seawall & piers)
   const reedPts: [number, number, number][] = [];
   for (let i = 1; i < riverExclPts.length - 1; i++) {
     const rp = riverExclPts[i];
@@ -5084,6 +5697,8 @@ export function buildOakbridgeWorld(
         const distOff = 6.9 + natureRand(i * 7.1 + side * 3 + k) * 2.2;
         const rx = rp.x + side * distOff + (natureRand(i * 3.3 + k) - 0.5) * 1.4;
         const rz = rp.z + (natureRand(i * 4.9 + side + k) - 0.5) * 2.2;
+        if (rx >= 122 && rz >= -60 && rz <= 94) continue;
+        if (getHarborDeckHeightAt(rx, rz) !== null) continue;
         reedPts.push([rx, rz, 0.75 + natureRand(i * 8.1 + k) * 0.55]);
       }
     }

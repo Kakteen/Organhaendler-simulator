@@ -119,7 +119,7 @@ export const OAKBRIDGE_ROADS: RoadSegmentDef[] = [
   { id: 'harbor-north-cross', x1: 84, z1: -50, x2: 120, z2: -50, width: 7.4 },
   { id: 'harbor-ne-bridge-rd', x1: 78, z1: -28, x2: 120, z2: -28, width: 8.4 },
   { id: 'harbor-mid-cross', x1: 84, z1: -2, x2: 120, z2: -2, width: 7.4 },
-  { id: 'harbor-mideast-bridge-rd', x1: 78, z1: 24, x2: 124, z2: 24, width: 8.4 },
+  { id: 'harbor-mideast-bridge-rd', x1: 78, z1: 24, x2: 120, z2: 24, width: 8.4 },
   { id: 'harbor-container-drive', x1: 84, z1: 54, x2: 94.5, z2: 54, width: 5.4 },
   { id: 'harbor-south-loop', x1: 84, z1: 82, x2: 120, z2: 82, width: 8.0 },
 
@@ -180,12 +180,10 @@ export const OAKBRIDGE_SUBURBAN_HOUSES: SuburbanHouseDef[] = [
 ];
 
 export const OAKBRIDGE_CONTAINERS: ContainerDef[] = [
-  // East Harbor Pier stacked containers (clear of dock road x=125.4, Mid-East road z=29.8, and water)
-  { x: 129.2, z: 34.0, colorHex: 0x0891b2, rotY: 0, stackY: 0 },
-  { x: 129.2, z: 34.0, colorHex: 0xf59e0b, rotY: 0, stackY: 2.7 },
-  // Open yard north of Container Elevator (inside x = 89.9..114.6, z = 29.8..48.7)
-  { x: 102.0, z: 37.0, colorHex: 0x0284c7, rotY: 0, stackY: 0 },
-  { x: 102.0, z: 41.2, colorHex: 0xea580c, rotY: 0, stackY: 0 },
+  // East Harbor Container Yard (cleanly inside x = 89.9..114.6, z = 29.8..48.7, clear of Hafenmeisterei & roads)
+  { x: 109.2, z: 35.0, colorHex: 0x0284c7, rotY: 0, stackY: 0 },
+  { x: 109.2, z: 41.2, colorHex: 0xea580c, rotY: 0, stackY: 0 },
+  { x: 109.2, z: 41.2, colorHex: 0x0f766e, rotY: 0, stackY: 2.75 },
 ];
 
 export function getRotatedFootprint(
@@ -226,9 +224,9 @@ export function getAllOakbridgeBuildingFootprints(): LayoutRect[] {
     // East Harbor landmarks & Schwarzmarkt-Eingang
     getRotatedFootprint('Autowerkstatt (Werkstatt Ost)', 102.0, -39.25, 16.4, 9.2, 0),
     getRotatedFootprint('Fischladen', 102.0, 10.75, 11.0, 10.5, -Math.PI / 2),
+    getRotatedFootprint('Hafenmeisterei', 95.4, 35.0, 5.6, 4.6, 0),
     getRotatedFootprint('Schwarzmarkt-Eingang Nord', 104.0, 49.9, 11.8, 3.4, 0),
     getRotatedFootprint('Schwarzmarkt-Eingang Süd', 104.0, 58.1, 11.8, 3.4, 0),
-    getRotatedFootprint('Hafenkran', 128.0, 12.0, 2.2, 2.2, 0),
     // West-Waldstück shed
     getRotatedFootprint('Waldhütte', -134.0, 85.0, 5.0, 4.0, 0),
   ];

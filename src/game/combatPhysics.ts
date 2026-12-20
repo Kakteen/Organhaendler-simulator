@@ -1,4 +1,4 @@
-import type { WeaponItem } from '../types/game';
+import type { AABB, WeaponItem } from '../types/game';
 
 export type LimbId = 'head' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg';
 
@@ -1549,4 +1549,134 @@ export function canPlaceNpcInVan(
 ): boolean {
   return carryingNpc && (!tableHasNpc || hookedCount < MAX_VAN_HOOKS);
 }
+
+export interface ColliderRaycastHit {
+  distance: number;
+  x: number;
+  y: number;
+  z: number;
+  collider: AABB;
+}
+
+/**
+ * Casts a 3D ray against surface or underground colliders (supporting rotated OBBs).
+ * Returns the closest hit within [minDistance, maxDistance], or null if unobstructed.
+ */
+export function raycastSurfaceColliders(
+  origin: { x: number; y: number; z: number },
+  dir: { x: number; y: number; z: number },
+  maxDistance: number,
+  colliders: readonly AABB[],
+  minColliderHeight = 0.4,
+  minDistance = 0.05,
+): ColliderRaycastHit | null {
+  let bestDist = maxDistance;
+  let bestCollider: AABB | null = null;
+
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    const minY = c.minY ?? -0.5;
+    if (c.maxY - minY < minColliderHeight) continue;
+
+    let ox = origin.x;
+    let oz = origin.z;
+    let dx = dir.x;
+    let dz = dir.z;
+    let boxMinX = c.minX;
+    let boxMaxX = c.maxX;
+    let boxMinZ = c.minZ;
+    let boxMaxZ = c.maxZ;
+
+    if (
+      c.rotY &&
+      Math.abs(c.rotY) > 1e-4 &&
+      c.cx !== undefined &&
+      c.cz !== undefined &&
+      c.hw !== undefined &&
+      c.hd !== undefined
+    ) {
+      const cosY = Math.cos(-c.rotY);
+      const sinY = Math.sin(-c.rotY);
+      const rx = origin.x - c.cx;
+      const rz = origin.z - c.cz;
+      ox = rx * cosY - rz * sinY;
+      oz = rx * sinY + rz * cosY;
+      dx = dir.x * cosY - dir.z * sinY;
+      dz = dir.x * sinY + dir.z * cosY;
+      boxMinX = -c.hw;
+      boxMaxX = c.hw;
+      boxMinZ = -c.hd;
+      boxMaxZ = c.hd;
+    }
+
+    let tMin = minDistance;
+    let tMax = bestDist;
+
+    // X slab
+    if (Math.abs(dx) < 1e-7) {
+      if (ox < boxMinX || ox > boxMaxX) continue;
+    } else {
+      const invD = 1 / dx;
+      let t1 = (boxMinX - ox) * invD;
+      let t2 = (boxMaxX - ox) * invD;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) continue;
+    }
+
+    // Y slab
+    if (Math.abs(dir.y) < 1e-7) {
+      if (origin.y < minY || origin.y > c.maxY) continue;
+    } else {
+      const invD = 1 / dir.y;
+      let t1 = (minY - origin.y) * invD;
+      let t2 = (c.maxY - origin.y) * invD;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) continue;
+    }
+
+    // Z slab
+    if (Math.abs(dz) < 1e-7) {
+      if (oz < boxMinZ || oz > boxMaxZ) continue;
+    } else {
+      const invD = 1 / dz;
+      let t1 = (boxMinZ - oz) * invD;
+      let t2 = (boxMaxZ - oz) * invD;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) continue;
+    }
+
+    if (tMin < bestDist && tMin >= minDistance) {
+      bestDist = tMin;
+      bestCollider = c;
+    }
+  }
+
+  if (!bestCollider) return null;
+  return {
+    distance: bestDist,
+    x: origin.x + dir.x * bestDist,
+    y: origin.y + dir.y * bestDist,
+    z: origin.z + dir.z * bestDist,
+    collider: bestCollider,
+  };
+}
+
 

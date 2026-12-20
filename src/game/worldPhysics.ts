@@ -493,7 +493,7 @@ export function createDefaultOakbridgeProps(): PropPlacement[] {
     { kind: 'cone', x: -14.5, z: 75.8 },
     { kind: 'hydrant', x: -50.8, z: 75.8 },
 
-    // Osthafen (Fisch Laden, Werkstatt, Pier & Container Yard)
+    // Osthafen (Fisch Laden, Werkstatt, Piers & Container Yard)
     { kind: 'crate', x: 94.2, z: 7.2 },
     { kind: 'crate', x: 94.2, z: 14.2 },
     { kind: 'crate', x: 95.3, z: 8.4 },
@@ -502,8 +502,11 @@ export function createDefaultOakbridgeProps(): PropPlacement[] {
     { kind: 'barrel', x: 110.5, z: -34.5 },
     { kind: 'cone', x: 94.0, z: 50.8 },
     { kind: 'cone', x: 94.0, z: 57.2 },
-    { kind: 'crate', x: 124.8, z: 17.5 },
-    { kind: 'barrel', x: 125.2, z: 26.5 },
+    { kind: 'crate', x: 127.0, z: 18.0 },
+    { kind: 'barrel', x: 127.4, z: 27.5 },
+    { kind: 'crate', x: 136.5, z: 28.5 },
+    { kind: 'crate', x: 145.0, z: 28.8 },
+    { kind: 'barrel', x: 135.2, z: -18.0 },
     { kind: 'box', x: 96.5, z: 16.5 },
 
     // West-Waldstück Clearing
