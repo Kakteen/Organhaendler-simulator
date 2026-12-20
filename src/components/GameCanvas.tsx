@@ -85,7 +85,7 @@ import {
   shouldNpcRespawnOnNightfall,
   shouldTriggerNightRespawn,
 } from '../game/buildingDoors';
-import { BUILDING_INTERIOR_Y } from '../game/buildingInteriors';
+import { filterInteriorCollidersAtY } from '../game/buildingInteriorLayout';
 import {
   formatKeyCode,
   generateNpcOrgans,
@@ -549,8 +549,10 @@ export function GameCanvas({
     // GPU shaders, textures, and geometry VBOs across all regions are pre-warmed
     // progressively below right before the gameplay loop begins.
 
-    // Spawn in West-Waldstück forest clearing right beside the Black Van (unless ?spawn=gas-west / police / police-door / northwood / home-door / harbor / harbor-cargo / harbor-yard)
-    const spawnParam = new URLSearchParams(window.location.search).get('spawn');
+    // Spawn in West-Waldstück forest clearing right beside the Black Van (unless ?spawn=gas-west / police / police-door / northwood / home-door / civic-door / cafe-door / harbor / harbor-cargo / harbor-yard)
+    const searchParams = new URLSearchParams(window.location.search);
+    const spawnParam = searchParams.get('spawn');
+    const forceCrowbarUrl = searchParams.get('crowbar') === '1';
     let playerX =
       spawnParam === 'gas-west'
         ? -76.0
@@ -562,11 +564,15 @@ export function GameCanvas({
               ? -42.0
               : spawnParam === 'home-door'
                 ? -40.0
-                : spawnParam === 'harbor' || spawnParam === 'harbor-cargo'
-                  ? 127.5
-                  : spawnParam === 'harbor-yard'
-                    ? 88.0
-                    : -125.5;
+                : spawnParam === 'civic-door'
+                  ? 16.5
+                  : spawnParam === 'cafe-door'
+                    ? -11.0
+                    : spawnParam === 'harbor' || spawnParam === 'harbor-cargo'
+                      ? 127.5
+                      : spawnParam === 'harbor-yard'
+                        ? 88.0
+                        : -125.5;
     let playerY = 0;
     let playerZ =
       spawnParam === 'gas-west'
@@ -579,20 +585,27 @@ export function GameCanvas({
               ? -96.0
               : spawnParam === 'home-door'
                 ? -106.2
-                : spawnParam === 'harbor'
-                  ? 23.0
-                  : spawnParam === 'harbor-cargo'
-                    ? -25.0
-                    : spawnParam === 'harbor-yard'
-                      ? 44.0
-                      : 74.8;
+                : spawnParam === 'civic-door'
+                  ? -6.9
+                  : spawnParam === 'cafe-door'
+                    ? 15.8
+                    : spawnParam === 'harbor'
+                      ? 23.0
+                      : spawnParam === 'harbor-cargo'
+                        ? -25.0
+                        : spawnParam === 'harbor-yard'
+                          ? 44.0
+                          : 74.8;
     let playerVelY = 0;
     let playerYaw =
       spawnParam === 'gas-west'
         ? -Math.PI * 0.5
         : spawnParam === 'police'
           ? Math.PI * 0.5
-          : spawnParam === 'police-door' || spawnParam === 'home-door'
+          : spawnParam === 'police-door' ||
+              spawnParam === 'home-door' ||
+              spawnParam === 'civic-door' ||
+              spawnParam === 'cafe-door'
             ? Math.PI
             : spawnParam === 'northwood'
               ? 0
@@ -789,15 +802,15 @@ export function GameCanvas({
       } else if (layer === 'building_interior') {
         scene.background = new THREE.Color(0x1e2430);
         scene.fog = null;
-        scene.environmentIntensity = 0.55;
+        scene.environmentIntensity = 0.45;
         world.skyDome.visible = false;
         sunLight.color.setHex(0xfef9c3);
-        sunLight.intensity = 0.28;
+        sunLight.intensity = 0.22;
         hemiLight.color.setHex(0xf8fafc);
-        hemiLight.groundColor.setHex(0x64748b);
-        hemiLight.intensity = 1.05;
-        rimLight.intensity = 0.2;
-        renderer.toneMappingExposure = 1.12;
+        hemiLight.groundColor.setHex(0x475569);
+        hemiLight.intensity = 0.78;
+        rimLight.intensity = 0.16;
+        renderer.toneMappingExposure = 1.06;
         rainSystem.mesh.visible = false;
       } else {
         world.skyDome.visible = true;
@@ -1024,8 +1037,12 @@ export function GameCanvas({
     const collidesAt = (nx: number, nz: number, py: number, ignoreVan = false): boolean => {
       if (inBuildingInterior) {
         const r = 0.34;
-        for (let i = 0; i < world.buildingInteriors.colliders.length; i++) {
-          if (colliderContains(world.buildingInteriors.colliders[i], nx, nz, r)) {
+        const activeColliders = filterInteriorCollidersAtY(
+          world.buildingInteriors.getActiveColliders(),
+          py,
+        );
+        for (let i = 0; i < activeColliders.length; i++) {
+          if (colliderContains(activeColliders[i], nx, nz, r)) {
             return true;
           }
         }
@@ -2204,7 +2221,7 @@ export function GameCanvas({
           const nextZ = playerZ + vz * dt;
           if (!collidesAt(playerX, nextZ, playerY)) playerZ = nextZ;
 
-          playerY = BUILDING_INTERIOR_Y;
+          playerY = world.buildingInteriors.getFloorHeightAt(playerX, playerZ, playerY);
           playerYaw = camYaw;
           agent47.root.visible = false;
           inp.jumpPressed = false;
@@ -3871,12 +3888,14 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           const lootP = world.buildingInteriors.lootPos;
           const dExit = Math.hypot(playerX - exitP.x, playerZ - exitP.z);
           const dLoot = Math.hypot(playerX - lootP.x, playerZ - lootP.z);
+          const nearExitY = Math.abs(playerY - exitP.y) < 1.8;
+          const nearLootY = Math.abs(playerY - lootP.y) < 1.8;
           if (
             activeBuilding &&
             !activeBuilding.isPublic &&
             !lootedHomes.has(activeBuilding.id) &&
-            dLoot <= 1.85 &&
-            dLoot <= dExit
+            nearLootY &&
+            dLoot <= 2.05
           ) {
             closest = {
               id: `loot-${activeBuilding.id}`,
@@ -3887,9 +3906,9 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               x: lootP.x,
               y: lootP.y,
               z: lootP.z,
-              radius: 1.85,
+              radius: 2.05,
             };
-          } else if (dExit <= 1.95) {
+          } else if (nearExitY && dExit <= 1.95) {
             closest = {
               id: 'building-exit',
               type: 'building_exit',
@@ -4094,10 +4113,12 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
 
           // Enterable public buildings (free) & private homes (crowbar required)
           if (!isUnderground && !carriedPed) {
-            const hasCrowbar = isCrowbarOwned(
-              progressRef.current.ownedWeapons,
-              progressRef.current.ownedUpgrades,
-            );
+            const hasCrowbar =
+              forceCrowbarUrl ||
+              isCrowbarOwned(
+                progressRef.current.ownedWeapons,
+                progressRef.current.ownedUpgrades,
+              );
             for (const door of world.buildingDoors) {
               const d = Math.hypot(playerX - door.doorX, playerZ - door.doorZ);
               if (d <= 2.65 && d < closestDist) {
@@ -4392,10 +4413,12 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             } else if (closest.type === 'building_enter') {
               const door = world.buildingDoors.find((b) => b.id === closest!.id);
               if (door) {
-                const hasCrowbar = isCrowbarOwned(
-                  progressRef.current.ownedWeapons,
-                  progressRef.current.ownedUpgrades,
-                );
+                const hasCrowbar =
+                  forceCrowbarUrl ||
+                  isCrowbarOwned(
+                    progressRef.current.ownedWeapons,
+                    progressRef.current.ownedUpgrades,
+                  );
                 const action = resolveBuildingDoorAction(
                   door,
                   hasCrowbar,
@@ -4413,10 +4436,12 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                     showToast(`${door.name} betreten`);
                   }
                   activeBuilding = door;
+                  const nightNow = isNighttimeForRespawn(worldClock.timeMinutes);
                   world.buildingInteriors.setTemplate(door.template, {
-                    showSleeper: !door.isPublic && isNighttimeForRespawn(worldClock.timeMinutes),
+                    showSleeper: !door.isPublic && nightNow,
                     showLoot: !door.isPublic && !lootedHomes.has(door.id),
                     wallHex: door.wallHex,
+                    isNight: nightNow,
                   });
                   setEnvironmentLayer('building_interior');
                   const sp = world.buildingInteriors.spawnPos;
@@ -4440,11 +4465,12 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 };
                 progressRef.current = updated;
                 onProgressRef.current(updated);
+                const nightNow = isNighttimeForRespawn(worldClock.timeMinutes);
                 world.buildingInteriors.setTemplate(activeBuilding.template, {
-                  showSleeper:
-                    !activeBuilding.isPublic && isNighttimeForRespawn(worldClock.timeMinutes),
+                  showSleeper: !activeBuilding.isPublic && nightNow,
                   showLoot: false,
                   wallHex: activeBuilding.wallHex,
+                  isNight: nightNow,
                 });
                 soundEngine.playPickup();
                 showToast(`+$${amount} aus ${activeBuilding.name} gestohlen!`);
@@ -4663,10 +4689,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                                             if (!d) return 'door';
                                             const act = resolveBuildingDoorAction(
                                               d,
-                                              isCrowbarOwned(
-                                                progressRef.current.ownedWeapons,
-                                                progressRef.current.ownedUpgrades,
-                                              ),
+                                              forceCrowbarUrl ||
+                                                isCrowbarOwned(
+                                                  progressRef.current.ownedWeapons,
+                                                  progressRef.current.ownedUpgrades,
+                                                ),
                                               unlockedHomes.has(d.id),
                                             );
                                             return act === 'locked'
