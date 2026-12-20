@@ -56,6 +56,11 @@ import {
   BridgeDef,
   RoadSegmentDef,
 } from './worldLayout';
+import {
+  buildNpcSchedule,
+  NpcRoutinePhase,
+  NpcScheduleDef,
+} from './npcRoutine';
 
 import {
   buildDynamicPropMesh,
@@ -103,13 +108,20 @@ export interface WorldPedestrian extends RagdollBody {
   organs: OrganItem[];
   wealthClass: WealthTier;
   homeDistrict: DistrictId;
+  schedule?: NpcScheduleDef;
+  routinePhase?: NpcRoutinePhase;
+  fleeTimer?: number;
+  isEjectedDriver?: boolean;
 }
 
 export interface WorldTrafficCar {
   id: string;
+  carName: string;
   mesh: THREE.Group;
   bodyPivot: THREE.Group;
   wheels: THREE.Mesh[];
+  headLightMat?: THREE.MeshStandardMaterial;
+  tailLightMat?: THREE.MeshStandardMaterial;
   waypoints: THREE.Vector2[];
   currentIdx: number;
   x: number;
@@ -125,16 +137,28 @@ export interface WorldTrafficCar {
   stunTimer: number;
   baseSpeed: number;
   currentSpeed: number;
+  speed: number;
+  steerAngle: number;
   colorHex: string;
   honkCooldown: number;
   waitTimer: number;
   bypassTimer: number;
+  isPolice: boolean;
+  hasDriver: boolean;
+  hijacked: boolean;
+  isPlayerControlled: boolean;
+  driverName: string;
+  driverWealth: WealthTier;
 }
 
 export interface WorldParkedCar {
   id: string;
+  carName: string;
   mesh: THREE.Group;
   bodyPivot: THREE.Group;
+  wheels: THREE.Mesh[];
+  headLightMat?: THREE.MeshStandardMaterial;
+  tailLightMat?: THREE.MeshStandardMaterial;
   x: number;
   z: number;
   yaw: number;
@@ -145,7 +169,13 @@ export interface WorldParkedCar {
   pitchVel: number;
   roll: number;
   rollVel: number;
+  speed: number;
+  steerAngle: number;
   isPolice: boolean;
+  hasDriver: boolean;
+  hijacked: boolean;
+  isPlayerControlled: boolean;
+  homeHouseIdx?: number;
 }
 
 export interface PlayerVanRig {
@@ -191,6 +221,7 @@ export interface BuiltWorld {
   gasStationInteriors: GasStationInterior[];
   patrols: WorldPatrol[];
   pedestrians: WorldPedestrian[];
+  ejectedDriverPool: WorldPedestrian[];
   trafficCars: WorldTrafficCar[];
   parkedCars: WorldParkedCar[];
   dynamicProps: DynamicProp[];
@@ -449,29 +480,29 @@ export function buildOakbridgeWorld(
   const carPlateTex = createLicensePlateTexture('OB-204', anisotropy);
   const policePlateTex = createLicensePlateTexture('PD-110', anisotropy);
 
-  // Schedule I style: flat solid colors, minimal texture, bold cartoon look
   const grassMat = new THREE.MeshStandardMaterial({
     map: terrainDetailTex,
     vertexColors: true,
-    roughness: 1.0,
-    color: 0x2e7d32,
+    roughness: 0.96,
+    color: 0xc2d9b8,
   });
-  const dirtMat = new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 1.0, color: 0x8d6e63 });
+  const dirtMat = new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 0.96, color: 0xd4c0ad });
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: asphaltTex,
     normalMap: asphaltNormTex,
-    normalScale: new THREE.Vector2(0.8, 0.8),
+    normalScale: new THREE.Vector2(0.55, 0.55),
     roughness: 0.88,
-    color: 0x2c3e50,
+    color: 0xffffff,
   });
-  const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 0.95, color: 0xd5d8dc });
-  const cobbleMat = new THREE.MeshStandardMaterial({ map: cobbleTex, roughness: 0.95, color: 0x7f8c8d });
-  const concreteMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0xd5d8dc, roughness: 0.95 });
-  const stoneWallMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0x95a5a6, roughness: 0.95 });
-  const woodDeckMat = new THREE.MeshStandardMaterial({ map: woodPlankTex, roughness: 0.95, color: 0x8d6e63 });  const darkTrimMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1a2e,
-    roughness: 1.0,
-    metalness: 0.0,
+  const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 0.92, color: 0xffffff });
+  const cobbleMat = new THREE.MeshStandardMaterial({ map: cobbleTex, roughness: 0.92, color: 0xffffff });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0xffffff, roughness: 0.92 });
+  const stoneWallMat = new THREE.MeshStandardMaterial({ map: stoneTex, color: 0xe2e8f0, roughness: 0.92 });
+  const woodDeckMat = new THREE.MeshStandardMaterial({ map: woodPlankTex, roughness: 0.92, color: 0xffffff });
+  const darkTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x2b3242,
+    roughness: 0.85,
+    metalness: 0.08,
   });
   const windowGlassMat = new THREE.MeshPhysicalMaterial({
     color: 0x64b5f6,
@@ -777,7 +808,7 @@ export function buildOakbridgeWorld(
     }
     skyGeo.setAttribute('color', new THREE.BufferAttribute(skyCols, 3));
     const skyMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x3a77b5),
+      color: new THREE.Color(0xffffff),
       vertexColors: true,
       side: THREE.BackSide,
       depthWrite: false,
@@ -3629,18 +3660,18 @@ export function buildOakbridgeWorld(
     van.add(bodyPivot);
 
     const vanPaint = new THREE.MeshStandardMaterial({
-      color: 0x111318,
-      roughness: 0.22,
-      metalness: 0.45,
-      envMapIntensity: 1.35,
+      color: 0x2b313c,
+      roughness: 0.34,
+      metalness: 0.38,
+      envMapIntensity: 1.45,
     });
-    const bumperMat = new THREE.MeshStandardMaterial({ color: 0x22252c, roughness: 0.62, metalness: 0.28 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.18, metalness: 0.92, envMapIntensity: 1.3 });
+    const bumperMat = new THREE.MeshStandardMaterial({ color: 0x3b4250, roughness: 0.62, metalness: 0.25 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.9, envMapIntensity: 1.35 });
     const tintGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x0b1524,
-      roughness: 0.1,
-      metalness: 0.72,
-      envMapIntensity: 1.3,
+      color: 0x1d3557,
+      roughness: 0.14,
+      metalness: 0.68,
+      envMapIntensity: 1.35,
     });
     const plateMat = new THREE.MeshStandardMaterial({ map: vanPlateTex, roughness: 0.45 });
 
@@ -4075,8 +4106,20 @@ export function buildOakbridgeWorld(
 
     bodyPivot.add(chassis, cabin, frontGlass, rearGlass, fBumper, rBumper, grille, grilleBar, fPlate, rPlate);
     mergeGroupStaticMeshes(bodyPivot);
-    return { car, bodyPivot, wheels };
+    return { car, bodyPivot, wheels, headLightMat, tailLightMat };
   };
+
+  const CAR_NAMES_CIVIL = ['Limousine', 'Kombi', 'Coupé', 'Stadtflitzer', 'Sport-Sedan', 'Tourer'];
+  const DRIVER_NAMES = [
+    'Fahrer Martin',
+    'Pendlerin Sophie',
+    'Fahrer Daniel',
+    'Kurier Max',
+    'FahrerinJulia',
+    'Angestellter Tobias',
+    'Fahrerin Katrin',
+    'Mechaniker Ben',
+  ].map((n) => (n === 'FahrerinJulia' ? 'Fahrerin Julia' : n));
 
   let parkedIdx = 0;
   const addParkedCar = (
@@ -4085,19 +4128,26 @@ export function buildOakbridgeWorld(
     rotY: number,
     colorHex: number,
     isPolice = false,
+    carName?: string,
+    homeHouseIdx?: number,
   ) => {
-    const { car, bodyPivot } = buildCarMesh(colorHex, isPolice);
+    const { car, bodyPivot, wheels, headLightMat, tailLightMat } = buildCarMesh(colorHex, isPolice);
     car.position.set(cx, 0, cz);
     car.rotation.y = rotY;
+    // Start parked headlights dimmed
+    headLightMat.emissiveIntensity = 0.08;
+    tailLightMat.emissiveIntensity = 0.1;
     surfaceGroup.add(car);
-    // Accurate oriented hitbox (matches the sedan mesh footprint, not a circle).
-    surfaceColliders.push(
-      carCollider(cx, cz, rotY),
-    );
+    // Keep parked cars dynamic (no permanent static collider) so stealing them never leaves an invisible wall!
+    exclusionCircles.push({ x: cx, z: cz, radius: 3.1 });
     parkedCars.push({
-      id: `parked-${parkedIdx++}`,
+      id: `parked-${parkedIdx}`,
+      carName: carName ?? (isPolice ? 'Streifenwagen' : CAR_NAMES_CIVIL[parkedIdx % CAR_NAMES_CIVIL.length]),
       mesh: car,
       bodyPivot,
+      wheels,
+      headLightMat,
+      tailLightMat,
       x: cx,
       z: cz,
       yaw: rotY,
@@ -4108,19 +4158,37 @@ export function buildOakbridgeWorld(
       pitchVel: 0,
       roll: 0,
       rollVel: 0,
+      speed: 0,
+      steerAngle: 0,
       isPolice,
+      hasDriver: false,
+      hijacked: false,
+      isPlayerControlled: false,
+      homeHouseIdx,
     });
+    parkedIdx++;
   };
   // Two Police Cruisers parked beside Oakbridge Polizei-Station
-  addParkedCar(-18.5, -17.0, 0.04, 0x1e3a8a, true);
-  addParkedCar(-18.5, -10.5, -0.04, 0x1e3a8a, true);
+  addParkedCar(-18.5, -17.0, 0.04, 0x1e3a8a, true, 'Streifenwagen');
+  addParkedCar(-18.5, -10.5, -0.04, 0x1e3a8a, true, 'Streifenwagen');
   // Parked cars near Motel, Süd-Tankstelle, Fisch Laden & Werkstatt
-  addParkedCar(2.0, -104.5, 0.08, 0xdc2626);
-  addParkedCar(22.0, -104.5, -0.1, 0x2563eb);
-  addParkedCar(-35.2, 86.0, Math.PI / 2, 0xeab308);
-  addParkedCar(112.4, -39.2, 0.05, 0xf8fafc);
-  addParkedCar(111.0, 11.0, Math.PI / 2, 0x0ea5e9);
+  addParkedCar(2.0, -104.5, 0.08, 0xdc2626, false, 'Sport-Sedan');
+  addParkedCar(22.0, -104.5, -0.1, 0x2563eb, false, 'Kombi');
+  addParkedCar(-35.2, 86.0, Math.PI / 2, 0xeab308, false, 'Coupé');
+  addParkedCar(112.4, -39.2, 0.05, 0xf8fafc, false, 'Tourer');
+  addParkedCar(111.0, 11.0, Math.PI / 2, 0x0ea5e9, false, 'Limousine');
+  // Additional residential cars parked cleanly at curbsides near Oakbridge homes
+  addParkedCar(-55.0, -101.8, Math.PI / 2, 0x334155, false, 'Limousine', 0);
+  addParkedCar(-39.5, -101.8, Math.PI / 2, 0x059669, false, 'Kombi', 1);
+  addParkedCar(-14.0, -101.8, Math.PI / 2, 0xb91c1c, false, 'Coupé', 3);
+  addParkedCar(35.0, -101.8, -Math.PI / 2, 0x475569, false, 'Tourer', 4);
+  addParkedCar(-41.0, -68.2, Math.PI / 2, 0x7c3aed, false, 'Stadtflitzer', 6);
+  addParkedCar(-11.0, -68.2, Math.PI / 2, 0x0284c7, false, 'Limousine', 7);
+  addParkedCar(-41.0, -34.2, Math.PI / 2, 0x64748b, false, 'Kombi', 10);
+  addParkedCar(-18.0, 102.2, Math.PI / 2, 0xbe123c, false, 'Coupé', 17);
+  addParkedCar(14.0, 102.2, -Math.PI / 2, 0x0f766e, false, 'Sport-Sedan', 18);
 
+  let trafficIdx = 0;
   const addTrafficCar = (
     id: string,
     colorHex: number,
@@ -4129,19 +4197,24 @@ export function buildOakbridgeWorld(
     startIdx: number,
     speed: number,
     isPolice = false,
+    carName?: string,
   ) => {
-    const { car, bodyPivot, wheels } = buildCarMesh(colorHex, isPolice);
+    const { car, bodyPivot, wheels, headLightMat, tailLightMat } = buildCarMesh(colorHex, isPolice);
     const start = waypoints[startIdx];
     const next = waypoints[(startIdx + 1) % waypoints.length];
     const startYaw = Math.atan2(next.x - start.x, next.y - start.y);
     car.position.set(start.x, 0, start.y);
     car.rotation.y = startYaw;
     surfaceGroup.add(car);
+    const districtHere = getDistrictAt(start.x, start.y, false);
     trafficCars.push({
       id,
+      carName: carName ?? (isPolice ? 'Streifenwagen' : CAR_NAMES_CIVIL[trafficIdx % CAR_NAMES_CIVIL.length]),
       mesh: car,
       bodyPivot,
       wheels,
+      headLightMat,
+      tailLightMat,
       waypoints,
       currentIdx: (startIdx + 1) % waypoints.length,
       x: start.x,
@@ -4157,11 +4230,20 @@ export function buildOakbridgeWorld(
       stunTimer: 0,
       baseSpeed: speed,
       currentSpeed: speed,
+      speed,
+      steerAngle: 0,
       colorHex: colorCss,
       honkCooldown: 0,
       waitTimer: 0,
       bypassTimer: 0,
+      isPolice,
+      hasDriver: true,
+      hijacked: false,
+      isPlayerControlled: false,
+      driverName: isPolice ? 'Officer on Patrol' : DRIVER_NAMES[trafficIdx % DRIVER_NAMES.length],
+      driverWealth: isPolice ? 'middle' : (districtHere.wealthTier ?? 'middle'),
     });
+    trafficIdx++;
   };
 
   // Strict Clockwise Road & Bridge Loops (clearing roundabouts (-56,24) and (84,82))
@@ -4171,8 +4253,8 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(44, -30),
     new THREE.Vector2(-54, -30),
   ];
-  addTrafficCar('car-1', 0xf97316, '#f97316', northLoop, 0, 5.4);
-  addTrafficCar('car-2', 0x0ea5e9, '#0ea5e9', northLoop, 2, 5.2);
+  addTrafficCar('car-1', 0xf97316, '#f97316', northLoop, 0, 5.4, false, 'Sport-Sedan');
+  addTrafficCar('car-2', 0x0ea5e9, '#0ea5e9', northLoop, 2, 5.2, false, 'Kombi');
 
   const centerLoop = [
     new THREE.Vector2(-24, -26),
@@ -4180,8 +4262,8 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(30, 22),
     new THREE.Vector2(-24, 22),
   ];
-  addTrafficCar('car-3', 0x1e3a8a, '#3b82f6', centerLoop, 0, 5.1, true);
-  addTrafficCar('car-4', 0xa855f7, '#a855f7', centerLoop, 2, 5.0);
+  addTrafficCar('car-3', 0x1e3a8a, '#3b82f6', centerLoop, 0, 5.1, true, 'Streifenwagen');
+  addTrafficCar('car-4', 0xa855f7, '#a855f7', centerLoop, 2, 5.0, false, 'Coupé');
 
   const eastBridgeLoop = [
     new THREE.Vector2(48, -26),
@@ -4189,8 +4271,8 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(82, 22),
     new THREE.Vector2(48, 22),
   ];
-  addTrafficCar('car-5', 0x10b981, '#10b981', eastBridgeLoop, 0, 5.5);
-  addTrafficCar('car-6', 0xef4444, '#ef4444', eastBridgeLoop, 2, 5.3);
+  addTrafficCar('car-5', 0x10b981, '#10b981', eastBridgeLoop, 0, 5.5, false, 'Tourer');
+  addTrafficCar('car-6', 0xef4444, '#ef4444', eastBridgeLoop, 2, 5.3, false, 'Limousine');
 
   const southPeninsulaLoop = [
     new THREE.Vector2(-54, 40),
@@ -4200,7 +4282,7 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(32, 94),
     new THREE.Vector2(-54, 94),
   ];
-  addTrafficCar('car-7', 0xeab308, '#eab308', southPeninsulaLoop, 0, 5.4);
+  addTrafficCar('car-7', 0xeab308, '#eab308', southPeninsulaLoop, 0, 5.4, false, 'Coupé');
 
   const southHarborConnectorLoop = [
     new THREE.Vector2(34, 74),
@@ -4213,7 +4295,7 @@ export function buildOakbridgeWorld(
     new THREE.Vector2(4.2, 38),
     new THREE.Vector2(4.2, 74),
   ];
-  addTrafficCar('car-8', 0xf43f5e, '#f43f5e', southHarborConnectorLoop, 1, 5.3);
+  addTrafficCar('car-8', 0xf43f5e, '#f43f5e', southHarborConnectorLoop, 1, 5.3, false, 'Sport-Sedan');
 
   // Sculpted Cantilevered Streetlamps grounded cleanly to 3D terrain
   const lampCoords: [number, number][] = [
@@ -4519,6 +4601,7 @@ export function buildOakbridgeWorld(
       exclusionSegments.push({ x1: a.x, z1: a.y, x2: b.x, z2: b.y, halfWidth: 1.65 });
     }
 
+    const schedule = buildNpcSchedule(idx, effectiveDistrict, wps[0].x, wps[0].y, false);
     pedestrians.push({
       id: pd.id,
       name: pd.name,
@@ -4537,7 +4620,57 @@ export function buildOakbridgeWorld(
       organs: generateNpcOrgans(wealthClass),
       wealthClass,
       homeDistrict: effectiveDistrict,
+      schedule,
+      routinePhase: 'working',
+      fleeTimer: 0,
     });
+  });
+
+  // Reusable pool of driver NPC rigs for instant GTA-style carjacking ejections (zero runtime stutter)
+  const ejectedDriverPool: WorldPedestrian[] = [];
+  const driverPoolStyles = [
+    { skin: '#f1c7a4', shirt: '#0284c7', pants: '#1e293b', hair: '#451a03' },
+    { skin: '#e5b899', shirt: '#dc2626', pants: '#27272a', hair: '#1c1917' },
+    { skin: '#d4a373', shirt: '#059669', pants: '#1f2937', hair: '#57534e' },
+    { skin: '#f5d0b5', shirt: '#7c3aed', pants: '#0f172a', hair: '#78350f' },
+    { skin: '#c68b59', shirt: '#d97706', pants: '#18181b', hair: '#27272a' },
+    { skin: '#f0c8a8', shirt: '#334155', pants: '#09090b', hair: '#713f12' },
+  ];
+  driverPoolStyles.forEach((st, i) => {
+    const rig = buildNPC(
+      {
+        skinHex: st.skin,
+        shirtHex: st.shirt,
+        pantsHex: st.pants,
+        hairHex: st.hair,
+        wealthClass: 'middle',
+      },
+      anisotropy,
+    );
+    rig.root.visible = false;
+    surfaceGroup.add(rig.root);
+    const driverPed: WorldPedestrian = {
+      id: `ejected-driver-${i}`,
+      name: DRIVER_NAMES[i % DRIVER_NAMES.length],
+      rig,
+      waypoints: [new THREE.Vector2(0, 0)],
+      currentIdx: 0,
+      pauseTimer: 0,
+      ...createRagdollState(0, 0, 0),
+      speed: 3.1,
+      hits: 0,
+      hitFlash: 0,
+      state: 'done',
+      respawnTimer: 0,
+      vanImpactCooldown: 0,
+      organs: generateNpcOrgans('middle'),
+      wealthClass: 'middle',
+      homeDistrict: 'marktplatz',
+      isEjectedDriver: true,
+      fleeTimer: 0,
+    };
+    ejectedDriverPool.push(driverPed);
+    pedestrians.push(driverPed);
   });
 
   // =========================================================================
@@ -4577,8 +4710,20 @@ export function buildOakbridgeWorld(
 
   const goreSystem = new GoreSystem(surfaceGroup);
 
+  // Keep front-door paths & facades of suburban homes clear so trees frame yards naturally
+  OAKBRIDGE_SUBURBAN_HOUSES.forEach((h) => {
+    const fwdX = Math.sin(h.rotY);
+    const fwdZ = Math.cos(h.rotY);
+    exclusionCircles.push({
+      x: h.x + fwdX * (6.2 * h.scale),
+      z: h.z + fwdZ * (6.2 * h.scale),
+      radius: 4.9 * h.scale,
+    });
+  });
+
   // =========================================================================
-  // DENSE PROCEDURAL FOREST ON ALL OPEN AREAS (Reduced by 50% twice -> 25%)
+  // LUSH MULTI-SPECIES PROCEDURAL NATURE (Forest, Birch, Autumn Oaks, Bushes,
+  // Tall Grass Tufts, Wildflowers, River Reeds & Fallen Mossy Logs)
   // =========================================================================
   const interiorTrees = thinForestRandomly(
     generateDenseForest({
@@ -4591,16 +4736,16 @@ export function buildOakbridgeWorld(
       segments: exclusionSegments,
       circles: exclusionCircles,
     }),
-    0.25,
+    0.58,
   );
 
   // Outer perimeter woodland ring beyond playable map boundaries
   const outerTrees = thinForestRandomly(
     generateDenseForest({
-      minX: -182,
-      maxX: 182,
-      minZ: -172,
-      maxZ: 172,
+      minX: -186,
+      maxX: 186,
+      minZ: -176,
+      maxZ: 176,
       spacing: 2.0,
       boxes: [
         ...exclusionBoxes,
@@ -4609,17 +4754,29 @@ export function buildOakbridgeWorld(
       segments: exclusionSegments,
       circles: exclusionCircles,
     }),
-    0.25,
+    0.64,
   );
 
   const allForestTrees = [...interiorTrees, ...outerTrees];
   const treeHash = new TreeSpatialHash(allForestTrees);
 
-  // --- REALISTIC MULTI-SPECIES TREES (Textured Bark Trunks + Conifer Tiers + Broadleaf Oaks + River Boulders) ---
-  const pineTrees = allForestTrees.filter((_, idx) => idx % 9 !== 0 && idx % 5 !== 0);
-  const oakTrees = allForestTrees.filter((_, idx) => idx % 9 === 0 || idx % 5 === 0);
+  // Split trees into 4 natural species for rich visual variety:
+  // Pines (deep evergreens), Oaks (broad green canopies), Autumn Maples (warm amber/copper), Birches (white bark + golden-green)
+  const pineTrees: typeof allForestTrees = [];
+  const oakTrees: typeof allForestTrees = [];
+  const mapleTrees: typeof allForestTrees = [];
+  const birchTrees: typeof allForestTrees = [];
+  for (let idx = 0; idx < allForestTrees.length; idx++) {
+    const t = allForestTrees[idx];
+    const mod = idx % 14;
+    if (mod === 0 || mod === 6) birchTrees.push(t);
+    else if (mod === 3 || mod === 11) mapleTrees.push(t);
+    else if (mod === 2 || mod === 5 || mod === 9) oakTrees.push(t);
+    else pineTrees.push(t);
+  }
 
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.92 });
+  const birchBarkMat = new THREE.MeshStandardMaterial({ color: 0xe6e2d8, roughness: 0.86 });
   const pineLeafMat = new THREE.MeshStandardMaterial({ map: leafTex, color: 0xffffff, roughness: 0.84 });
   const oakLeafMat = new THREE.MeshStandardMaterial({ map: leafTex, color: 0xffffff, roughness: 0.82 });
 
@@ -4641,50 +4798,50 @@ export function buildOakbridgeWorld(
   tier3Geo.dispose();
   for (const p of pineFoliageParts) p.dispose();
 
-  const pineTrunkInst = new THREE.InstancedMesh(pineTrunkGeo, barkMat, pineTrees.length);
-  const pineFoliageInst = new THREE.InstancedMesh(pineFoliageGeo, pineLeafMat, pineTrees.length);
-
   const cColor = new THREE.Color();
-  for (let i = 0; i < pineTrees.length; i++) {
-    const t = pineTrees[i];
-    const ty = groundHeightAt(t.x, t.z, false) - 0.1;
-    dummy.position.set(t.x, ty, t.z);
-    dummy.rotation.set(0, t.yaw, 0);
-    dummy.scale.set(t.scale, t.scale, t.scale);
-    dummy.updateMatrix();
-    pineTrunkInst.setMatrixAt(i, dummy.matrix);
-    pineFoliageInst.setMatrixAt(i, dummy.matrix);
-    cColor.setHSL(0.29 + (t.tintIdx % 5) * 0.012, 0.44, 0.24 + (t.tintIdx % 4) * 0.032);
-    pineFoliageInst.setColorAt(i, cColor);
+  if (pineTrees.length > 0) {
+    const pineTrunkInst = new THREE.InstancedMesh(pineTrunkGeo, barkMat, pineTrees.length);
+    const pineFoliageInst = new THREE.InstancedMesh(pineFoliageGeo, pineLeafMat, pineTrees.length);
+    for (let i = 0; i < pineTrees.length; i++) {
+      const t = pineTrees[i];
+      const ty = groundHeightAt(t.x, t.z, false) - 0.1;
+      dummy.position.set(t.x, ty, t.z);
+      dummy.rotation.set(0, t.yaw, 0);
+      dummy.scale.set(t.scale, t.scale, t.scale);
+      dummy.updateMatrix();
+      pineTrunkInst.setMatrixAt(i, dummy.matrix);
+      pineFoliageInst.setMatrixAt(i, dummy.matrix);
+      cColor.setHSL(0.30 + (t.tintIdx % 5) * 0.012, 0.44, 0.25 + (t.tintIdx % 4) * 0.036);
+      pineFoliageInst.setColorAt(i, cColor);
+    }
+    [pineTrunkInst, pineFoliageInst].forEach((inst) => {
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+    });
+    surfaceGroup.add(pineTrunkInst, pineFoliageInst);
   }
-  [pineTrunkInst, pineFoliageInst].forEach((inst) => {
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingSphere();
-  });
-  surfaceGroup.add(pineTrunkInst, pineFoliageInst);
 
-  // Broadleaf Oak species: textured bark trunk + merged organic icosahedron canopy lobes
+  // Shared Broadleaf canopy geometry for Oaks & Autumn Maples
+  const oakTrunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 2.7, 7);
+  oakTrunkGeo.translate(0, 1.35, 0);
+  const oakCrownMainGeo = new THREE.IcosahedronGeometry(1.55, 1);
+  oakCrownMainGeo.scale(1.12, 0.85, 1.08);
+  oakCrownMainGeo.translate(0, 3.55, 0);
+  const oakCrownSideGeo = new THREE.IcosahedronGeometry(1.1, 1);
+  oakCrownSideGeo.translate(0.68, 3.25, 0.35);
+  oakCrownSideGeo.rotateY(2.2);
+  const oakFoliageParts = [oakCrownMainGeo, oakCrownSideGeo].map((g) =>
+    g.index ? g.toNonIndexed() : g.clone(),
+  );
+  const oakFoliageGeo = mergeGeometries(oakFoliageParts, false) ?? oakCrownMainGeo;
+  oakCrownMainGeo.dispose();
+  oakCrownSideGeo.dispose();
+  for (const p of oakFoliageParts) p.dispose();
+
   if (oakTrees.length > 0) {
-    const oakTrunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 2.7, 7);
-    oakTrunkGeo.translate(0, 1.35, 0);
-    const oakCrownMainGeo = new THREE.IcosahedronGeometry(1.55, 1);
-    oakCrownMainGeo.scale(1.12, 0.85, 1.08);
-    oakCrownMainGeo.translate(0, 3.55, 0);
-    const oakCrownSideGeo = new THREE.IcosahedronGeometry(1.1, 1);
-    oakCrownSideGeo.translate(0.68, 3.25, 0.35);
-    oakCrownSideGeo.rotateY(2.2);
-    const oakFoliageParts = [oakCrownMainGeo, oakCrownSideGeo].map((g) =>
-      g.index ? g.toNonIndexed() : g.clone(),
-    );
-    const oakFoliageGeo = mergeGeometries(oakFoliageParts, false) ?? oakCrownMainGeo;
-    oakCrownMainGeo.dispose();
-    oakCrownSideGeo.dispose();
-    for (const p of oakFoliageParts) p.dispose();
-
     const oakTrunkInst = new THREE.InstancedMesh(oakTrunkGeo, barkMat, oakTrees.length);
     const oakCrownInst = new THREE.InstancedMesh(oakFoliageGeo, oakLeafMat, oakTrees.length);
-
     for (let i = 0; i < oakTrees.length; i++) {
       const t = oakTrees[i];
       const ty = groundHeightAt(t.x, t.z, false) - 0.1;
@@ -4694,7 +4851,7 @@ export function buildOakbridgeWorld(
       dummy.updateMatrix();
       oakTrunkInst.setMatrixAt(i, dummy.matrix);
       oakCrownInst.setMatrixAt(i, dummy.matrix);
-      cColor.setHSL(0.23 + (t.tintIdx % 5) * 0.018, 0.48, 0.27 + (t.tintIdx % 4) * 0.036);
+      cColor.setHSL(0.24 + (t.tintIdx % 5) * 0.018, 0.48, 0.29 + (t.tintIdx % 4) * 0.036);
       oakCrownInst.setColorAt(i, cColor);
     }
     [oakTrunkInst, oakCrownInst].forEach((inst) => {
@@ -4703,6 +4860,251 @@ export function buildOakbridgeWorld(
       inst.computeBoundingSphere();
     });
     surfaceGroup.add(oakTrunkInst, oakCrownInst);
+  }
+
+  // Autumn Maple accents (warm amber, rust, ochre, copper tones)
+  if (mapleTrees.length > 0) {
+    const mapleTrunkInst = new THREE.InstancedMesh(oakTrunkGeo, barkMat, mapleTrees.length);
+    const mapleCrownInst = new THREE.InstancedMesh(oakFoliageGeo, oakLeafMat, mapleTrees.length);
+    for (let i = 0; i < mapleTrees.length; i++) {
+      const t = mapleTrees[i];
+      const ty = groundHeightAt(t.x, t.z, false) - 0.1;
+      dummy.position.set(t.x, ty, t.z);
+      dummy.rotation.set(0, t.yaw + 0.7, 0);
+      dummy.scale.set(t.scale * 0.94, t.scale * 1.04, t.scale * 0.94);
+      dummy.updateMatrix();
+      mapleTrunkInst.setMatrixAt(i, dummy.matrix);
+      mapleCrownInst.setMatrixAt(i, dummy.matrix);
+      cColor.setHSL(0.055 + (t.tintIdx % 4) * 0.022, 0.68, 0.42 + (t.tintIdx % 3) * 0.045);
+      mapleCrownInst.setColorAt(i, cColor);
+    }
+    [mapleTrunkInst, mapleCrownInst].forEach((inst) => {
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+    });
+    surfaceGroup.add(mapleTrunkInst, mapleCrownInst);
+  }
+
+  // Slender Birch species (pale bark + sunny yellow-green canopy)
+  if (birchTrees.length > 0) {
+    const birchTrunkGeo = new THREE.CylinderGeometry(0.11, 0.19, 3.6, 6);
+    birchTrunkGeo.translate(0, 1.8, 0);
+    const birchCrownGeo = new THREE.IcosahedronGeometry(1.18, 1);
+    birchCrownGeo.scale(0.86, 1.32, 0.86);
+    birchCrownGeo.translate(0, 4.1, 0);
+    const birchTrunkInst = new THREE.InstancedMesh(birchTrunkGeo, birchBarkMat, birchTrees.length);
+    const birchCrownInst = new THREE.InstancedMesh(birchCrownGeo, oakLeafMat, birchTrees.length);
+    for (let i = 0; i < birchTrees.length; i++) {
+      const t = birchTrees[i];
+      const ty = groundHeightAt(t.x, t.z, false) - 0.1;
+      dummy.position.set(t.x, ty, t.z);
+      dummy.rotation.set(0, t.yaw + 1.2, 0);
+      dummy.scale.set(t.scale * 0.9, t.scale * 1.12, t.scale * 0.9);
+      dummy.updateMatrix();
+      birchTrunkInst.setMatrixAt(i, dummy.matrix);
+      birchCrownInst.setMatrixAt(i, dummy.matrix);
+      cColor.setHSL(0.175 + (t.tintIdx % 4) * 0.018, 0.56, 0.42 + (t.tintIdx % 3) * 0.05);
+      birchCrownInst.setColorAt(i, cColor);
+    }
+    [birchTrunkInst, birchCrownInst].forEach((inst) => {
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+    });
+    surfaceGroup.add(birchTrunkInst, birchCrownInst);
+  }
+
+  // Deterministic pseudo-random helper for undergrowth scatter
+  const natureRand = (seed: number) => {
+    const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  // Undergrowth Bushes & Shrubs around forest edges, clearings & residential lawns
+  const bushSpots: [number, number, number][] = [];
+  for (let i = 0; i < allForestTrees.length; i += 2) {
+    const t = allForestTrees[i];
+    if (Math.abs(t.x) > 152 || Math.abs(t.z) > 144) continue;
+    const ang = natureRand(i * 3.1) * Math.PI * 2;
+    const rad = 1.1 + natureRand(i * 5.7) * 2.1;
+    bushSpots.push([t.x + Math.cos(ang) * rad, t.z + Math.sin(ang) * rad, 0.72 + natureRand(i * 7.3) * 0.68]);
+  }
+  // Curated yard shrubs beside Oakbridge suburban houses
+  OAKBRIDGE_SUBURBAN_HOUSES.forEach((h, hi) => {
+    const rightX = Math.cos(h.rotY);
+    const rightZ = -Math.sin(h.rotY);
+    const fwdX = Math.sin(h.rotY);
+    const fwdZ = Math.cos(h.rotY);
+    for (const side of [-1, 1]) {
+      bushSpots.push([
+        h.x + rightX * (4.6 * h.scale * side) + fwdX * (4.8 * h.scale),
+        h.z + rightZ * (4.6 * h.scale * side) + fwdZ * (4.8 * h.scale),
+        0.55 + (hi % 3) * 0.14,
+      ]);
+    }
+  });
+  if (bushSpots.length > 0) {
+    const bushGeo = new THREE.IcosahedronGeometry(0.68, 0);
+    bushGeo.scale(1.22, 0.72, 1.1);
+    bushGeo.translate(0, 0.34, 0);
+    const bushInst = new THREE.InstancedMesh(bushGeo, oakLeafMat, bushSpots.length);
+    bushSpots.forEach(([bx, bz, bs], idx) => {
+      const by = groundHeightAt(bx, bz, false) - 0.04;
+      dummy.position.set(bx, by, bz);
+      dummy.rotation.set(0, natureRand(idx * 2.3) * Math.PI * 2, 0);
+      dummy.scale.set(bs, bs * (0.85 + natureRand(idx * 4.1) * 0.3), bs);
+      dummy.updateMatrix();
+      bushInst.setMatrixAt(idx, dummy.matrix);
+      cColor.setHSL(0.25 + (idx % 5) * 0.016, 0.45, 0.25 + (idx % 4) * 0.036);
+      bushInst.setColorAt(idx, cColor);
+    });
+    bushInst.instanceMatrix.needsUpdate = true;
+    if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+    bushInst.computeBoundingSphere();
+    surfaceGroup.add(bushInst);
+  }
+
+  // Tall Grass Tufts & Woodland Ferns (crossed blade geometry — 1 draw call!)
+  const grassSpots: [number, number, number][] = [];
+  for (let i = 0; i < Math.min(allForestTrees.length, 950); i++) {
+    const t = allForestTrees[i];
+    for (let k = 0; k < 2; k++) {
+      const ang = natureRand(i * 11.3 + k * 4.7) * Math.PI * 2;
+      const rad = 0.7 + natureRand(i * 9.1 + k * 6.3) * 3.4;
+      const gx = t.x + Math.cos(ang) * rad;
+      const gz = t.z + Math.sin(ang) * rad;
+      if (groundHeightAt(gx, gz, false) > -0.25) {
+        grassSpots.push([gx, gz, 0.75 + natureRand(i * 13.7 + k) * 0.75]);
+      }
+    }
+  }
+  if (grassSpots.length > 0) {
+    // 3 splayed tapered grass blades merged into a single low-poly organic tuft (1 draw call!)
+    const bladeDefs = [
+      { h: 0.56, rx: 0.24, rz: 0.06, ry: 0.0, ox: 0.04, oz: 0.05 },
+      { h: 0.46, rx: -0.22, rz: 0.18, ry: 2.1, ox: -0.06, oz: 0.03 },
+      { h: 0.50, rx: 0.14, rz: -0.26, ry: 4.2, ox: 0.02, oz: -0.06 },
+    ];
+    const rawBlades = bladeDefs.map((d) => {
+      const b = new THREE.ConeGeometry(0.085, d.h, 3);
+      b.translate(0, d.h * 0.5, 0);
+      b.rotateX(d.rx);
+      b.rotateZ(d.rz);
+      b.rotateY(d.ry);
+      b.translate(d.ox, 0, d.oz);
+      return b;
+    });
+    const tuftParts = rawBlades.map((g) => (g.index ? g.toNonIndexed() : g.clone()));
+    const tuftGeo = mergeGeometries(tuftParts, false) ?? rawBlades[0];
+    for (const g of rawBlades) g.dispose();
+    for (const p of tuftParts) p.dispose();
+    const grassTuftMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.88,
+    });
+    const tuftInst = new THREE.InstancedMesh(tuftGeo, grassTuftMat, grassSpots.length);
+    grassSpots.forEach(([gx, gz, gs], idx) => {
+      const gy = groundHeightAt(gx, gz, false);
+      dummy.position.set(gx, gy, gz);
+      dummy.rotation.set(0, natureRand(idx * 3.7) * Math.PI, 0);
+      dummy.scale.set(gs, gs, gs);
+      dummy.updateMatrix();
+      tuftInst.setMatrixAt(idx, dummy.matrix);
+      cColor.setHSL(0.24 + (idx % 6) * 0.014, 0.42, 0.34 + (idx % 4) * 0.045);
+      tuftInst.setColorAt(idx, cColor);
+    });
+    tuftInst.instanceMatrix.needsUpdate = true;
+    if (tuftInst.instanceColor) tuftInst.instanceColor.needsUpdate = true;
+    tuftInst.computeBoundingSphere();
+    surfaceGroup.add(tuftInst);
+  }
+
+  // Wildflower Clusters in meadows & forest clearings (1 instanced draw call)
+  const flowerSpots: [number, number, number][] = [];
+  for (let i = 0; i < grassSpots.length; i += 4) {
+    const [gx, gz] = grassSpots[i];
+    flowerSpots.push([gx + (natureRand(i * 1.9) - 0.5) * 1.2, gz + (natureRand(i * 2.9) - 0.5) * 1.2, 0.7 + natureRand(i * 5.3) * 0.5]);
+  }
+  if (flowerSpots.length > 0) {
+    const flowerGeo = new THREE.DodecahedronGeometry(0.14, 0);
+    flowerGeo.scale(1.1, 0.65, 1.1);
+    const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 });
+    const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerSpots.length);
+    const flowerPalette = [0xfef08a, 0xfbcfe8, 0xe9d5ff, 0xfdba74, 0xf8fafc, 0x93c5fd];
+    flowerSpots.forEach(([fx, fz, fs], idx) => {
+      const fy = groundHeightAt(fx, fz, false) + 0.14;
+      dummy.position.set(fx, fy, fz);
+      dummy.rotation.set(0, idx * 0.9, 0);
+      dummy.scale.set(fs, fs, fs);
+      dummy.updateMatrix();
+      flowerInst.setMatrixAt(idx, dummy.matrix);
+      cColor.setHex(flowerPalette[idx % flowerPalette.length]);
+      flowerInst.setColorAt(idx, cColor);
+    });
+    flowerInst.instanceMatrix.needsUpdate = true;
+    if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+    flowerInst.computeBoundingSphere();
+    surfaceGroup.add(flowerInst);
+  }
+
+  // Riverbank Reeds / Cattails lining the river edge
+  const reedPts: [number, number, number][] = [];
+  for (let i = 1; i < riverExclPts.length - 1; i++) {
+    const rp = riverExclPts[i];
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < 2; k++) {
+        const distOff = 6.9 + natureRand(i * 7.1 + side * 3 + k) * 2.2;
+        const rx = rp.x + side * distOff + (natureRand(i * 3.3 + k) - 0.5) * 1.4;
+        const rz = rp.z + (natureRand(i * 4.9 + side + k) - 0.5) * 2.2;
+        reedPts.push([rx, rz, 0.75 + natureRand(i * 8.1 + k) * 0.55]);
+      }
+    }
+  }
+  if (reedPts.length > 0) {
+    const reedGeo = new THREE.CylinderGeometry(0.035, 0.055, 1.35, 5);
+    reedGeo.translate(0, 0.65, 0);
+    const reedMat = new THREE.MeshStandardMaterial({ color: 0x718341, roughness: 0.9 });
+    const reedInst = new THREE.InstancedMesh(reedGeo, reedMat, reedPts.length);
+    reedPts.forEach(([rx, rz, rs], idx) => {
+      const ry = Math.max(-0.35, groundHeightAt(rx, rz, false) - 0.12);
+      dummy.position.set(rx, ry, rz);
+      dummy.rotation.set(
+        (natureRand(idx * 2.1) - 0.5) * 0.22,
+        natureRand(idx * 3.3) * Math.PI * 2,
+        (natureRand(idx * 4.7) - 0.5) * 0.22,
+      );
+      dummy.scale.set(1, rs, 1);
+      dummy.updateMatrix();
+      reedInst.setMatrixAt(idx, dummy.matrix);
+    });
+    reedInst.instanceMatrix.needsUpdate = true;
+    reedInst.computeBoundingSphere();
+    surfaceGroup.add(reedInst);
+  }
+
+  // Fallen Mossy Logs scattered in woodland pockets
+  const logSpots: [number, number, number][] = [];
+  for (let i = 10; i < interiorTrees.length; i += 28) {
+    const t = interiorTrees[i];
+    if (Math.abs(t.x) > 140 || Math.abs(t.z) > 130) continue;
+    logSpots.push([t.x + 1.1, t.z - 0.9, natureRand(i * 6.1) * Math.PI]);
+  }
+  if (logSpots.length > 0) {
+    const logGeo = new THREE.CylinderGeometry(0.22, 0.28, 3.1, 7);
+    logGeo.rotateZ(Math.PI / 2);
+    const logInst = new THREE.InstancedMesh(logGeo, barkMat, logSpots.length);
+    logSpots.forEach(([lx, lz, rot], idx) => {
+      const ly = groundHeightAt(lx, lz, false) + 0.14;
+      dummy.position.set(lx, ly, lz);
+      dummy.rotation.set(0, rot, 0.04);
+      dummy.scale.set(0.85 + (idx % 3) * 0.16, 1, 1);
+      dummy.updateMatrix();
+      logInst.setMatrixAt(idx, dummy.matrix);
+    });
+    logInst.instanceMatrix.needsUpdate = true;
+    logInst.computeBoundingSphere();
+    surfaceGroup.add(logInst);
   }
 
   // Sculpted riverbanks & hillside boulders via InstancedMesh
@@ -5846,6 +6248,7 @@ export function buildOakbridgeWorld(
     gasStationInteriors,
     patrols,
     pedestrians,
+    ejectedDriverPool,
     trafficCars,
     parkedCars,
     dynamicProps,

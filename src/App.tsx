@@ -23,6 +23,8 @@ import {
 } from './game/worldData';
 import { soundEngine } from './game/audio';
 import { createInitialClockState } from './game/weather';
+import type { MapWaypoint } from './game/uiHelpers';
+import { sanitizeHudScale } from './game/uiHelpers';
 import {
   AutoShopUpgradeItem,
   ConsumableItem,
@@ -63,6 +65,9 @@ const DEFAULT_SETTINGS: ControlSettings = {
   invertY: false,
   cameraDistance: 6.2,
   muted: false,
+  hudScale: 'normal',
+  showControlsBar: true,
+  showMinimap: true,
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
 
@@ -153,6 +158,9 @@ function loadSettings(): ControlSettings {
       invertY: typeof p.invertY === 'boolean' ? p.invertY : false,
       cameraDistance: typeof p.cameraDistance === 'number' ? p.cameraDistance : 6.2,
       muted: typeof p.muted === 'boolean' ? p.muted : false,
+      hudScale: sanitizeHudScale(p.hudScale),
+      showControlsBar: typeof p.showControlsBar === 'boolean' ? p.showControlsBar : true,
+      showMinimap: typeof p.showMinimap === 'boolean' ? p.showMinimap : true,
       keyBindings: {
         ...DEFAULT_KEY_BINDINGS,
         ...(p.keyBindings && typeof p.keyBindings === 'object' ? p.keyBindings : {}),
@@ -172,6 +180,8 @@ export default function App() {
   });
   const [largeMapOpen, setLargeMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [waypoint, setWaypoint] = useState<MapWaypoint | null>(null);
   const [capturingKey, setCapturingKey] = useState(false);
   const [organBuyerOpen, setOrganBuyerOpen] = useState(false);
   const [weaponDealerOpen, setWeaponDealerOpen] = useState(false);
@@ -311,6 +321,7 @@ export default function App() {
 
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || capturingKey) return;
+      if (e.target instanceof HTMLInputElement && e.code !== 'Escape') return;
       if (e.code === settings.keyBindings.map && !settingsOpen && !hud.inVanInterior) {
         setOrganBuyerOpen(false);
         setWeaponDealerOpen(false);
@@ -318,10 +329,17 @@ export default function App() {
         setHooksModalOpen(false);
         setCraftingTableOpen(false);
         setAutoShopOpen(false);
+        setHelpOpen(false);
         setGasShopState((prev) => ({ ...prev, open: false }));
         setLargeMapOpen((v) => !v);
+      } else if (e.code === 'KeyH' && !settingsOpen && !largeMapOpen) {
+        setHelpOpen((v) => !v);
+      } else if (e.code === 'KeyP' && !largeMapOpen && !organBuyerOpen && !weaponDealerOpen && !craftingTableOpen && !hooksModalOpen && !autoShopOpen && !gasShopState.open && !tableModalOpen) {
+        setHelpOpen(false);
+        setSettingsOpen((v) => !v);
       } else if (e.code === 'Escape') {
         if (largeMapOpen) setLargeMapOpen(false);
+        else if (helpOpen) setHelpOpen(false);
         else if (organBuyerOpen) setOrganBuyerOpen(false);
         else if (weaponDealerOpen) setWeaponDealerOpen(false);
         else if (craftingTableOpen) setCraftingTableOpen(false);
@@ -336,6 +354,7 @@ export default function App() {
         }
       } else if (
         !settingsOpen &&
+        !helpOpen &&
         !largeMapOpen &&
         !organBuyerOpen &&
         !weaponDealerOpen &&
@@ -389,6 +408,7 @@ export default function App() {
     started,
     capturingKey,
     settingsOpen,
+    helpOpen,
     largeMapOpen,
     organBuyerOpen,
     weaponDealerOpen,
@@ -630,15 +650,24 @@ export default function App() {
     setHud((prev) => ({ ...prev, isAiming: next }));
   }, [savedProgress.equippedWeapon, hud.inVehicle, hud.inVanInterior, hud.carryingNpc]);
 
-  const handleBuyConsumable = useCallback((item: ConsumableItem) => {
+  const handleBuyConsumable = useCallback((item: ConsumableItem, quantity = 1) => {
     setSavedProgress((prev) => {
-      const res = buyConsumable(prev.cash, prev.consumables, item);
-      if (!res.ok) return prev;
+      let nextCash = prev.cash;
+      let nextConsumables = prev.consumables;
+      let boughtAny = false;
+      for (let i = 0; i < quantity; i++) {
+        const res = buyConsumable(nextCash, nextConsumables, item);
+        if (!res.ok) break;
+        nextCash = res.cash;
+        nextConsumables = res.consumables;
+        boughtAny = true;
+      }
+      if (!boughtAny) return prev;
       soundEngine.playCashRegister();
       return {
         ...prev,
-        cash: res.cash,
-        consumables: res.consumables,
+        cash: nextCash,
+        consumables: nextConsumables,
       };
     });
   }, []);
@@ -701,6 +730,7 @@ export default function App() {
   const anyModalOpen =
     largeMapOpen ||
     settingsOpen ||
+    helpOpen ||
     organBuyerOpen ||
     weaponDealerOpen ||
     tableModalOpen ||
@@ -754,6 +784,7 @@ export default function App() {
           touchEnabled={touchEnabled}
           settings={settings}
           settingsOpen={settingsOpen}
+          helpOpen={helpOpen}
           tableModalOpen={tableModalOpen}
           hooksModalOpen={hooksModalOpen}
           craftingTableOpen={craftingTableOpen}
@@ -771,9 +802,13 @@ export default function App() {
           ownedUpgrades={savedProgress.ownedUpgrades}
           vanSpikesEquipped={savedProgress.vanSpikesEquipped}
           consumables={savedProgress.consumables}
+          waypoint={waypoint}
+          onSetWaypoint={setWaypoint}
           onOpenLargeMap={() => setLargeMapOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onCloseSettings={() => setSettingsOpen(false)}
+          onOpenHelp={() => setHelpOpen(true)}
+          onCloseHelp={() => setHelpOpen(false)}
           onUpdateSettings={setSettings}
           onCapturingKeyChange={setCapturingKey}
           onCloseTableModal={handleCloseTableModal}
@@ -818,6 +853,8 @@ export default function App() {
           vanUnderground={hud.vanUnderground}
           patrols={hud.patrols}
           trafficCars={hud.trafficCars}
+          waypoint={waypoint}
+          onSetWaypoint={setWaypoint}
           onClose={() => setLargeMapOpen(false)}
         />
       )}
@@ -848,20 +885,44 @@ export default function App() {
       )}
 
       {!started && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-start bg-gradient-to-t sm:bg-gradient-to-r from-neutral-950/92 via-neutral-950/55 to-transparent p-6 sm:p-12">
-          <div className="w-full max-w-sm rounded-2xl border border-neutral-800/90 bg-neutral-950/92 p-6 sm:p-7 shadow-2xl">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-400">
-              Oakbridge bei Nacht
-            </p>
-            <h1 className="font-display mt-1.5 text-4xl font-bold tracking-tight text-white">
-              Oakbridge
-            </h1>
-            <p className="mt-2.5 text-sm leading-relaxed text-neutral-300">
-              Die Stadt schläft, doch dein Schwarzer Van steht bereit. Erkunde Oakbridge und erledige
-              diskrete Aufträge im Schatten der Straßen.
-            </p>
+        <div className="fixed inset-0 z-50 flex flex-col justify-between bg-gradient-to-t sm:bg-gradient-to-r from-[#07090d]/95 via-[#07090d]/60 to-transparent p-6 sm:p-12 animate-ob-fade">
+          <div className="hidden sm:block" />
 
-            <div className="mt-6 flex flex-col gap-2.5">
+          <div className="w-full max-w-md space-y-6">
+            {/* Custom Oakbridge SVG Emblem Lockup */}
+            <div className="space-y-3">
+              <div className="flex items-center gap-3.5">
+                <svg
+                  viewBox="0 0 48 48"
+                  className="h-12 w-12 shrink-0"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M24 3L42 12v14c0 10.5-7.6 16.9-18 19-10.4-2.1-18-8.5-18-19V12L24 3z"
+                    fill="#0d1117"
+                    stroke="#f59e0b"
+                    strokeWidth="2.4"
+                  />
+                  <path
+                    d="M14 29c4-10 16-10 20 0"
+                    fill="none"
+                    stroke="#f59e0b"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                  />
+                  <line x1="24" y1="13" x2="24" y2="21" stroke="#f4f4f5" strokeWidth="2.4" strokeLinecap="round" />
+                  <circle cx="24" cy="29" r="3" fill="#f59e0b" />
+                </svg>
+                <h1 className="font-display text-5xl sm:text-6xl font-bold tracking-tight text-white leading-none ob-text-shadow">
+                  Oakbridge
+                </h1>
+              </div>
+              <p className="text-sm sm:text-base leading-relaxed text-neutral-200/90 max-w-md ob-text-shadow">
+                Dein Schwarzer Van steht bereit. Erkunde Oakbridge und weiche der Streife aus.
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 max-w-sm">
               <button
                 type="button"
                 data-start="true"
@@ -869,21 +930,20 @@ export default function App() {
                   e.currentTarget.blur();
                   setStarted(true);
                 }}
-                className="w-full rounded-xl bg-amber-500 px-5 py-3.5 text-sm font-bold tracking-wide text-neutral-950 shadow-lg hover:bg-amber-400 active:bg-amber-300 transition-colors cursor-pointer"
+                className="flex-1 rounded-xl bg-amber-500 px-7 py-3.5 text-sm font-bold tracking-wide text-neutral-950 shadow-xl hover:bg-amber-400 active:bg-amber-300 transition-colors cursor-pointer"
               >
                 Start
               </button>
 
               <a
                 href="https://kakteen.github.io/Kakteen-Lobby/"
-                className="flex w-full items-center justify-center rounded-xl border border-neutral-700/90 bg-neutral-900/90 px-5 py-3 text-sm font-semibold text-neutral-200 hover:border-neutral-500 hover:bg-neutral-800 hover:text-white transition-colors"
+                className="inline-flex items-center justify-center rounded-xl border border-white/18 bg-[#0c1016]/88 px-5 py-3.5 text-sm font-semibold text-neutral-200 hover:border-white/35 hover:text-white transition-colors whitespace-nowrap"
               >
-                Zurück zur Lobby
+                Lobby
               </a>
             </div>
 
-            <div className="mt-4 flex items-center justify-between border-t border-neutral-800/80 pt-3.5">
-              <span className="text-xs text-neutral-400">Steuerungsmodus</span>
+            <div className="flex items-center gap-3 text-xs text-neutral-300">
               <button
                 type="button"
                 onClick={(e) => {
@@ -896,12 +956,28 @@ export default function App() {
                 className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   touchEnabled
                     ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
-                    : 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white'
+                    : 'border-white/15 bg-[#0c1016]/85 text-neutral-300 hover:text-white'
                 }`}
               >
                 Touch: {touchEnabled ? 'An' : 'Aus'}
               </button>
+              <span className="text-neutral-500">·</span>
+              <span className="font-mono-num text-[11px] text-neutral-300/90">
+                ${savedProgress.cash.toLocaleString('de-DE')} · {savedProgress.discoveredDistricts.length}/7 Bereiche
+              </span>
             </div>
+          </div>
+
+          <div className="text-[11px] text-neutral-300/80 font-medium ob-text-shadow flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span>WASD Bewegen</span>
+            <span aria-hidden="true">·</span>
+            <span>E Aktion</span>
+            <span aria-hidden="true">·</span>
+            <span>M Karte</span>
+            <span aria-hidden="true">·</span>
+            <span>H Hilfe</span>
+            <span aria-hidden="true">·</span>
+            <span>Esc Menü</span>
           </div>
         </div>
       )}

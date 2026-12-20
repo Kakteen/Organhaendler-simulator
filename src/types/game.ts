@@ -143,7 +143,9 @@ export interface InteractablePoint {
     | 'npc_knocked'
     | 'business'
     | 'wardrobe'
-    | 'contract';
+    | 'contract'
+    | 'car_enter'
+    | 'car_hijack';
   title: string;
   subtitle: string;
   district: DistrictId;
@@ -173,6 +175,8 @@ export interface TrafficCarState {
 
 export type WeatherMode = 'auto' | WeatherType;
 
+export type HudScale = 'compact' | 'normal' | 'large';
+
 export interface ControlSettings {
   touchMode: 'auto' | 'on' | 'off';
   graphicsQuality: GraphicsQualityChoice;
@@ -184,6 +188,9 @@ export interface ControlSettings {
   invertY: boolean;
   cameraDistance: number;
   muted: boolean;
+  hudScale?: HudScale;
+  showControlsBar?: boolean;
+  showMinimap?: boolean;
   keyBindings: KeyBindings;
 }
 
@@ -378,7 +385,9 @@ export interface HudSnapshot {
       | 'craft'
       | 'business'
       | 'wardrobe'
-      | 'contract';
+      | 'contract'
+      | 'car'
+      | 'carjack';
   } | null;
   isCrouching: boolean;
   isSprinting: boolean;
@@ -395,6 +404,12 @@ export interface HudSnapshot {
   speechBubbles?: SpeechBubble[];
   business?: BusinessState;
   activeContractsCount?: number;
+  activeVehicleName?: string;
+  activeVehicleIsVan?: boolean;
+  nearbyNpcStatus?: string | null;
+  activeNpcCount?: number;
+  commutingNpcCount?: number;
+  sleepingNpcCount?: number;
 }
 
 export interface SavedProgress {

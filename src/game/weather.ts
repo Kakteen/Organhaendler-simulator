@@ -191,139 +191,139 @@ interface TimeKeyframe {
 
 const TIME_KEYFRAMES: TimeKeyframe[] = [
   {
-    minute: 0, // 00:00 Midnight
-    sunColor: 0x93c5fd,
-    sunIntensity: 0.28,
-    hemiSky: 0x17253b,
-    hemiGround: 0x05080f,
-    hemiIntensity: 0.22,
-    rimIntensity: 0.44,
-    fogColor: 0x060b14,
-    fogDensity: 0.0105,
-    skyDomeColor: 0x060c18,
-    backgroundColor: 0x040811,
+    minute: 0, // 00:00 Midnight (moody, readable cool moonlight)
+    sunColor: 0x9bc4ff,
+    sunIntensity: 0.48,
+    hemiSky: 0x3b5882,
+    hemiGround: 0x16202e,
+    hemiIntensity: 0.44,
+    rimIntensity: 0.56,
+    fogColor: 0x132033,
+    fogDensity: 0.0074,
+    skyDomeColor: 0x16263d,
+    backgroundColor: 0x0e1828,
     nightFactor: 1.0,
-    exposure: 0.96,
+    exposure: 1.04,
   },
   {
     minute: 270, // 04:30 Pre-dawn
-    sunColor: 0x93c5fd,
-    sunIntensity: 0.26,
-    hemiSky: 0x1b2942,
-    hemiGround: 0x070b14,
-    hemiIntensity: 0.24,
-    rimIntensity: 0.42,
-    fogColor: 0x0c1322,
-    fogDensity: 0.0095,
-    skyDomeColor: 0x0d1526,
-    backgroundColor: 0x060b15,
-    nightFactor: 0.95,
-    exposure: 0.97,
+    sunColor: 0x9bc4ff,
+    sunIntensity: 0.46,
+    hemiSky: 0x41608c,
+    hemiGround: 0x182333,
+    hemiIntensity: 0.46,
+    rimIntensity: 0.54,
+    fogColor: 0x17263d,
+    fogDensity: 0.0072,
+    skyDomeColor: 0x1c2f4a,
+    backgroundColor: 0x121f33,
+    nightFactor: 0.92,
+    exposure: 1.04,
   },
   {
     minute: 390, // 06:30 Sunrise
     sunColor: 0xfdba74,
-    sunIntensity: 1.12,
+    sunIntensity: 1.32,
     hemiSky: 0xfde68a,
-    hemiGround: 0x3a4236,
-    hemiIntensity: 0.54,
-    rimIntensity: 0.32,
+    hemiGround: 0x4b5546,
+    hemiIntensity: 0.72,
+    rimIntensity: 0.42,
     fogColor: 0xebc8ac,
-    fogDensity: 0.0038,
-    skyDomeColor: 0xf2ba8f,
-    backgroundColor: 0x8fb0ca,
-    nightFactor: 0.26,
-    exposure: 1.0,
+    fogDensity: 0.0036,
+    skyDomeColor: 0xf2c8a2,
+    backgroundColor: 0x9ab9d4,
+    nightFactor: 0.22,
+    exposure: 1.06,
   },
   {
     minute: 540, // 09:00 Morning
     sunColor: 0xfff5e0,
-    sunIntensity: 1.48,
-    hemiSky: 0xdbeafe,
-    hemiGround: 0x55604c,
-    hemiIntensity: 0.7,
-    rimIntensity: 0.35,
-    fogColor: 0xc2def1,
-    fogDensity: 0.0029,
+    sunIntensity: 1.62,
+    hemiSky: 0xe0f0ff,
+    hemiGround: 0x627058,
+    hemiIntensity: 0.84,
+    rimIntensity: 0.42,
+    fogColor: 0xc8e2f4,
+    fogDensity: 0.0026,
     skyDomeColor: 0xffffff,
     backgroundColor: 0x82c4f8,
     nightFactor: 0.0,
-    exposure: 1.0,
+    exposure: 1.06,
   },
   {
-    minute: 840, // 14:00 Afternoon (Schedule-I Crisp Daylight)
+    minute: 840, // 14:00 Afternoon (Crisp Stylized Daylight)
     sunColor: 0xfff6e5,
-    sunIntensity: 1.54,
-    hemiSky: 0xdbeafe,
-    hemiGround: 0x58634e,
-    hemiIntensity: 0.72,
-    rimIntensity: 0.36,
-    fogColor: 0xbfdcf0,
-    fogDensity: 0.0028,
+    sunIntensity: 1.68,
+    hemiSky: 0xe0f0ff,
+    hemiGround: 0x65735b,
+    hemiIntensity: 0.86,
+    rimIntensity: 0.44,
+    fogColor: 0xc4dff2,
+    fogDensity: 0.0025,
     skyDomeColor: 0xffffff,
     backgroundColor: 0x82c4f8,
     nightFactor: 0.0,
-    exposure: 1.0,
+    exposure: 1.06,
   },
   {
     minute: 1080, // 18:00 Late Afternoon
     sunColor: 0xfed7aa,
-    sunIntensity: 1.28,
+    sunIntensity: 1.44,
     hemiSky: 0xfef3c7,
-    hemiGround: 0x454740,
-    hemiIntensity: 0.6,
-    rimIntensity: 0.34,
-    fogColor: 0xd5bea9,
-    fogDensity: 0.0034,
-    skyDomeColor: 0xf0c7a4,
-    backgroundColor: 0x80a6c9,
-    nightFactor: 0.14,
-    exposure: 1.0,
+    hemiGround: 0x52574c,
+    hemiIntensity: 0.76,
+    rimIntensity: 0.42,
+    fogColor: 0xd9c2ad,
+    fogDensity: 0.0032,
+    skyDomeColor: 0xf2ccb0,
+    backgroundColor: 0x8bb0d1,
+    nightFactor: 0.12,
+    exposure: 1.06,
   },
   {
     minute: 1170, // 19:30 Sunset
-    sunColor: 0xf97316,
-    sunIntensity: 0.94,
+    sunColor: 0xfb923c,
+    sunIntensity: 1.15,
     hemiSky: 0xfdba74,
-    hemiGround: 0x1e202c,
-    hemiIntensity: 0.44,
-    rimIntensity: 0.38,
-    fogColor: 0x8f564c,
-    fogDensity: 0.0048,
-    skyDomeColor: 0xc26e58,
-    backgroundColor: 0x4b2c3b,
-    nightFactor: 0.54,
-    exposure: 0.99,
+    hemiGround: 0x323746,
+    hemiIntensity: 0.68,
+    rimIntensity: 0.5,
+    fogColor: 0x9c645a,
+    fogDensity: 0.0044,
+    skyDomeColor: 0xc97b66,
+    backgroundColor: 0x58384c,
+    nightFactor: 0.48,
+    exposure: 1.08,
   },
   {
     minute: 1290, // 21:30 Night
-    sunColor: 0x93c5fd,
-    sunIntensity: 0.3,
-    hemiSky: 0x17253b,
-    hemiGround: 0x05080f,
-    hemiIntensity: 0.24,
-    rimIntensity: 0.46,
-    fogColor: 0x070c16,
-    fogDensity: 0.0098,
-    skyDomeColor: 0x070e1c,
-    backgroundColor: 0x040812,
+    sunColor: 0x9bc4ff,
+    sunIntensity: 0.5,
+    hemiSky: 0x3b5882,
+    hemiGround: 0x16202e,
+    hemiIntensity: 0.46,
+    rimIntensity: 0.56,
+    fogColor: 0x142136,
+    fogDensity: 0.0072,
+    skyDomeColor: 0x182942,
+    backgroundColor: 0x0f1a2b,
     nightFactor: 1.0,
-    exposure: 0.96,
+    exposure: 1.04,
   },
   {
     minute: 1440, // 24:00 Wrap
-    sunColor: 0x93c5fd,
-    sunIntensity: 0.28,
-    hemiSky: 0x17253b,
-    hemiGround: 0x05080f,
-    hemiIntensity: 0.22,
-    rimIntensity: 0.44,
-    fogColor: 0x060b14,
-    fogDensity: 0.0105,
-    skyDomeColor: 0x060c18,
-    backgroundColor: 0x040811,
+    sunColor: 0x9bc4ff,
+    sunIntensity: 0.48,
+    hemiSky: 0x3b5882,
+    hemiGround: 0x16202e,
+    hemiIntensity: 0.44,
+    rimIntensity: 0.56,
+    fogColor: 0x132033,
+    fogDensity: 0.0074,
+    skyDomeColor: 0x16263d,
+    backgroundColor: 0x0e1828,
     nightFactor: 1.0,
-    exposure: 0.96,
+    exposure: 1.04,
   },
 ];
 
@@ -383,49 +383,49 @@ export function getLightingForClock(
   let streetLampsOn = nightFactor >= 0.45 || clock.timeOfDay === 'night' || clock.timeOfDay === 'late_night';
   let neonMult = 1.0 + nightFactor * 1.1;
 
-  // Weather atmosphere modifiers
+  // Weather atmosphere modifiers (keep storm/rain moody without crushing to black)
   if (clock.weather === 'cloudy') {
-    sunIntensity *= 0.68;
-    hemiIntensity *= 0.92;
-    fogDensity *= 1.35;
-    fogColor.lerp(_cB.setHex(0x9aa9b8), 0.35 * (1 - nightFactor * 0.7));
-    skyDomeColor.lerp(_cB.setHex(0x8899aa), 0.42 * (1 - nightFactor * 0.6));
-    backgroundColor.lerp(_cB.setHex(0x6e8094), 0.35 * (1 - nightFactor * 0.65));
+    sunIntensity *= 0.76;
+    hemiIntensity *= 0.96;
+    fogDensity *= 1.3;
+    fogColor.lerp(_cB.setHex(0xa8b7c6), 0.35 * (1 - nightFactor * 0.6));
+    skyDomeColor.lerp(_cB.setHex(0x94a6b8), 0.42 * (1 - nightFactor * 0.55));
+    backgroundColor.lerp(_cB.setHex(0x7c8fa3), 0.35 * (1 - nightFactor * 0.6));
   } else if (clock.weather === 'rain') {
-    sunIntensity *= 0.48;
-    hemiIntensity *= 0.85;
-    fogDensity *= 1.55;
-    fogColor.lerp(_cB.setHex(0x526378), 0.45 * (1 - nightFactor * 0.65));
-    skyDomeColor.lerp(_cB.setHex(0x4b5c70), 0.55 * (1 - nightFactor * 0.55));
-    backgroundColor.lerp(_cB.setHex(0x3a495c), 0.48 * (1 - nightFactor * 0.6));
+    sunIntensity *= 0.62;
+    hemiIntensity *= 0.92;
+    fogDensity *= 1.48;
+    fogColor.lerp(_cB.setHex(0x64788f), 0.42 * (1 - nightFactor * 0.55));
+    skyDomeColor.lerp(_cB.setHex(0x5b6e84), 0.5 * (1 - nightFactor * 0.5));
+    backgroundColor.lerp(_cB.setHex(0x4b5d72), 0.44 * (1 - nightFactor * 0.55));
     neonMult *= 1.25;
     if (nightFactor >= 0.25) streetLampsOn = true;
   } else if (clock.weather === 'heavy_rain') {
-    sunIntensity *= 0.34;
-    hemiIntensity *= 0.78;
-    fogDensity *= 1.95;
-    fogColor.lerp(_cB.setHex(0x334155), 0.55 * (1 - nightFactor * 0.5));
-    skyDomeColor.lerp(_cB.setHex(0x2d3a4b), 0.68 * (1 - nightFactor * 0.4));
-    backgroundColor.lerp(_cB.setHex(0x1f2a38), 0.58 * (1 - nightFactor * 0.45));
-    neonMult *= 1.4;
+    sunIntensity *= 0.52;
+    hemiIntensity *= 0.88;
+    fogDensity *= 1.75;
+    fogColor.lerp(_cB.setHex(0x495c73), 0.5 * (1 - nightFactor * 0.45));
+    skyDomeColor.lerp(_cB.setHex(0x3f5166), 0.58 * (1 - nightFactor * 0.4));
+    backgroundColor.lerp(_cB.setHex(0x314154), 0.52 * (1 - nightFactor * 0.45));
+    neonMult *= 1.38;
     streetLampsOn = true;
   } else if (clock.weather === 'fog') {
-    sunIntensity *= 0.42;
-    hemiIntensity *= 0.95;
-    fogDensity *= 3.25;
-    const mistHex = nightFactor > 0.5 ? 0x162030 : 0xc8d4de;
-    fogColor.lerp(_cB.setHex(mistHex), 0.72);
-    skyDomeColor.lerp(_cB.setHex(mistHex), 0.68);
-    backgroundColor.lerp(_cB.setHex(mistHex), 0.72);
+    sunIntensity *= 0.56;
+    hemiIntensity *= 0.98;
+    fogDensity *= 2.85;
+    const mistHex = nightFactor > 0.5 ? 0x2a3b52 : 0xd2dce4;
+    fogColor.lerp(_cB.setHex(mistHex), 0.7);
+    skyDomeColor.lerp(_cB.setHex(mistHex), 0.64);
+    backgroundColor.lerp(_cB.setHex(mistHex), 0.68);
     if (nightFactor >= 0.25) streetLampsOn = true;
   } else if (clock.weather === 'storm') {
-    sunIntensity *= 0.26;
-    hemiIntensity *= 0.7;
-    fogDensity *= 2.15;
-    fogColor.lerp(_cB.setHex(0x161f2c), 0.62 * (1 - nightFactor * 0.4));
-    skyDomeColor.lerp(_cB.setHex(0x141d2b), 0.74 * (1 - nightFactor * 0.35));
-    backgroundColor.lerp(_cB.setHex(0x0d1420), 0.66 * (1 - nightFactor * 0.4));
-    neonMult *= 1.5;
+    sunIntensity *= 0.45;
+    hemiIntensity *= 0.85;
+    fogDensity *= 1.9;
+    fogColor.lerp(_cB.setHex(0x28364a), 0.56 * (1 - nightFactor * 0.35));
+    skyDomeColor.lerp(_cB.setHex(0x223045), 0.65 * (1 - nightFactor * 0.3));
+    backgroundColor.lerp(_cB.setHex(0x1b273a), 0.58 * (1 - nightFactor * 0.35));
+    neonMult *= 1.45;
     streetLampsOn = true;
   }
 

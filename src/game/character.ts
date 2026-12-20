@@ -274,14 +274,16 @@ export function buildAgent47(anisotropy: number): CharacterRig {
   root.add(bodyPivot);
 
   const suitMat = new THREE.MeshStandardMaterial({
-    color: 0x1c1c21,
-    roughness: 0.72,
-    metalness: 0.08,
+    color: 0x2e323b,
+    roughness: 0.68,
+    metalness: 0.1,
+    envMapIntensity: 0.85,
   });
   const pantsMat = new THREE.MeshStandardMaterial({
-    color: 0x222228,
-    roughness: 0.76,
-    metalness: 0.05,
+    color: 0x343944,
+    roughness: 0.72,
+    metalness: 0.08,
+    envMapIntensity: 0.8,
   });
   const shirtMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,

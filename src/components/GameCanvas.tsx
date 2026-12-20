@@ -57,7 +57,25 @@ import {
   stepVanDrivingPhysics,
   VAN_WHEEL_OFFSETS,
 } from '../game/worldPhysics';
-import { buildOakbridgeWorld, carCollider, colliderContains, WorldPatrol, WorldPedestrian } from '../game/world';
+import {
+  buildOakbridgeWorld,
+  carCollider,
+  colliderContains,
+  WorldParkedCar,
+  WorldPatrol,
+  WorldPedestrian,
+  WorldTrafficCar,
+} from '../game/world';
+import {
+  computeDriverDoorSpot,
+  computePassengerDoorSpot,
+  getNpcRoutineLabel,
+  getNpcRoutinePhase,
+  getRoutineTargetPos,
+  isNpcIndoors,
+  resolveVehicleStealAction,
+  summarizeNpcRoutines,
+} from '../game/npcRoutine';
 import {
   formatKeyCode,
   generateNpcOrgans,
@@ -314,12 +332,12 @@ export function GameCanvas({
 
     const scene = new THREE.Scene();
     const surfaceSkyColor = new THREE.Color(0x82c4f8);
-    const nightSkyColor = new THREE.Color(0x050a14);
+    const nightSkyColor = new THREE.Color(0x16243a);
     const sewerBgColor = new THREE.Color(0x1a2621);
     const vanBgColor = new THREE.Color(0x111317);
     scene.background = surfaceSkyColor.clone();
-    const surfaceFog = new THREE.FogExp2(0xbfdcf0, 0.0028);
-    const nightFog = new THREE.FogExp2(0x080f1c, 0.0155);
+    const surfaceFog = new THREE.FogExp2(0xbfdcf0, 0.0025);
+    const nightFog = new THREE.FogExp2(0x1b2b42, 0.0092);
     const sewerFog = new THREE.FogExp2(0x1a2621, 0.011);
     scene.fog = surfaceFog;
 
@@ -394,19 +412,23 @@ export function GameCanvas({
     drivingHeadlight.visible = false;
     world.playerVan.mesh.add(drivingHeadlight, drivingHeadlight.target);
 
-    // Nighttime lighting accents for the Title Screen (dark street + Black Van headlights)
+    // Blue-hour lighting accents for the Title Screen (clear street + Black Van headlights)
     const titleNightGroup = new THREE.Group();
     titleNightGroup.visible = false;
-    const titleVanHeadlight = new THREE.SpotLight(0xfef3c7, 42, 34, Math.PI * 0.25, 0.52, 1.25);
+    const titleVanHeadlight = new THREE.SpotLight(0xfef3c7, 52, 38, Math.PI * 0.27, 0.52, 1.15);
     titleVanHeadlight.position.set(-2.9, 1.05, -28.3);
     titleVanHeadlight.target.position.set(-8.5, 0, -33.2);
     titleNightGroup.add(titleVanHeadlight, titleVanHeadlight.target);
 
-    const titleVanRim = new THREE.PointLight(0x60a5fa, 12, 18, 1.35);
+    const titleVanRim = new THREE.PointLight(0x93c5fd, 24, 24, 1.2);
     titleVanRim.position.set(1.8, 3.2, -23.5);
     titleNightGroup.add(titleVanRim);
 
-    const titleLamp = new THREE.PointLight(0xfbbf24, 15, 24, 1.45);
+    const titleVanFrontFill = new THREE.PointLight(0xcbd5e1, 18, 22, 1.2);
+    titleVanFrontFill.position.set(-6.5, 2.8, -31.8);
+    titleNightGroup.add(titleVanFrontFill);
+
+    const titleLamp = new THREE.PointLight(0xfbbf24, 22, 28, 1.35);
     titleLamp.position.set(-21, 4.3, -33);
     titleNightGroup.add(titleLamp);
 
@@ -505,17 +527,39 @@ export function GameCanvas({
       renderer.compile(scene, camera);
     }
 
-    // Spawn in West-Waldstück forest clearing right beside the Black Van (unless ?spawn=gas-west)
+    // Spawn in West-Waldstück forest clearing right beside the Black Van (unless ?spawn=gas-west / police / northwood)
     const spawnParam = new URLSearchParams(window.location.search).get('spawn');
-    let playerX = spawnParam === 'gas-west' ? -76.0 : -125.5;
+    let playerX =
+      spawnParam === 'gas-west'
+        ? -76.0
+        : spawnParam === 'police'
+          ? -20.8
+          : spawnParam === 'northwood'
+            ? -42.0
+            : -125.5;
     let playerY = 0;
-    let playerZ = spawnParam === 'gas-west' ? 10.5 : 74.8;
+    let playerZ =
+      spawnParam === 'gas-west'
+        ? 10.5
+        : spawnParam === 'police'
+          ? -17.0
+          : spawnParam === 'northwood'
+            ? -96.0
+            : 74.8;
     let playerVelY = 0;
-    let playerYaw = spawnParam === 'gas-west' ? -Math.PI * 0.5 : Math.PI * 0.45;
+    let playerYaw =
+      spawnParam === 'gas-west'
+        ? -Math.PI * 0.5
+        : spawnParam === 'police'
+          ? Math.PI * 0.5
+          : spawnParam === 'northwood'
+            ? 0
+            : Math.PI * 0.45;
     let isGrounded = true;
     let isUnderground = false;
     let vanUnderground = false;
     let inVehicle = false;
+    let activeCar: (WorldTrafficCar | WorldParkedCar) | null = null;
     let inVanInterior = false;
     let carriedPed: WorldPedestrian | null = null;
     let punchAnimTimer = 0;
@@ -542,6 +586,7 @@ export function GameCanvas({
     let inGasStationShop = false;
     const vanPhys = createVehiclePhysicsState();
     vanPhys.chassisY = world.groundHeightAt(world.playerVan.x, world.playerVan.z, false);
+    const carPhys = createVehiclePhysicsState();
     let camShake = 0;
     let vanBumpSoundCooldown = 0;
     let crashSoundCooldown = 0;
@@ -608,23 +653,23 @@ export function GameCanvas({
 
       const envWeatherScale =
         worldClock.weather === 'storm'
-          ? 0.72
+          ? 0.82
           : worldClock.weather === 'heavy_rain'
-            ? 0.8
+            ? 0.88
             : worldClock.weather === 'rain'
-              ? 0.88
+              ? 0.92
               : 1.0;
       scene.environmentIntensity =
-        THREE.MathUtils.lerp(0.84, 0.08, lighting.nightFactor) * envWeatherScale;
+        THREE.MathUtils.lerp(0.92, 0.24, lighting.nightFactor) * envWeatherScale;
 
       world.lampBulbMat.emissiveIntensity = isNightSurface ? 2.1 : 0.14;
       world.warmWindowMat.emissiveIntensity = THREE.MathUtils.lerp(0.14, 0.96, lighting.nightFactor);
       world.windowGlassMat.emissiveIntensity = THREE.MathUtils.lerp(0.03, 0.09, lighting.nightFactor);
 
-      world.asphaltMat.roughness = THREE.MathUtils.lerp(0.9, 0.14, wetness);
-      world.asphaltMat.metalness = THREE.MathUtils.lerp(0.02, 0.34, wetness);
-      world.asphaltMat.envMapIntensity = THREE.MathUtils.lerp(0.4, 1.75, wetness);
-      const asphaltShade = 1.0 - wetness * 0.24;
+      world.asphaltMat.roughness = THREE.MathUtils.lerp(0.88, 0.22, wetness);
+      world.asphaltMat.metalness = THREE.MathUtils.lerp(0.02, 0.26, wetness);
+      world.asphaltMat.envMapIntensity = THREE.MathUtils.lerp(0.45, 1.5, wetness);
+      const asphaltShade = 1.0 - wetness * 0.16;
       world.asphaltMat.color.setRGB(asphaltShade, asphaltShade, asphaltShade);
       world.sidewalkMat.roughness = THREE.MathUtils.lerp(0.86, 0.36, wetness);
       world.cobbleMat.roughness = THREE.MathUtils.lerp(0.86, 0.26, wetness);
@@ -879,7 +924,14 @@ export function GameCanvas({
           return true;
         }
         for (const car of world.trafficCars) {
+          if (car.isPlayerControlled) continue;
           if (colliderContains(carCollider(car.x, car.z, car.yaw), nx, nz, r)) {
+            return true;
+          }
+        }
+        for (const pc of world.parkedCars) {
+          if (pc.isPlayerControlled) continue;
+          if (colliderContains(carCollider(pc.x, pc.z, pc.yaw), nx, nz, r)) {
             return true;
           }
         }
@@ -983,7 +1035,14 @@ export function GameCanvas({
             return true;
           }
           for (const car of world.trafficCars) {
+            if (car.isPlayerControlled) continue;
             if (colliderContains(carCollider(car.x, car.z, car.yaw), cx, cz, r)) {
+              return true;
+            }
+          }
+          for (const pc of world.parkedCars) {
+            if (pc.isPlayerControlled) continue;
+            if (colliderContains(carCollider(pc.x, pc.z, pc.yaw), cx, cz, r)) {
               return true;
             }
           }
@@ -992,9 +1051,13 @@ export function GameCanvas({
       return false;
     };
 
-    const carStaticCollidesAt = (cx: number, cz: number): boolean => {
+    const carStaticCollidesAt = (
+      cx: number,
+      cz: number,
+      ignoreCar?: WorldTrafficCar | WorldParkedCar | null,
+    ): boolean => {
       if (cx < -260 || cx > 260 || cz < -260 || cz > 260) return true;
-      const r = 1.25;
+      const r = 1.2;
       for (let i = 0; i < world.surfaceColliders.length; i++) {
         const c = world.surfaceColliders[i];
         if (c.maxY < 0.7) continue;
@@ -1006,11 +1069,111 @@ export function GameCanvas({
         return true;
       }
       for (const car of world.trafficCars) {
+        if (car === ignoreCar) continue;
         if (colliderContains(carCollider(car.x, car.z, car.yaw), cx, cz, r)) {
           return true;
         }
       }
+      for (const pc of world.parkedCars) {
+        if (pc === ignoreCar) continue;
+        if (colliderContains(carCollider(pc.x, pc.z, pc.yaw), cx, cz, r)) {
+          return true;
+        }
+      }
+      if (ignoreCar && !vanUnderground) {
+        const v = world.playerVan;
+        const dx = cx - v.x;
+        const dz = cz - v.z;
+        const cosY = Math.cos(-v.yaw);
+        const sinY = Math.sin(-v.yaw);
+        const lx = dx * cosY - dz * sinY;
+        const lz = dx * sinY + dz * cosY;
+        if (Math.abs(lx) < 1.38 + r * 0.7 && Math.abs(lz) < 2.68 + r * 0.7) {
+          return true;
+        }
+      }
       return false;
+    };
+
+    const stolenCarCollidesAt = (
+      cx: number,
+      cz: number,
+      cyaw: number,
+      self: WorldTrafficCar | WorldParkedCar,
+    ): boolean => {
+      const sinY = Math.sin(cyaw);
+      const cosY = Math.cos(cyaw);
+      for (const off of [-1.25, 0, 1.3]) {
+        if (carStaticCollidesAt(cx + sinY * off, cz + cosY * off, self)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const attachHeadlightTo = (target: THREE.Group, zOffset: number) => {
+      target.add(drivingHeadlight, drivingHeadlight.target);
+      drivingHeadlight.position.set(0, 0.95, zOffset);
+      drivingHeadlight.target.position.set(0, -0.2, 15.0);
+    };
+
+    const findSafeCarExitPos = (
+      car: WorldTrafficCar | WorldParkedCar,
+    ): [number, number] => {
+      const dSpot = computeDriverDoorSpot(car.x, car.z, car.yaw, 1.72);
+      const dY = world.groundHeightAt(dSpot.x, dSpot.z, false);
+      if (!collidesAt(dSpot.x, dSpot.z, dY, false)) return [dSpot.x, dSpot.z];
+      const pSpot = computePassengerDoorSpot(car.x, car.z, car.yaw, 1.72);
+      const pY = world.groundHeightAt(pSpot.x, pSpot.z, false);
+      if (!collidesAt(pSpot.x, pSpot.z, pY, false)) return [pSpot.x, pSpot.z];
+      for (const dist of [2.4, 3.2, 4.0]) {
+        for (let step = 0; step < 12; step++) {
+          const ang = car.yaw - Math.PI * 0.5 + (step * Math.PI * 2) / 12;
+          const cx = car.x + Math.sin(ang) * dist;
+          const cz = car.z + Math.cos(ang) * dist;
+          if (!collidesAt(cx, cz, world.groundHeightAt(cx, cz, false), false)) return [cx, cz];
+        }
+      }
+      return [dSpot.x, dSpot.z];
+    };
+
+    let ejectPoolCursor = 0;
+    const spawnEjectedDriver = (car: WorldTrafficCar) => {
+      const pool = world.ejectedDriverPool;
+      if (!pool || pool.length === 0) return;
+      const driver = pool[ejectPoolCursor % pool.length];
+      ejectPoolCursor++;
+      const door = computeDriverDoorSpot(car.x, car.z, car.yaw, 1.55);
+      const dY = world.groundHeightAt(door.x, door.z, false);
+      Object.assign(driver, createRagdollState(door.x, door.z, car.yaw + Math.PI * 0.5));
+      driver.y = dY + 0.3;
+      driver.name = car.driverName || driver.name;
+      driver.wealthClass = car.driverWealth;
+      driver.organs = generateNpcOrgans(car.driverWealth);
+      driver.severedLimbs = createInitialSeveredLimbs();
+      driver.hits = 0;
+      driver.state = 'ragdoll_recover';
+      driver.staysDown = false;
+      driver.fleeTimer = 14.0;
+      driver.respawnTimer = 0;
+      syncCharacterDismemberment(driver.rig, driver.severedLimbs, true);
+      driver.rig.root.visible = true;
+      driver.rig.root.position.set(driver.x, driver.y, driver.z);
+      launchRagdoll(
+        driver,
+        door.ejectDirX * 5.2,
+        door.ejectDirZ * 5.2,
+        2.9,
+        1.1,
+        false,
+        1.05,
+        Math.random(),
+      );
+      showToast(
+        car.isPolice
+          ? `${car.driverName}: Hey! Stehen bleiben! Polizei!`
+          : `${car.driverName}: Hey! Mein Auto! Hilfe!`,
+      );
     };
 
     const npcCollidesAt = (nx: number, nz: number, ignoreVehicles = false): boolean => {
@@ -1031,7 +1194,14 @@ export function GameCanvas({
       }
       if (!ignoreVehicles) {
         for (const car of world.trafficCars) {
+          if (car.isPlayerControlled) continue;
           if (colliderContains(carCollider(car.x, car.z, car.yaw), nx, nz, r)) {
+            return true;
+          }
+        }
+        for (const pc of world.parkedCars) {
+          if (pc.isPlayerControlled) continue;
+          if (colliderContains(carCollider(pc.x, pc.z, pc.yaw), nx, nz, r)) {
             return true;
           }
         }
@@ -1152,22 +1322,23 @@ export function GameCanvas({
           soundEngine.updateWeatherAudio(false, 0, false, true);
           scene.background = nightSkyColor.clone();
           scene.fog = nightFog;
-          scene.environmentIntensity = 0.1;
-          world.skyDome.visible = false;
-          sunLight.color.setHex(0x93c5fd);
-          sunLight.intensity = 0.42;
+          scene.environmentIntensity = 0.38;
+          world.skyDome.visible = true;
+          world.skyDomeMat.color.setHex(0x1f3454);
+          sunLight.color.setHex(0xa8cbff);
+          sunLight.intensity = 0.78;
           sunLight.position.set(-40, 55, -60);
           sunLight.target.position.set(2, 0, -24);
           sunLight.target.updateMatrixWorld();
-          hemiLight.color.setHex(0x1e293b);
-          hemiLight.groundColor.setHex(0x090d16);
-          hemiLight.intensity = 0.36;
-          rimLight.intensity = 0.56;
-          renderer.toneMappingExposure = 1.04;
-          world.lampBulbMat.emissiveIntensity = 1.65;
-          world.windowGlassMat.emissiveIntensity = 0.05;
-          world.warmWindowMat.emissiveIntensity = 0.55;
-          world.asphaltMat.roughness = 0.9;
+          hemiLight.color.setHex(0x5274a3);
+          hemiLight.groundColor.setHex(0x202b38);
+          hemiLight.intensity = 0.64;
+          rimLight.intensity = 0.68;
+          renderer.toneMappingExposure = 1.08;
+          world.lampBulbMat.emissiveIntensity = 1.85;
+          world.windowGlassMat.emissiveIntensity = 0.14;
+          world.warmWindowMat.emissiveIntensity = 0.72;
+          world.asphaltMat.roughness = 0.88;
           world.asphaltMat.metalness = 0.02;
           world.asphaltMat.color.setRGB(1, 1, 1);
           if (world.puddleInst) world.puddleInst.visible = false;
@@ -1277,7 +1448,7 @@ export function GameCanvas({
       if (!isUnderground && !inVanInterior) {
         applySurfaceWeatherVisuals(activeLighting, worldClock.wetness, activeLighting.streetLampsOn);
         const headlightsActive =
-          inVehicle ||
+          (inVehicle && !activeCar) ||
           activeLighting.streetLampsOn ||
           worldClock.weather === 'fog' ||
           worldClock.weather === 'storm';
@@ -1286,7 +1457,9 @@ export function GameCanvas({
           !vanUnderground &&
           Math.hypot(playerX - world.playerVan.x, playerZ - world.playerVan.z) < 42;
         drivingHeadlight.visible =
-          headlightsActive && (inVehicle || (activeLighting.streetLampsOn && vanNearPlayer));
+          inVehicle && activeCar
+            ? true
+            : headlightsActive && (inVehicle || (activeLighting.streetLampsOn && vanNearPlayer));
       } else {
         setVanHeadlights(false);
         drivingHeadlight.visible = false;
@@ -1641,7 +1814,77 @@ export function GameCanvas({
         if (punchCooldown > 0) punchCooldown = Math.max(0, punchCooldown - dt);
         if (punchAnimTimer > 0) punchAnimTimer = Math.max(0, punchAnimTimer - dt);
 
-        if (inVehicle) {
+        if (inVehicle && activeCar) {
+          // --- DRIVING A STOLEN PARKED OR TRAFFIC CAR ---
+          const { wallCrashIntensity } = stepVanDrivingPhysics(
+            activeCar,
+            carPhys,
+            moveX,
+            moveY,
+            isSprinting,
+            isBraking,
+            dt,
+            false,
+            world.groundHeightAt,
+            (cx, cz, cyaw) => stolenCarCollidesAt(cx, cz, cyaw, activeCar!),
+          );
+          if ('currentSpeed' in activeCar) {
+            activeCar.currentSpeed = activeCar.speed;
+          }
+          activeCar.vx = carPhys.vx;
+          activeCar.vz = carPhys.vz;
+          activeCar.pitch = carPhys.pitch;
+          activeCar.roll = carPhys.roll;
+          activeCar.mesh.position.set(activeCar.x, carPhys.chassisY, activeCar.z);
+          activeCar.mesh.rotation.y = activeCar.yaw;
+          activeCar.bodyPivot.rotation.set(carPhys.pitch, 0, carPhys.roll);
+          const carWheelSpin = (activeCar.speed / 0.37) * dt;
+          for (const wm of activeCar.wheels) {
+            wm.rotation.x += carWheelSpin;
+          }
+          if (activeCar.headLightMat) {
+            activeCar.headLightMat.emissiveIntensity = 1.6;
+          }
+          if (activeCar.tailLightMat) {
+            activeCar.tailLightMat.emissiveIntensity = isBraking || moveY < -0.1 ? 1.85 : 0.95;
+          }
+          if (wallCrashIntensity > 0.16 && crashSoundCooldown <= 0) {
+            soundEngine.playCarCrash(
+              wallCrashIntensity,
+              { x: activeCar.x, y: carPhys.chassisY, z: activeCar.z },
+              'street',
+            );
+            crashSoundCooldown = 0.24;
+            camShake = Math.max(camShake, wallCrashIntensity * 0.26);
+          }
+
+          playerX = activeCar.x;
+          playerY = carPhys.chassisY;
+          playerZ = activeCar.z;
+          playerYaw = activeCar.yaw;
+          playerVelY = 0;
+          isGrounded = true;
+          inp.jumpPressed = false;
+          inp.punchPressed = false;
+
+          if (curSettings.autoFollowCamera && !isDragging && manualLookGrace <= 0) {
+            if (activeCar.speed > -1.0) {
+              camYaw = dampAngle(camYaw, activeCar.yaw, 4.4, dt);
+            }
+          }
+          const carLatSlip = Math.abs(
+            carPhys.vx * Math.cos(activeCar.yaw) - carPhys.vz * Math.sin(activeCar.yaw),
+          );
+          soundEngine.updateVehicleAudio(
+            true,
+            Math.abs(activeCar.speed),
+            moveY,
+            pausedRef.current,
+            carLatSlip,
+            false,
+            isBraking,
+          );
+        } else if (inVehicle) {
           // --- DRIVING THE PLAYER'S BLACK VAN (REALISTIC DRIFT, TRACTION & SUSPENSION) ---
           const { wallCrashIntensity } = stepVanDrivingPhysics(
             van,
@@ -2311,7 +2554,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
         if (!inVehicle) {
           soundEngine.updateVehicleAudio(false, 0, 0, pausedRef.current);
         }
-        if (!inVehicle && !inVanInterior) {
+        if ((!inVehicle || activeCar !== null) && !inVanInterior) {
           const vanMovingOrSettling =
             Math.hypot(vanPhys.vx, vanPhys.vz) > 0.04 ||
             Math.abs(vanPhys.chassisVelY) > 0.01 ||
@@ -2673,8 +2916,38 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
         // Update Street, Gas Station Customer & Shop Worker Pedestrians
         const playerPx = inVanInterior ? van.x : playerX;
         const playerPz = inVanInterior ? van.z : playerZ;
+        const activeCarWheels =
+          inVehicle && activeCar && !inVanInterior
+            ? getVehicleWheelWorldPositions(
+                activeCar.x,
+                activeCar.z,
+                activeCar.yaw,
+                activeCar.speed,
+                CAR_WHEEL_OFFSETS,
+              )
+            : null;
         for (let pi = 0; pi < world.pedestrians.length; pi++) {
           const ped = world.pedestrians[pi];
+
+          // --- Daily Routine Life Simulation (sleep indoors at night, commute, work, lunch, evening) ---
+          let pedIndoors = false;
+          if (ped.schedule) {
+            ped.routinePhase = getNpcRoutinePhase(worldClock.timeMinutes, ped.schedule.offsetMinutes);
+            pedIndoors =
+              ped.state === 'walking' &&
+              !ped.fleeTimer &&
+              isNpcIndoors(ped.routinePhase, ped.schedule.isShiftWorker);
+          }
+
+          // Skip hidden ejected pool drivers or residents sleeping inside their homes
+          if (ped.isEjectedDriver && ped.state === 'done') {
+            ped.rig.root.visible = false;
+            continue;
+          }
+          if (pedIndoors) {
+            ped.rig.root.visible = false;
+            continue;
+          }
 
           // --- NPC Simulation LOD: distance-based update frequency ---
           const dist = Math.hypot(ped.x - playerPx, ped.z - playerPz);
@@ -2696,6 +2969,9 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           if (ped.vanImpactCooldown > 0) {
             ped.vanImpactCooldown = Math.max(0, ped.vanImpactCooldown - dt);
           }
+          if (ped.fleeTimer && ped.fleeTimer > 0) {
+            ped.fleeTimer = Math.max(0, ped.fleeTimer - dt);
+          }
 
           if (vanWheels && !inVanInterior) {
             applyVehicleToNpc(
@@ -2712,6 +2988,21 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               true,
             );
           }
+          if (activeCar && activeCarWheels && Math.abs(activeCar.speed) >= 0.9) {
+            applyVehicleToNpc(
+              ped,
+              activeCar.x,
+              activeCar.z,
+              activeCar.yaw,
+              carPhys.vx,
+              carPhys.vz,
+              activeCar.speed,
+              activeCarWheels,
+              1.14,
+              2.15,
+              false,
+            );
+          }
 
           if (ped.state === 'walking') {
             let movedSpeed = 0;
@@ -2726,7 +3017,33 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               ped.vz *= damp;
               movedSpeed = Math.hypot(ped.vx, ped.vz);
             } else if (simUpdate) {
-              if (ped.pauseTimer > 0) {
+              if (ped.fleeTimer && ped.fleeTimer > 0) {
+                // Flee away from player in panic after carjacking!
+                const fx = ped.x - playerPx;
+                const fz = ped.z - playerPz;
+                const flen = Math.hypot(fx, fz) || 1;
+                const prevSpd = ped.speed;
+                ped.speed = 3.6;
+                movedSpeed = moveNpcSafely(ped, fx / flen, fz / flen, dt);
+                ped.speed = prevSpd;
+              } else if (
+                ped.schedule &&
+                !ped.isShopWorker &&
+                (ped.routinePhase === 'commute_to_work' ||
+                  ped.routinePhase === 'commute_home' ||
+                  ped.routinePhase === 'lunch' ||
+                  ped.routinePhase === 'evening')
+              ) {
+                const [tx, tz] = getRoutineTargetPos(ped.schedule, ped.routinePhase);
+                const rdx = tx - ped.x;
+                const rdz = tz - ped.z;
+                const rdist = Math.hypot(rdx, rdz);
+                if (rdist > 2.2) {
+                  movedSpeed = moveNpcSafely(ped, rdx / rdist, rdz / rdist, dt);
+                } else {
+                  ped.pauseTimer = Math.max(0, ped.pauseTimer - dt);
+                }
+              } else if (ped.pauseTimer > 0) {
                 ped.pauseTimer = Math.max(0, ped.pauseTimer - dt);
               } else {
                 const wp = ped.waypoints[ped.currentIdx];
@@ -2840,7 +3157,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             ped.rig.root.rotation.set(ped.rotX, ped.yaw, ped.rotZ);
             applyRagdollPose(ped.rig, ped.limbs);
             syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
-          } else if (!ped.isShopWorker && ped.state === 'done') {
+          } else if (!ped.isShopWorker && !ped.isEjectedDriver && ped.state === 'done') {
             ped.respawnTimer -= dt;
             if (ped.respawnTimer <= 0) {
               const startWp = ped.waypoints[0];
@@ -2872,17 +3189,49 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
         // Update Moving Traffic Cars (AI Driving + Realistic Collision Physics + 4-Wheel Suspension + Wheel Dismemberment)
         for (let ci = 0; ci < world.trafficCars.length; ci++) {
           const car = world.trafficCars[ci];
+          if (car.isPlayerControlled) continue;
           const prevSpd = car.currentSpeed;
           const prevYaw = car.yaw;
+
+          if (car.hijacked || !car.hasDriver) {
+            // Parked stolen traffic car: coast to a stop and settle suspension
+            if (Math.hypot(car.vx, car.vz) > 0.03 || Math.abs(car.angVelY) > 0.01) {
+              const candX = car.x + car.vx * dt;
+              if (!carStaticCollidesAt(candX, car.z, car)) car.x = candX;
+              else car.vx = -car.vx * 0.25;
+              const candZ = car.z + car.vz * dt;
+              if (!carStaticCollidesAt(car.x, candZ, car)) car.z = candZ;
+              else car.vz = -car.vz * 0.25;
+              car.yaw += car.angVelY * dt;
+              const damp = Math.exp(-4.8 * dt);
+              car.vx *= damp;
+              car.vz *= damp;
+              car.angVelY *= damp;
+              car.currentSpeed = car.vx * Math.sin(car.yaw) + car.vz * Math.cos(car.yaw);
+              car.speed = car.currentSpeed;
+            } else {
+              car.vx = 0;
+              car.vz = 0;
+              car.currentSpeed = 0;
+              car.speed = 0;
+            }
+            const gY = world.groundHeightAt(car.x, car.z, false);
+            car.mesh.position.set(car.x, gY, car.z);
+            car.mesh.rotation.y = car.yaw;
+            car.bodyPivot.rotation.set(car.pitch * 0.9, 0, car.roll * 0.9);
+            car.pitch *= Math.exp(-6 * dt);
+            car.roll *= Math.exp(-6 * dt);
+            continue;
+          }
 
           if (car.stunTimer > 0) {
             car.stunTimer = Math.max(0, car.stunTimer - dt);
             const candX = car.x + car.vx * dt;
-            if (!carStaticCollidesAt(candX, car.z)) car.x = candX;
+            if (!carStaticCollidesAt(candX, car.z, car)) car.x = candX;
             else car.vx = -car.vx * 0.35;
 
             const candZ = car.z + car.vz * dt;
-            if (!carStaticCollidesAt(car.x, candZ)) car.z = candZ;
+            if (!carStaticCollidesAt(car.x, candZ, car)) car.z = candZ;
             else car.vz = -car.vz * 0.35;
 
             car.yaw += car.angVelY * dt;
@@ -3104,6 +3453,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
 
         // Update Parked Cars (shunt impulse, wall safety & suspension wobble)
         for (const pc of world.parkedCars) {
+          if (pc.isPlayerControlled) continue;
           if (
             Math.hypot(pc.vx, pc.vz) > 0.02 ||
             Math.abs(pc.angVelY) > 0.01 ||
@@ -3113,11 +3463,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             Math.abs(pc.rollVel) > 0.01
           ) {
             const candX = pc.x + pc.vx * dt;
-            if (!carStaticCollidesAt(candX, pc.z)) pc.x = candX;
+            if (!carStaticCollidesAt(candX, pc.z, pc)) pc.x = candX;
             else pc.vx = -pc.vx * 0.3;
 
             const candZ = pc.z + pc.vz * dt;
-            if (!carStaticCollidesAt(pc.x, candZ)) pc.z = candZ;
+            if (!carStaticCollidesAt(pc.x, candZ, pc)) pc.z = candZ;
             else pc.vz = -pc.vz * 0.3;
 
             pc.yaw += pc.angVelY * dt;
@@ -3288,7 +3638,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             closest = vanInteriorCandidates[0].point;
           }
         } else if (inVehicle) {
-          if (!vanUnderground && Math.hypot(van.x - 99, van.z - 54) < 9.5) {
+          if (!activeCar && !vanUnderground && Math.hypot(van.x - 99, van.z - 54) < 9.5) {
             closest = {
               id: 'harbor-drive-in',
               type: 'sewer_enter',
@@ -3300,7 +3650,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               z: 54,
               radius: 9.5,
             };
-          } else if (vanUnderground && Math.hypot(van.x - 24.5, van.z - -62) < 6.5) {
+          } else if (!activeCar && vanUnderground && Math.hypot(van.x - 24.5, van.z - -62) < 6.5) {
             closest = {
               id: 'harbor-drive-out',
               type: 'sewer_exit',
@@ -3415,13 +3765,101 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 z: cabZ,
                 radius: 3.3,
               };
+              closestDist = dCab;
+            }
+          }
+
+          // Parked cars & GTA-style traffic carjacking on surface (when not carrying an NPC)
+          if (!isUnderground && !carriedPed) {
+            for (const pc of world.parkedCars) {
+              const d = Math.hypot(playerX - pc.x, playerZ - pc.z);
+              const act = resolveVehicleStealAction({
+                isParked: true,
+                hasDriver: false,
+                distanceMeters: d,
+                vehicleSpeedAbs: Math.abs(pc.speed),
+              });
+              if (act === 'enter_parked' && d < closestDist) {
+                closest = {
+                  id: pc.id,
+                  type: 'car_enter',
+                  title: `${pc.carName} stehlen`,
+                  subtitle: pc.isPolice
+                    ? 'Polizeiwagen kurzschließen & losfahren'
+                    : 'Geparktes Auto einsteigen & losfahren',
+                  district: currentDistrict.id,
+                  x: pc.x,
+                  y: 0,
+                  z: pc.z,
+                  radius: 3.3,
+                };
+                closestDist = d;
+              }
+            }
+            for (const tc of world.trafficCars) {
+              const d = Math.hypot(playerX - tc.x, playerZ - tc.z);
+              const act = resolveVehicleStealAction({
+                isParked: !tc.hasDriver,
+                hasDriver: tc.hasDriver,
+                distanceMeters: d,
+                vehicleSpeedAbs: Math.abs(tc.currentSpeed),
+              });
+              if (act !== 'none' && d < closestDist) {
+                closest = {
+                  id: tc.id,
+                  type: act === 'carjack_driver' ? 'car_hijack' : 'car_enter',
+                  title:
+                    act === 'carjack_driver'
+                      ? `Fahrer rausziehen · ${tc.carName} stehlen`
+                      : `${tc.carName} fahren`,
+                  subtitle:
+                    act === 'carjack_driver'
+                      ? `${tc.driverName} auf die Straße zerren & abhauen`
+                      : 'Gestohlenes Fahrzeug weiterfahren',
+                  district: currentDistrict.id,
+                  x: tc.x,
+                  y: 0,
+                  z: tc.z,
+                  radius: 3.85,
+                };
+                closestDist = d;
+              }
             }
           }
         }
 
         if (inp.interactPressed) {
           inp.interactPressed = false;
-          if (inVehicle) {
+          if (inVehicle && activeCar) {
+            const exitingCar = activeCar;
+            inVehicle = false;
+            activeCar = null;
+            exitingCar.isPlayerControlled = false;
+            exitingCar.steerAngle = 0;
+            if (Math.hypot(carPhys.vx, carPhys.vz) < 2.2) {
+              carPhys.vx = 0;
+              carPhys.vz = 0;
+              exitingCar.speed = 0;
+              if ('currentSpeed' in exitingCar) exitingCar.currentSpeed = 0;
+            }
+            exitingCar.vx = carPhys.vx;
+            exitingCar.vz = carPhys.vz;
+            if (exitingCar.headLightMat) exitingCar.headLightMat.emissiveIntensity = 0.1;
+            if (exitingCar.tailLightMat) exitingCar.tailLightMat.emissiveIntensity = 0.12;
+            attachHeadlightTo(world.playerVan.mesh, 2.35);
+            const exitPos = findSafeCarExitPos(exitingCar);
+            playerX = exitPos[0];
+            playerZ = exitPos[1];
+            playerY = world.groundHeightAt(playerX, playerZ, false);
+            playerVelY = 0;
+            isGrounded = true;
+            prevPlayerX = playerX;
+            prevPlayerZ = playerZ;
+            agent47.root.visible = true;
+            agent47.root.position.set(playerX, playerY, playerZ);
+            soundEngine.playDoorLatch();
+            showToast(`${exitingCar.carName} abgestellt`);
+          } else if (inVehicle) {
             inVehicle = false;
             van.steerAngle = 0;
             for (const fw of van.frontWheels) fw.rotation.y = 0;
@@ -3531,15 +3969,55 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 showToast('Laderaum betreten — klicke auf Liege, Haken oder Crafting-Table');
               }
             } else if (closest.type === 'van_cab') {
+              activeCar = null;
               inVehicle = true;
               inputRef.current.crouch = false;
               agent47.root.visible = false;
+              attachHeadlightTo(world.playerVan.mesh, 2.35);
               setVanHeadlights(true);
               camYaw = van.yaw;
               soundEngine.playDoorLatch();
               showToast(
                 `Schwarzer Van gestartet — [${formatKeyCode(kb.interact)}] zum Aussteigen`,
               );
+            } else if (closest.type === 'car_enter' || closest.type === 'car_hijack') {
+              const targetParked = world.parkedCars.find((c) => c.id === closest!.id);
+              const targetTraffic = world.trafficCars.find((c) => c.id === closest!.id);
+              const target = targetParked ?? targetTraffic;
+              if (target) {
+                if (targetTraffic && targetTraffic.hasDriver) {
+                  spawnEjectedDriver(targetTraffic);
+                  targetTraffic.hasDriver = false;
+                  targetTraffic.hijacked = true;
+                  targetTraffic.stunTimer = 0;
+                  showToast(
+                    `${targetTraffic.driverName} rausgezogen — ${targetTraffic.carName} gestohlen!`,
+                  );
+                } else {
+                  target.hijacked = true;
+                  showToast(
+                    `${target.carName} gestohlen — [${formatKeyCode(kb.interact)}] zum Aussteigen`,
+                  );
+                }
+                target.isPlayerControlled = true;
+                activeCar = target;
+                inVehicle = true;
+                inputRef.current.crouch = false;
+                agent47.root.visible = false;
+                carPhys.vx = target.vx * 0.2;
+                carPhys.vz = target.vz * 0.2;
+                carPhys.angVelY = 0;
+                carPhys.chassisY = world.groundHeightAt(target.x, target.z, false);
+                carPhys.chassisVelY = 0;
+                carPhys.pitch = 0;
+                carPhys.pitchVel = 0;
+                carPhys.roll = 0;
+                carPhys.rollVel = 0;
+                carPhys.wheelLift = [0, 0, 0, 0];
+                attachHeadlightTo(target.mesh, 2.05);
+                camYaw = target.yaw;
+                soundEngine.playDoorLatch();
+              }
             } else if (closest.type === 'npc_knocked') {
               const ped = world.pedestrians.find((p) => p.id === closest!.id);
               if (ped) {
@@ -3652,6 +4130,29 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           clockHudDirty = false;
           lastHudEmit = elapsed;
           const vanInAutoShop = isVanInAutoShopBay(van.x, van.z, vanUnderground);
+          const routineSummary = summarizeNpcRoutines(
+            world.pedestrians
+              .filter((p) => !p.isEjectedDriver && p.schedule)
+              .map((p) => ({
+                phase: p.routinePhase ?? 'working',
+                isShiftWorker: Boolean(p.schedule?.isShiftWorker || p.isShopWorker),
+                alive: p.state !== 'done' && p.state !== 'dismembered',
+              })),
+          );
+          let nearbyNpcStatus: string | null = null;
+          if (!inVehicle && !isUnderground && !inVanInterior) {
+            let bestNpcD = 5.5;
+            for (const p of world.pedestrians) {
+              if (p.isEjectedDriver || p.state !== 'walking' || !p.rig.root.visible || !p.routinePhase) continue;
+              const d = Math.hypot(p.x - playerX, p.z - playerZ);
+              if (d < bestNpcD) {
+                bestNpcD = d;
+                nearbyNpcStatus = p.fleeTimer && p.fleeTimer > 0
+                  ? `${p.name} · Flieht!`
+                  : `${p.name} · ${getNpcRoutineLabel(p.routinePhase)}`;
+              }
+            }
+          }
           onHudRef.current({
             district: currentDistrict,
             discoveredDistricts: progressRef.current.discoveredDistricts,
@@ -3664,7 +4165,13 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             carryingNpc: Boolean(carriedPed),
             tableHasNpc: hasTableNpcRef.current,
             hookedCount: hookedNpcsRef.current.length,
-            vehicleSpeedKmh: Math.round(Math.abs(van.speed) * 3.6),
+            vehicleSpeedKmh: Math.round(Math.abs(activeCar ? activeCar.speed : van.speed) * 3.6),
+            activeVehicleName: activeCar ? activeCar.carName : 'Van',
+            activeVehicleIsVan: !activeCar,
+            nearbyNpcStatus,
+            activeNpcCount: routineSummary.active,
+            commutingNpcCount: routineSummary.commuting,
+            sleepingNpcCount: routineSummary.sleeping,
             vanX: van.x,
             vanZ: van.z,
             cash: progressRef.current.cash,
@@ -3710,21 +4217,25 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                     closest.type === 'van_rear' ||
                     closest.type === 'van_exit'
                       ? 'van'
-                      : closest.type === 'van_table'
-                        ? 'table'
-                        : closest.type === 'van_hooks'
-                          ? 'hooks'
-                          : closest.type === 'van_craft'
-                            ? 'craft'
-                            : closest.type === 'npc_knocked'
-                              ? 'npc'
-                              : closest.type === 'gas_shop'
-                                ? 'shop'
-                                : closest.type === 'auto_shop'
-                                  ? 'auto_shop'
-                                  : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
-                                    ? 'vendor'
-                                    : 'sewer',
+                      : closest.type === 'car_enter'
+                        ? 'car'
+                        : closest.type === 'car_hijack'
+                          ? 'carjack'
+                          : closest.type === 'van_table'
+                            ? 'table'
+                            : closest.type === 'van_hooks'
+                              ? 'hooks'
+                              : closest.type === 'van_craft'
+                                ? 'craft'
+                                : closest.type === 'npc_knocked'
+                                  ? 'npc'
+                                  : closest.type === 'gas_shop'
+                                    ? 'shop'
+                                    : closest.type === 'auto_shop'
+                                      ? 'auto_shop'
+                                      : closest.type === 'organ_buyer' || closest.type === 'weapon_dealer'
+                                        ? 'vendor'
+                                        : 'sewer',
               };
             })(),
             isCrouching,
