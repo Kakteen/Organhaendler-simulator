@@ -31,11 +31,15 @@ import {
   ConsumableItem,
   ControlSettings,
   HudSnapshot,
+  MarcoContractState,
   OrganItem,
+  StolenValuableItem,
   VanBodyEntry,
   WeaponItem,
   WeatherMode,
 } from '../types/game';
+import { CROWBAR_MAX_USES } from '../game/buildingDoors';
+import { MAX_STOLEN_VALUABLES } from '../game/houseLoot';
 import {
   canAimWeapon,
   MAX_VAN_HOOKS,
@@ -76,6 +80,8 @@ interface HudOverlayProps {
   hookedNpcs: VanBodyEntry[];
   organBuyerOpen: boolean;
   playerOrgans: OrganItem[];
+  fenceDealerOpen: boolean;
+  playerValuables: StolenValuableItem[];
   weaponDealerOpen: boolean;
   ownedWeapons: string[];
   equippedWeapon: string | null;
@@ -85,7 +91,13 @@ interface HudOverlayProps {
   autoShopOpen: boolean;
   ownedUpgrades: string[];
   vanSpikesEquipped: boolean;
+  crowbarUsesLeft?: number;
   consumables: Record<string, number>;
+  marcoContractState?: MarcoContractState;
+  marcoCooldownMs?: number;
+  onAcceptMarcoContract?: () => void;
+  onDeliverMarcoContract?: () => void;
+  onMarkMarcoContractHouse?: () => void;
   waypoint: MapWaypoint | null;
   onSetWaypoint: (wp: MapWaypoint | null) => void;
   onOpenLargeMap: () => void;
@@ -108,6 +120,9 @@ interface HudOverlayProps {
   onCloseOrganBuyer: () => void;
   onSellOrgan: (uid: string) => void;
   onSellAllOrgans: () => void;
+  onCloseFenceDealer: () => void;
+  onSellValuable: (uid: string) => void;
+  onSellAllValuables: () => void;
   onCloseWeaponDealer: () => void;
   onBuyWeapon: (item: WeaponItem) => void;
   onToggleEquipWeapon: (weaponId: string) => void;
@@ -148,6 +163,8 @@ export function HudOverlay({
   hookedNpcs,
   organBuyerOpen,
   playerOrgans,
+  fenceDealerOpen,
+  playerValuables,
   weaponDealerOpen,
   ownedWeapons,
   equippedWeapon,
@@ -157,7 +174,13 @@ export function HudOverlay({
   autoShopOpen,
   ownedUpgrades,
   vanSpikesEquipped,
+  crowbarUsesLeft,
   consumables,
+  marcoContractState,
+  marcoCooldownMs,
+  onAcceptMarcoContract,
+  onDeliverMarcoContract,
+  onMarkMarcoContractHouse,
   waypoint,
   onSetWaypoint,
   onOpenLargeMap,
@@ -179,6 +202,9 @@ export function HudOverlay({
   onCloseOrganBuyer,
   onSellOrgan,
   onSellAllOrgans,
+  onCloseFenceDealer,
+  onSellValuable,
+  onSellAllValuables,
   onCloseWeaponDealer,
   onBuyWeapon,
   onToggleEquipWeapon,
@@ -200,6 +226,7 @@ export function HudOverlay({
     | 'table'
     | 'hooks'
     | 'organBuyer'
+    | 'fenceDealer'
     | 'weaponDealer'
     | 'gasShop'
     | 'autoShop'
@@ -214,13 +241,15 @@ export function HudOverlay({
             ? 'hooks'
             : organBuyerOpen
               ? 'organBuyer'
-              : weaponDealerOpen
-                ? 'weaponDealer'
-                : gasShopOpen
-                  ? 'gasShop'
-                  : autoShopOpen
-                    ? 'autoShop'
-                    : null;
+              : fenceDealerOpen
+                ? 'fenceDealer'
+                : weaponDealerOpen
+                  ? 'weaponDealer'
+                  : gasShopOpen
+                    ? 'gasShop'
+                    : autoShopOpen
+                      ? 'autoShop'
+                      : null;
 
   useEffect(() => {
     setMenuFocusIdx(0);
@@ -246,6 +275,7 @@ export function HudOverlay({
     hooksModalOpen ||
     craftingTableOpen ||
     organBuyerOpen ||
+    fenceDealerOpen ||
     weaponDealerOpen ||
     gasShopOpen ||
     autoShopOpen;
@@ -324,6 +354,30 @@ export function HudOverlay({
       });
     }
     menuActions.push({ onTrigger: onCloseOrganBuyer });
+  } else if (activeMenuKey === 'fenceDealer') {
+    const activeContract = marcoContractState?.activeContract ?? null;
+    if (activeContract) {
+      if (activeContract.status === 'available' && onAcceptMarcoContract) {
+        menuActions.push({ onTrigger: onAcceptMarcoContract });
+      } else if (activeContract.status === 'accepted' && onMarkMarcoContractHouse) {
+        menuActions.push({ onTrigger: onMarkMarcoContractHouse });
+      } else if (activeContract.status === 'collected' && onDeliverMarcoContract) {
+        menuActions.push({ onTrigger: onDeliverMarcoContract });
+      } else {
+        menuActions.push({ disabled: true, onTrigger: () => {} });
+      }
+    }
+    for (const val of playerValuables) {
+      menuActions.push({
+        onTrigger: () => onSellValuable(val.uid),
+      });
+    }
+    if (playerValuables.length > 0) {
+      menuActions.push({
+        onTrigger: onSellAllValuables,
+      });
+    }
+    menuActions.push({ onTrigger: onCloseFenceDealer });
   } else if (activeMenuKey === 'weaponDealer') {
     for (const item of WEAPON_SHOP_ITEMS) {
       const owned = ownedWeapons.includes(item.id);
@@ -755,6 +809,73 @@ export function HudOverlay({
             </div>
           )}
 
+          {/* Stolen Valuables Readout (max 5) */}
+          {playerValuables.length > 0 && (
+            <div
+              data-testid="hud-valuables"
+              className={`ob-panel rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 text-right ${
+                playerValuables.length >= MAX_STOLEN_VALUABLES ? 'border-amber-400/70' : ''
+              }`}
+            >
+              <div className="text-[10px] font-medium text-neutral-400 uppercase tracking-wider leading-none">
+                Beute
+              </div>
+              <div className="font-mono-num mt-1 text-sm sm:text-base font-bold text-amber-300 leading-none">
+                {playerValuables.length}/{MAX_STOLEN_VALUABLES}
+              </div>
+            </div>
+          )}
+
+          {/* Active Crowbar Durability */}
+          {typeof crowbarUsesLeft === 'number' && crowbarUsesLeft > 0 && (
+            <div
+              data-testid="hud-crowbar"
+              className="ob-panel rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 text-right"
+            >
+              <div className="text-[10px] font-medium text-neutral-400 uppercase tracking-wider leading-none">
+                Brecheisen
+              </div>
+              <div
+                className={`font-mono-num mt-1 text-sm sm:text-base font-bold leading-none ${
+                  crowbarUsesLeft === 1 ? 'text-rose-400' : 'text-sky-300'
+                }`}
+              >
+                {crowbarUsesLeft}/{CROWBAR_MAX_USES}
+              </div>
+            </div>
+          )}
+
+          {/* Active Marco Special Contract Badge */}
+          {marcoContractState?.activeContract &&
+            (marcoContractState.activeContract.status === 'accepted' ||
+              marcoContractState.activeContract.status === 'collected') && (
+              <div
+                data-testid="hud-marco-contract"
+                className={`ob-panel rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 text-right ${
+                  marcoContractState.activeContract.status === 'collected'
+                    ? 'border-emerald-400/70'
+                    : 'border-cyan-400/60'
+                }`}
+              >
+                <div className="text-[10px] font-medium text-neutral-400 uppercase tracking-wider leading-none">
+                  {marcoContractState.activeContract.status === 'collected'
+                    ? 'Zu Marco'
+                    : marcoContractState.activeContract.targetHouseName}
+                </div>
+                <div
+                  className={`mt-1 text-xs font-bold leading-none truncate max-w-[140px] ${
+                    marcoContractState.activeContract.status === 'collected'
+                      ? 'text-emerald-300'
+                      : 'text-cyan-300'
+                  }`}
+                >
+                  {marcoContractState.activeContract.status === 'collected'
+                    ? `${marcoContractState.activeContract.itemName} ✓`
+                    : marcoContractState.activeContract.itemName}
+                </div>
+              </div>
+            )}
+
           {/* Cash Hero Readout */}
           <div className="ob-panel rounded-xl px-3 py-1.5 sm:px-3.5 sm:py-2 text-right">
             <div className="text-[10px] font-medium text-neutral-400 uppercase tracking-wider leading-none">
@@ -1036,7 +1157,9 @@ export function HudOverlay({
               hud.nearbyPrompt.actionType === 'door_locked'
                 ? 'border-rose-500/55'
                 : hud.nearbyPrompt.actionType === 'car' ||
-                    hud.nearbyPrompt.actionType === 'door_crowbar'
+                    hud.nearbyPrompt.actionType === 'door_crowbar' ||
+                    hud.nearbyPrompt.actionType === 'fence' ||
+                    hud.nearbyPrompt.actionType === 'loot'
                   ? 'border-amber-400/55'
                   : 'border-emerald-500/45'
             }`}
@@ -1047,7 +1170,9 @@ export function HudOverlay({
                 hud.nearbyPrompt.actionType === 'door_locked'
                   ? 'text-rose-300'
                   : hud.nearbyPrompt.actionType === 'car' ||
-                      hud.nearbyPrompt.actionType === 'door_crowbar'
+                      hud.nearbyPrompt.actionType === 'door_crowbar' ||
+                      hud.nearbyPrompt.actionType === 'fence' ||
+                      hud.nearbyPrompt.actionType === 'loot'
                     ? 'text-amber-300'
                     : 'text-emerald-300'
               }`}
@@ -1282,13 +1407,20 @@ export function HudOverlay({
         tableNpc={tableNpc}
         hookedNpcs={hookedNpcs}
         playerOrgans={playerOrgans}
+        playerValuables={playerValuables}
         ownedWeapons={ownedWeapons}
         equippedWeapon={equippedWeapon}
         pistolSuppressed={pistolSuppressed}
         gasShopTitle={gasShopTitle}
         ownedUpgrades={ownedUpgrades}
         vanSpikesEquipped={vanSpikesEquipped}
+        crowbarUsesLeft={crowbarUsesLeft}
         consumables={consumables}
+        marcoContractState={marcoContractState}
+        marcoCooldownMs={marcoCooldownMs}
+        onAcceptMarcoContract={onAcceptMarcoContract}
+        onDeliverMarcoContract={onDeliverMarcoContract}
+        onMarkMarcoContractHouse={onMarkMarcoContractHouse}
         onCloseTableModal={onCloseTableModal}
         onCloseHooksModal={onCloseHooksModal}
         onMoveHookedToTable={onMoveHookedToTable}
@@ -1301,6 +1433,9 @@ export function HudOverlay({
         onCloseOrganBuyer={onCloseOrganBuyer}
         onSellOrgan={onSellOrgan}
         onSellAllOrgans={onSellAllOrgans}
+        onCloseFenceDealer={onCloseFenceDealer}
+        onSellValuable={onSellValuable}
+        onSellAllValuables={onSellAllValuables}
         onCloseWeaponDealer={onCloseWeaponDealer}
         onBuyWeapon={onBuyWeapon}
         onToggleEquipWeapon={onToggleEquipWeapon}

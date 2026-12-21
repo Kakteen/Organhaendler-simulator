@@ -143,19 +143,21 @@ export function buildTemplateInteriorColliders(template: BuildingInteriorTemplat
 
   switch (template) {
     case 'home': {
-      // EG: Living room sofa, coffee table, TV unit, kitchen counter + dining table
+      // EG: Living room sofa, coffee table, TV unit, kitchen counter + dining table + shelf
       colliders.push(
         makeBoxCollider(-3.55, 2.35, 2.5, 0.96, 0, 1.1, 'Sofa'),
         makeBoxCollider(-3.55, 0.75, 1.35, 0.72, 0, 0.7, 'Couchtisch'),
         makeBoxCollider(-3.55, -0.75, 1.9, 0.5, 0, 1.4, 'TV-Konsole'),
         makeBoxCollider(-5.32, -2.85, 0.9, 3.9, 0, 2.0, 'Küchenzeile'),
         makeBoxCollider(-2.2, -3.25, 1.6, 1.15, 0, 1.0, 'Esstisch'),
+        makeBoxCollider(1.25, -4.82, 1.75, 0.52, 0, 2.1, 'Regal EG'),
         // EG divider wall between living room & kitchen (wide 1.8m doorway at x=-0.05..+1.75)
         makeCollider(-5.85, -0.05, -1.35, -1.15, 0, 2.95, 'Raumteiler EG West'),
         makeCollider(1.75, 3.7, -1.35, -1.15, 0, 2.95, 'Raumteiler EG Ost'),
-        // OG: Master bed, nightstands, dresser (loot desk at -3.2, -3.8), bathroom partition
+        // OG: Master bed, nightstands, dresser (loot desk), sideboard, bathroom partition
         makeBoxCollider(-4.15, -3.35, 2.2, 2.45, 3.1, 4.4, 'Doppelbett'),
         makeBoxCollider(-2.25, -4.45, 1.5, 0.65, 3.1, 4.4, 'Kommode'),
+        makeBoxCollider(-0.35, -4.55, 1.0, 0.58, 3.1, 4.1, 'Sideboard OG'),
         // OG Bathroom partition (leaves doorway z = 0.7..2.3 open on east wall of bathroom)
         makeCollider(-5.85, -2.15, 0.35, 0.55, 3.1, 6.2, 'Badwand Nord'),
         makeCollider(-2.35, -2.15, 2.25, 5.05, 3.1, 6.2, 'Badwand Ost'),

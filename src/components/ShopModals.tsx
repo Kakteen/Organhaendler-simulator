@@ -1,16 +1,32 @@
 import { useMemo, useState } from 'react';
 import {
   Anchor,
+  BookOpen,
   BriefcaseMedical,
+  Camera,
   Check,
+  Clock,
+  Cpu,
   Crosshair,
+  FileText,
+  Gamepad2,
+  Gem,
+  HardDrive,
   HeartPulse,
   Keyboard,
+  Laptop,
   Lock,
+  MapPin,
   Navigation,
+  Package,
+  Palette,
+  Radio,
   ShoppingBag,
   Swords,
   Trash2,
+  Tv,
+  Usb,
+  Watch,
   Wrench,
   X,
 } from 'lucide-react';
@@ -19,10 +35,17 @@ import {
   ConsumableItem,
   HudSnapshot,
   KeyBindings,
+  MarcoContractItemKind,
+  MarcoContractState,
   OrganItem,
+  StolenValuableItem,
+  ValuableVisualKind,
   VanBodyEntry,
   WeaponItem,
 } from '../types/game';
+import { CROWBAR_ITEM_ID, CROWBAR_MAX_USES, getCrowbarUsesLeft } from '../game/buildingDoors';
+import { MAX_STOLEN_VALUABLES } from '../game/houseLoot';
+import { formatContractCooldown } from '../game/marcoContracts';
 import {
   isBodyDismembered,
   MAX_VAN_HOOKS,
@@ -221,6 +244,7 @@ export interface ShopModalsProps {
     | 'table'
     | 'hooks'
     | 'organBuyer'
+    | 'fenceDealer'
     | 'weaponDealer'
     | 'gasShop'
     | 'autoShop'
@@ -230,13 +254,20 @@ export interface ShopModalsProps {
   tableNpc: VanBodyEntry | null;
   hookedNpcs: VanBodyEntry[];
   playerOrgans: OrganItem[];
+  playerValuables: StolenValuableItem[];
   ownedWeapons: string[];
   equippedWeapon: string | null;
   pistolSuppressed: boolean;
   gasShopTitle: string;
   ownedUpgrades: string[];
   vanSpikesEquipped: boolean;
+  crowbarUsesLeft?: number;
   consumables: Record<string, number>;
+  marcoContractState?: MarcoContractState;
+  marcoCooldownMs?: number;
+  onAcceptMarcoContract?: () => void;
+  onDeliverMarcoContract?: () => void;
+  onMarkMarcoContractHouse?: () => void;
   onCloseTableModal: () => void;
   onCloseHooksModal: () => void;
   onMoveHookedToTable: (uid: string) => void;
@@ -249,6 +280,9 @@ export interface ShopModalsProps {
   onCloseOrganBuyer: () => void;
   onSellOrgan: (uid: string) => void;
   onSellAllOrgans: () => void;
+  onCloseFenceDealer: () => void;
+  onSellValuable: (uid: string) => void;
+  onSellAllValuables: () => void;
   onCloseWeaponDealer: () => void;
   onBuyWeapon: (item: WeaponItem) => void;
   onToggleEquipWeapon: (weaponId: string) => void;
@@ -816,6 +850,272 @@ export function ShopModals(p: ShopModalsProps) {
     );
   }
 
+  /* MARCO - HEHLER (WERTSACHEN-ANKAUF & BESONDERER AUFTRAG) */
+  if (p.activeMenuKey === 'fenceDealer') {
+    const activeContract = p.marcoContractState?.activeContract ?? null;
+    const cooldownMs = p.marcoCooldownMs ?? 0;
+    const hasContractAction = Boolean(activeContract);
+    const contractActionOffset = hasContractAction ? 1 : 0;
+    const totalVal = p.playerValuables.reduce((acc, v) => acc + v.value, 0);
+    const sellAllIdx = contractActionOffset + p.playerValuables.length;
+    const sellAllFocused =
+      p.playerValuables.length > 0 && p.clampedMenuFocusIdx === sellAllIdx;
+    const closeIdx =
+      contractActionOffset + p.playerValuables.length + (p.playerValuables.length > 0 ? 1 : 0);
+    const closeFocused = p.clampedMenuFocusIdx === closeIdx;
+
+    const renderContractIcon = (kind: MarcoContractItemKind) => {
+      const cls = 'h-4 w-4 text-cyan-300 shrink-0';
+      switch (kind) {
+        case 'usb':
+          return <Usb className={cls} />;
+        case 'hdd':
+          return <HardDrive className={cls} />;
+        case 'chip':
+          return <Cpu className={cls} />;
+        case 'notebook':
+          return <BookOpen className={cls} />;
+        default:
+          return <FileText className={cls} />;
+      }
+    };
+
+    const renderValuableIcon = (kind: ValuableVisualKind) => {
+      const cls = 'h-4 w-4 text-amber-300 shrink-0';
+      switch (kind) {
+        case 'tv':
+          return <Tv className={cls} />;
+        case 'jewelry':
+        case 'gold':
+          return <Gem className={cls} />;
+        case 'watch':
+          return <Watch className={cls} />;
+        case 'laptop':
+          return <Laptop className={cls} />;
+        case 'camera':
+          return <Camera className={cls} />;
+        case 'console':
+          return <Gamepad2 className={cls} />;
+        case 'art':
+          return <Palette className={cls} />;
+        case 'radio':
+          return <Radio className={cls} />;
+        default:
+          return <Package className={cls} />;
+      }
+    };
+
+    return (
+      <ModalShell
+        testId="fence-dealer-modal"
+        title="Marco · Hehler (Wertsachen-Ankauf)"
+        subtitle={
+          <>
+            Bargeld:{' '}
+            <span className="font-mono-num text-emerald-400 font-semibold">
+              ${p.hud.cash.toLocaleString('de-DE')}
+            </span>{' '}
+            · Inventar:{' '}
+            <span className="font-mono-num text-amber-300 font-semibold">
+              {p.playerValuables.length}/{MAX_STOLEN_VALUABLES}
+            </span>{' '}
+            (${totalVal.toLocaleString('de-DE')})
+          </>
+        }
+        icon={<Gem className="h-4 w-4" />}
+        accentHex="#f59e0b"
+        onClose={p.onCloseFenceDealer}
+        footer={
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              {p.playerValuables.length > 0 ? (
+                <button
+                  type="button"
+                  data-menu-focused={sellAllFocused ? 'true' : undefined}
+                  onMouseEnter={() => p.setMenuFocusIdx(sellAllIdx)}
+                  onClick={p.onSellAllValuables}
+                  className={`rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-neutral-950 hover:bg-amber-400 cursor-pointer transition-colors ${
+                    sellAllFocused ? 'ring-2 ring-white' : ''
+                  }`}
+                >
+                  [{sellAllIdx + 1}] Alle verkaufen (+${totalVal.toLocaleString('de-DE')})
+                </button>
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                data-menu-focused={closeFocused ? 'true' : undefined}
+                onMouseEnter={() => p.setMenuFocusIdx(closeIdx)}
+                onClick={p.onCloseFenceDealer}
+                className={`rounded-lg bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-950 hover:bg-white cursor-pointer ${
+                  closeFocused ? 'ring-2 ring-amber-400' : ''
+                }`}
+              >
+                [{closeIdx + 1}] Zurück
+              </button>
+            </div>
+            <div className="text-center text-[11px] text-neutral-500 font-mono-num">
+              ↑↓ / W S · Enter · 1–9 · Esc
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {/* Besonderer Auftrag (alle 20 Minuten) */}
+          <div
+            data-testid="marco-special-contract-card"
+            data-menu-focused={hasContractAction && p.clampedMenuFocusIdx === 0 ? 'true' : undefined}
+            onMouseEnter={() => {
+              if (hasContractAction) p.setMenuFocusIdx(0);
+            }}
+            className={`rounded-xl border p-3.5 ${
+              activeContract?.status === 'collected'
+                ? 'border-emerald-400/70 bg-emerald-950/35'
+                : activeContract
+                  ? p.clampedMenuFocusIdx === 0
+                    ? 'border-cyan-300 bg-cyan-950/40'
+                    : 'border-cyan-500/45 bg-cyan-950/25'
+                  : 'border-white/10 bg-[#121721]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                <Clock className="h-3.5 w-3.5" />
+                <span>Besonderer Auftrag</span>
+              </div>
+              {activeContract && (
+                <span className="font-mono-num text-xs font-bold text-emerald-300">
+                  +${activeContract.reward}
+                </span>
+              )}
+            </div>
+
+            {activeContract ? (
+              <div className="space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-400/30">
+                    {renderContractIcon(activeContract.itemKind)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                      <span className="font-mono-num text-xs text-cyan-300">[1]</span>
+                      <span>{activeContract.itemName}</span>
+                    </div>
+                    <div className="text-xs text-neutral-300 mt-0.5">
+                      Zielhaus:{' '}
+                      <span className="font-semibold text-white">
+                        {activeContract.targetHouseName}
+                      </span>{' '}
+                      ({activeContract.targetDistrictName})
+                    </div>
+                    <div className="text-[11px] text-neutral-400 mt-0.5">
+                      {activeContract.description}
+                    </div>
+                    <div className="text-[11px] text-cyan-300/80 mt-0.5">
+                      Versteckt auf einem Regal, unterm Bett oder auf einem Sideboard im Haus.
+                    </div>
+                  </div>
+                </div>
+
+                {activeContract.status === 'available' && (
+                  <button
+                    type="button"
+                    data-testid="marco-accept-contract-btn"
+                    onClick={p.onAcceptMarcoContract}
+                    className="w-full rounded-lg bg-cyan-400 px-3.5 py-2 text-xs font-bold text-neutral-950 hover:bg-cyan-300 cursor-pointer transition-colors"
+                  >
+                    Auftrag annehmen & Haus auf Karte markieren (+${activeContract.reward})
+                  </button>
+                )}
+
+                {activeContract.status === 'accepted' && (
+                  <button
+                    type="button"
+                    data-testid="marco-mark-contract-btn"
+                    onClick={p.onMarkMarcoContractHouse}
+                    className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer transition-colors"
+                  >
+                    <MapPin className="h-3.5 w-3.5" />
+                    <span>{activeContract.targetHouseName} auf Karte markieren</span>
+                  </button>
+                )}
+
+                {activeContract.status === 'collected' && (
+                  <button
+                    type="button"
+                    data-testid="marco-deliver-contract-btn"
+                    onClick={p.onDeliverMarcoContract}
+                    className="w-full rounded-lg bg-emerald-400 px-3.5 py-2 text-xs font-bold text-neutral-950 hover:bg-emerald-300 cursor-pointer transition-colors"
+                  >
+                    {activeContract.itemName} abgeben (+${activeContract.reward})
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="text-xs text-neutral-400">
+                Nächster Besonderer Auftrag verfügbar in{' '}
+                <span className="font-mono-num font-semibold text-amber-300">
+                  {formatContractCooldown(cooldownMs)}
+                </span>{' '}
+                (alle 20 Minuten · immer mind. $350).
+              </div>
+            )}
+          </div>
+
+          {/* Normale Wertsachen */}
+          <div className="space-y-2">
+            {p.playerValuables.length === 0 ? (
+              <div className="rounded-xl border border-white/10 bg-[#121721] p-5 text-center text-sm text-neutral-400">
+                Keine Wertsachen im Inventar (0/{MAX_STOLEN_VALUABLES}). Brich in Privathäuser ein und
+                nimm Schmuck, Fernseher, Laptops oder Goldbarren mit.
+              </div>
+            ) : (
+              p.playerValuables.map((item, idx) => {
+                const menuIdx = contractActionOffset + idx;
+                const focused = p.clampedMenuFocusIdx === menuIdx;
+                return (
+                  <div
+                    key={item.uid}
+                    data-menu-focused={focused ? 'true' : undefined}
+                    onMouseEnter={() => p.setMenuFocusIdx(menuIdx)}
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 ${
+                      focused ? 'border-amber-400/80 bg-[#1a202c]' : 'border-white/10 bg-[#121721]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 border border-amber-500/25">
+                        {renderValuableIcon(item.visualKind)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-white truncate">
+                          <span className="font-mono-num text-xs text-amber-400">
+                            [{menuIdx + 1}]
+                          </span>
+                          <span className="truncate">{item.name}</span>
+                        </div>
+                        <div className="text-[11px] text-neutral-400">
+                          Aus {item.sourceName} · {WEALTH_TIER_LABELS[item.wealthTier]}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => p.onSellValuable(item.uid)}
+                      className="shrink-0 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-neutral-950 hover:bg-amber-400 cursor-pointer whitespace-nowrap"
+                    >
+                      +${item.value}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </ModalShell>
+    );
+  }
+
   /* VIKTOR - WEAPON DEALER */
   if (p.activeMenuKey === 'weaponDealer') {
     const closeIdx = WEAPON_SHOP_ITEMS.length;
@@ -903,7 +1203,9 @@ export function ShopModals(p: ShopModalsProps) {
                   {owned ? (
                     item.isGear ? (
                       <span className="inline-block rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300">
-                        Aktiv
+                        {item.id === CROWBAR_ITEM_ID
+                          ? `${getCrowbarUsesLeft(p.ownedWeapons, p.ownedUpgrades, p.crowbarUsesLeft)}/${CROWBAR_MAX_USES} übrig`
+                          : 'Aktiv'}
                       </span>
                     ) : item.isAttachment ? (
                       <span className="inline-block rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300">

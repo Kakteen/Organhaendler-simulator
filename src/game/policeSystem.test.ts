@@ -11,6 +11,7 @@ import {
   getDesiredExtraPoliceCount,
   HOSPITAL_RESPAWN,
   isInsideWaldstueckSafeZone,
+  isPointInPoliceSightCone,
   LOW_HEALTH_VIGNETTE_THRESHOLD,
   PLAYER_MAX_HEALTH,
   POLICE_BODY_DESPAWN_SEC,
@@ -18,10 +19,16 @@ import {
   POLICE_SHOOT_COOLDOWN_SEC,
   POLICE_SHOT_DAMAGE_BODY,
   POLICE_SHOT_DAMAGE_HEAD,
+  POLICE_SIGHT_HALF_ANGLE_DEG,
+  POLICE_SIGHT_RANGE,
   POLICE_STATION_RESPAWN,
   registerPoliceAttack,
   registerPoliceCarTheft,
   registerPoliceKill,
+  registerWeaponThreat,
+  registerWitnessedBodyCarry,
+  registerWitnessedCivilianAttack,
+  POLICE_WITNESS_RANGE,
   consumePoliceShotHit,
   POLICE_SHOT_HIT_INTERVAL,
   rollPoliceShotHit,
@@ -213,5 +220,77 @@ test('West-Waldstück is recognized as a police-free safe zone', () => {
   assert.equal(isInsideWaldstueckSafeZone(-10, -14), false);
   assert.equal(isInsideWaldstueckSafeZone(-82, -14), false);
   assert.equal(isInsideWaldstueckSafeZone(0, 0), false);
+});
+
+test('witnessed civilian attack grants 2 stars and witnessed body carry grants 3 stars', () => {
+  assert.equal(POLICE_WITNESS_RANGE, 15);
+
+  const s1 = createInitialPoliceRuntimeState();
+  const civRes = registerWitnessedCivilianAttack(s1, 'marktplatz');
+  assert.equal(civRes.wantedChanged, true);
+  assert.equal(civRes.newLevel, 2);
+  assert.equal(s1.wantedDistrict, 'marktplatz');
+
+  // If already at 3 stars, attacking a civilian does not lower wanted level
+  s1.wantedLevel = 3;
+  const civResHigh = registerWitnessedCivilianAttack(s1, 'marktplatz');
+  assert.equal(civResHigh.wantedChanged, false);
+  assert.equal(civResHigh.newLevel, 3);
+
+  const s2 = createInitialPoliceRuntimeState();
+  const bodyRes = registerWitnessedBodyCarry(s2, 'pinehurst');
+  assert.equal(bodyRes.wantedChanged, true);
+  assert.equal(bodyRes.newLevel, 3);
+  assert.equal(s2.wantedDistrict, 'pinehurst');
+  assert.equal(s2.escapeTimer, WALDSTUECK_ESCAPE_SEC);
+
+  // If already at 4 stars, carrying a body does not lower wanted level
+  s2.wantedLevel = 4;
+  const bodyResHigh = registerWitnessedBodyCarry(s2, 'pinehurst');
+  assert.equal(bodyResHigh.wantedChanged, false);
+  assert.equal(bodyResHigh.newLevel, 4);
+});
+
+test('aiming threat causes at most 1 star for both civilians and police', () => {
+  const s = createInitialPoliceRuntimeState();
+  const r1 = registerWeaponThreat(s, 'marktplatz');
+  assert.equal(r1.wantedChanged, true);
+  assert.equal(r1.newLevel, 1);
+  assert.equal(s.attackCounter, 0);
+
+  // Repeated threats never escalate beyond 1 star
+  for (let i = 0; i < 10; i++) {
+    const ri = registerWeaponThreat(s, 'marktplatz');
+    assert.equal(ri.wantedChanged, false);
+    assert.equal(ri.newLevel, 1);
+    assert.equal(s.attackCounter, 0);
+  }
+
+  // Does not lower existing higher wanted levels
+  s.wantedLevel = 3;
+  const rHigh = registerWeaponThreat(s, 'marktplatz');
+  assert.equal(rHigh.wantedChanged, false);
+  assert.equal(rHigh.newLevel, 3);
+});
+
+test('police see strictly 15m forward within a 90-degree cone (±45° from facing direction)', () => {
+  assert.equal(POLICE_SIGHT_RANGE, 15);
+  assert.equal(POLICE_SIGHT_HALF_ANGLE_DEG, 45);
+
+  // Officer at origin facing +Z (yaw = 0)
+  assert.equal(isPointInPoliceSightCone(0, 0, 0, 0, 15), true); // straight ahead at 15m
+  assert.equal(isPointInPoliceSightCone(0, 0, 0, 0, 15.1), false); // beyond 15m
+  assert.equal(isPointInPoliceSightCone(0, 0, 0, 10, 10), true); // +45° at ~14.14m
+  assert.equal(isPointInPoliceSightCone(0, 0, 0, -10, 10), true); // -45° at ~14.14m
+  assert.equal(isPointInPoliceSightCone(0, 0, 0, 10.5, 10), false); // > +45° outside cone
+  assert.equal(isPointInPoliceSightCone(0, 0, 0, -10.5, 10), false); // < -45° outside cone
+  assert.equal(isPointInPoliceSightCone(0, 0, 0, 3, 0), false); // directly beside (90°)
+  assert.equal(isPointInPoliceSightCone(0, 0, 0, 0, -2), false); // directly behind (even close!)
+
+  // Officer facing +X (yaw = Math.PI / 2)
+  assert.equal(isPointInPoliceSightCone(0, 0, Math.PI / 2, 12, 0), true);
+  assert.equal(isPointInPoliceSightCone(0, 0, Math.PI / 2, 8, 8), true); // 45° inside
+  assert.equal(isPointInPoliceSightCone(0, 0, Math.PI / 2, 0, 12), false); // 90° outside
+  assert.equal(isPointInPoliceSightCone(0, 0, Math.PI / 2, -1, 0), false); // behind
 });
 

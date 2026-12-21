@@ -127,6 +127,59 @@ export interface ConsumableItem {
   drunkSec?: number;
 }
 
+export type ValuableVisualKind =
+  | 'jewelry'
+  | 'tv'
+  | 'gold'
+  | 'watch'
+  | 'art'
+  | 'laptop'
+  | 'camera'
+  | 'console'
+  | 'radio'
+  | 'vase';
+
+export interface StolenValuableItem {
+  uid: string;
+  templateId: string;
+  name: string;
+  value: number;
+  sourceName: string;
+  wealthTier: WealthTier;
+  visualKind: ValuableVisualKind;
+}
+
+export type MarcoContractItemKind =
+  | 'usb'
+  | 'hdd'
+  | 'dossier'
+  | 'chip'
+  | 'notebook'
+  | 'blueprint';
+
+export interface MarcoSpecialContract {
+  id: string;
+  title: string;
+  description: string;
+  itemName: string;
+  itemKind: MarcoContractItemKind;
+  reward: number;
+  targetDoorId: string;
+  targetHouseName: string;
+  targetDistrictName: string;
+  targetX: number;
+  targetZ: number;
+  status: 'available' | 'accepted' | 'collected';
+  createdAt: number;
+}
+
+export interface MarcoContractState {
+  activeContract: MarcoSpecialContract | null;
+  nextAvailableAt: number;
+  completedCount: number;
+  lastHouseId?: string;
+}
+
 export interface InteractablePoint {
   id: string;
   type:
@@ -134,6 +187,7 @@ export interface InteractablePoint {
     | 'sewer_exit'
     | 'organ_buyer'
     | 'weapon_dealer'
+    | 'fence_dealer'
     | 'gas_shop'
     | 'auto_shop'
     | 'van_cab'
@@ -150,7 +204,11 @@ export interface InteractablePoint {
     | 'car_hijack'
     | 'building_enter'
     | 'building_exit'
-    | 'building_loot';
+    | 'building_loot'
+    | 'house_fridge'
+    | 'house_shelf_cash'
+    | 'house_valuable'
+    | 'house_contract_item';
   title: string;
   subtitle: string;
   district: DistrictId;
@@ -413,7 +471,9 @@ export interface HudSnapshot {
       | 'carjack'
       | 'door'
       | 'door_locked'
-      | 'door_crowbar';
+      | 'door_crowbar'
+      | 'fence'
+      | 'loot';
   } | null;
   isCrouching: boolean;
   isSprinting: boolean;
@@ -442,6 +502,9 @@ export interface HudSnapshot {
   playerMaxHealth?: number;
   damageFlash?: number;
   drunkLevel?: number;
+  valuableCount?: number;
+  valuableMax?: number;
+  crowbarUsesLeft?: number;
   endScreen?: EndScreenState | null;
 }
 
@@ -449,12 +512,15 @@ export interface SavedProgress {
   cash: number;
   discoveredDistricts: DistrictId[];
   organs: OrganItem[];
+  valuables?: StolenValuableItem[];
   consumables: Record<string, number>;
   ownedWeapons: string[];
   equippedWeapon: string | null;
   pistolSuppressed: boolean;
   ownedUpgrades: string[];
   vanSpikesEquipped: boolean;
+  crowbarUsesLeft?: number;
+  marcoContract?: MarcoContractState;
   // Extended save fields
   business?: BusinessState;
   customization?: CharacterCustomization;

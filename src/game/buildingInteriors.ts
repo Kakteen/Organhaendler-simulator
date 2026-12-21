@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AABB } from '../types/game';
+import { AABB, ValuableVisualKind } from '../types/game';
 import { BuildingInteriorTemplate } from './buildingDoors';
 import {
   BUILDING_INTERIOR_Y,
@@ -13,6 +13,16 @@ import {
   isMultiStoryTemplate,
   STAIR_CORRIDOR,
 } from './buildingInteriorLayout';
+import {
+  HOME_FRIDGE_INTERACT_POS,
+  HOME_SHELF_CASH_INTERACT_POS,
+  HOME_VALUABLE_SLOTS,
+} from './houseLoot';
+import {
+  getContractHidingSpot,
+  HOME_CONTRACT_ITEM_POS,
+} from './marcoContracts';
+import type { MarcoContractItemKind } from '../types/game';
 
 export { BUILDING_INTERIOR_Y, BUILDING_ROOM_HALF_D, BUILDING_ROOM_HALF_W };
 
@@ -24,11 +34,19 @@ export interface BuiltBuildingInteriors {
   exitPos: { x: number; y: number; z: number };
   spawnPos: { x: number; y: number; z: number };
   lootPos: { x: number; y: number; z: number };
+  fridgePos: { x: number; y: number; z: number };
+  shelfCashPos: { x: number; y: number; z: number };
+  contractItemPos: { x: number; y: number; z: number };
   setTemplate: (
     template: BuildingInteriorTemplate,
     opts?: {
       showSleeper?: boolean;
       showLoot?: boolean;
+      showFridgeBeer?: boolean;
+      showShelfCash?: boolean;
+      valuables?: ReadonlyArray<{ slotIndex: number; visualKind: ValuableVisualKind }>;
+      contractItemKind?: MarcoContractItemKind | null;
+      contractHidingSpotId?: string | null;
       wallHex?: number;
       isNight?: boolean;
     },
@@ -504,8 +522,66 @@ export function buildBuildingInteriorSystem(
   addBox(homeGroup, 0.06, 0.28, 0.06, -5.62, 1.1, -3.5, steelMat);
   // Range hood + Stove
   addBox(homeGroup, 0.75, 0.65, 0.82, -5.35, 2.35, -2.15, steelMat);
-  // Tall Stainless Fridge
+  // Tall Stainless Fridge with Beer Bottles inside / indicator strip
   addBox(homeGroup, 0.88, 1.88, 0.88, -5.32, 0.94, -4.65, steelMat);
+  // Freezer seam & vertical handles on East face (facing kitchen)
+  addBox(homeGroup, 0.04, 0.04, 0.84, -4.87, 1.28, -4.65, darkSteelMat);
+  addBox(homeGroup, 0.06, 0.36, 0.04, -4.84, 1.54, -4.35, darkSteelMat);
+  addBox(homeGroup, 0.06, 0.56, 0.04, -4.84, 0.86, -4.35, darkSteelMat);
+  const fridgeBeerGroup = new THREE.Group();
+  const coldGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.95,
+    roughness: 0.25,
+  });
+  const beerGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x15803d,
+    emissive: 0x14532d,
+    emissiveIntensity: 0.45,
+    roughness: 0.2,
+  });
+  const beerCapMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 });
+  const fridgeGlowStrip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.9, 0.1), coldGlowMat);
+  fridgeGlowStrip.position.set(-4.86, Y + 0.96, -4.65);
+  fridgeBeerGroup.add(fridgeGlowStrip);
+  // Two visible chilled beer bottles resting right beside the fridge handle / tray
+  [-4.46, -4.28].forEach((bz) => {
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.2, 8), beerGlassMat);
+    body.position.set(-5.05, Y + 1.98, bz);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.045, 0.09, 8), beerGlassMat);
+    neck.position.set(-5.05, Y + 2.12, bz);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.02, 8), beerCapMat);
+    cap.position.set(-5.05, Y + 2.17, bz);
+    fridgeBeerGroup.add(body, neck, cap);
+  });
+  homeGroup.add(fridgeBeerGroup);
+
+  // EG Wall Shelf (Regal) with lootable Cash Stacks on middle shelf
+  addBox(homeGroup, 1.72, 1.95, 0.42, 1.25, 0.975, -4.88, darkWoodMat);
+  [0.52, 1.06, 1.56].forEach((sy) => {
+    addBox(homeGroup, 1.62, 0.05, 0.38, 1.25, sy, -4.8, woodMat);
+  });
+  // Small decorative book on top shelf
+  addBox(homeGroup, 0.24, 0.3, 0.18, 0.72, 1.73, -4.8, new THREE.MeshStandardMaterial({ color: 0x1d4ed8 }));
+  addBox(homeGroup, 0.2, 0.26, 0.18, 0.96, 1.71, -4.8, new THREE.MeshStandardMaterial({ color: 0xb91c1c }));
+  const shelfCashGroup = new THREE.Group();
+  const billMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x059669,
+    emissiveIntensity: 0.95,
+    roughness: 0.35,
+  });
+  const billBandMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.5 });
+  [-0.25, 0.25].forEach((ox) => {
+    const stack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.18), billMat);
+    stack.position.set(1.25 + ox, Y + 1.13, -4.74);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.19), billBandMat);
+    band.position.set(1.25 + ox, Y + 1.13, -4.74);
+    shelfCashGroup.add(stack, band);
+  });
+  homeGroup.add(shelfCashGroup);
+
   // Dining Table + 4 Chairs
   addBox(homeGroup, 1.55, 0.08, 1.1, -2.2, 0.76, -3.25, woodMat);
   [[-2.85, -3.7], [-1.55, -3.7], [-2.85, -2.8], [-1.55, -2.8]].forEach(([lx, lz]) => {
@@ -530,9 +606,213 @@ export function buildBuildingInteriorSystem(
   addBox(homeGroup, 0.55, 0.54, 0.52, -5.48, F2_Y + 0.27, -4.2, woodMat);
   addBox(homeGroup, 0.24, 0.28, 0.24, -5.48, F2_Y + 0.68, -4.2, lampGlowMat);
 
-  // Bedroom Dresser (loot spot!) + Mirror
+  // Bedroom Dresser (loot spot!) + Mirror + Sideboard (valuable slot 5)
   addBox(homeGroup, 1.45, 0.88, 0.62, -2.25, F2_Y + 0.44, -4.45, woodMat);
   addBox(homeGroup, 0.95, 0.85, 0.05, -2.25, F2_Y + 1.55, -4.95, steelMat);
+  addBox(homeGroup, 0.95, 0.76, 0.52, -0.35, F2_Y + 0.38, -4.55, darkWoodMat);
+
+  // Dynamic Valuable Props across the 6 HOME_VALUABLE_SLOTS
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.45,
+    metalness: 0.82,
+    roughness: 0.22,
+  });
+  const velvetRedMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.7 });
+  const tvBodyMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.4 });
+  const tvScreenMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.35,
+    roughness: 0.15,
+  });
+  const silverMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.75, roughness: 0.22 });
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+  });
+
+  const makeValuablePropMesh = (kind: ValuableVisualKind): THREE.Group => {
+    const g = new THREE.Group();
+    const glowRing = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.27, 16), ringMat);
+    glowRing.rotation.x = -Math.PI / 2;
+    glowRing.position.y = 0.015;
+    g.add(glowRing);
+
+    switch (kind) {
+      case 'tv': {
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.05, 0.2), tvBodyMat);
+        base.position.y = 0.025;
+        const neck = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.08), tvBodyMat);
+        neck.position.y = 0.12;
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.6, 0.06), tvBodyMat);
+        panel.position.y = 0.46;
+        const scr = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.51, 0.02), tvScreenMat);
+        scr.position.set(0, 0.46, 0.032);
+        g.add(base, neck, panel, scr);
+        break;
+      }
+      case 'jewelry': {
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.22), velvetRedMat);
+        box.position.y = 0.06;
+        const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), coldGlowMat);
+        gem.position.y = 0.19;
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.018, 6, 12), goldMat);
+        band.position.y = 0.14;
+        g.add(box, gem, band);
+        break;
+      }
+      case 'gold': {
+        [
+          [-0.09, 0.045, 0],
+          [0.09, 0.045, 0],
+          [0, 0.12, 0],
+        ].forEach(([bx, by, bz]) => {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.075, 0.28), goldMat);
+          bar.position.set(bx, by, bz);
+          g.add(bar);
+        });
+        break;
+      }
+      case 'watch': {
+        const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.2), velvetRedMat);
+        cushion.position.y = 0.04;
+        const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.04, 12), goldMat);
+        dial.position.y = 0.11;
+        g.add(cushion, dial);
+        break;
+      }
+      case 'art': {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.44, 0.06), goldMat);
+        frame.position.y = 0.24;
+        const canvas = new THREE.Mesh(
+          new THREE.BoxGeometry(0.46, 0.34, 0.07),
+          new THREE.MeshStandardMaterial({ color: 0x0284c7, emissive: 0x0ea5e9, emissiveIntensity: 0.2 }),
+        );
+        canvas.position.y = 0.24;
+        g.add(frame, canvas);
+        break;
+      }
+      case 'laptop': {
+        const bottom = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.03, 0.28), silverMat);
+        bottom.position.y = 0.015;
+        const lid = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.26, 0.025), silverMat);
+        lid.position.set(0, 0.14, -0.12);
+        lid.rotation.x = -0.22;
+        const scr = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.21, 0.03), tvScreenMat);
+        scr.position.set(0, 0.14, -0.115);
+        scr.rotation.x = -0.22;
+        g.add(bottom, lid, scr);
+        break;
+      }
+      case 'vase': {
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.26, 10), goldMat);
+        base.position.y = 0.13;
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.08, 0.1, 10), goldMat);
+        neck.position.y = 0.3;
+        g.add(base, neck);
+        break;
+      }
+      default: {
+        // camera / console / radio stylized prop
+        const bodyColor =
+          kind === 'camera' ? 0x1e293b : kind === 'console' ? 0xf8fafc : 0x78350f;
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(0.34, 0.16, 0.24),
+          new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.4 }),
+        );
+        body.position.y = 0.08;
+        const accent = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.08, 10), goldMat);
+        accent.rotation.x = Math.PI / 2;
+        accent.position.set(0, 0.09, 0.12);
+        g.add(body, accent);
+        break;
+      }
+    }
+    return g;
+  };
+
+  const valuableSlotGroups: THREE.Group[] = HOME_VALUABLE_SLOTS.map((slot) => {
+    const sg = new THREE.Group();
+    sg.position.set(slot.x, Y + slot.surfaceOffsetY, slot.z);
+    sg.visible = false;
+    homeGroup.add(sg);
+    return sg;
+  });
+
+  // Discreet Marco Contract Objective Prop (hidden on shelves, under the bed, or on sideboards)
+  const contractItemGroup = new THREE.Group();
+  contractItemGroup.visible = false;
+
+  const contractObjHolder = new THREE.Group();
+  contractItemGroup.add(contractObjHolder);
+
+  const makeContractItemMesh = (kind: MarcoContractItemKind): THREE.Group => {
+    const g = new THREE.Group();
+    const subtleAccent = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.22,
+      roughness: 0.45,
+      metalness: 0.4,
+    });
+    const darkMetal = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.45,
+      metalness: 0.7,
+    });
+    if (kind === 'usb') {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.045, 0.22), darkMetal);
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.025, 0.07), steelMat);
+      tip.position.z = 0.14;
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.015, 0.04), subtleAccent);
+      led.position.set(0, 0.028, -0.05);
+      g.add(body, tip, led);
+    } else if (kind === 'hdd') {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 0.26), darkMetal);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.015, 0.02), subtleAccent);
+      strip.position.set(0, 0.03, 0.09);
+      g.add(box, strip);
+    } else if (kind === 'chip') {
+      const board = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.025, 0.18),
+        new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.5 }),
+      );
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.09), subtleAccent);
+      core.position.y = 0.018;
+      g.add(board, core);
+    } else if (kind === 'blueprint') {
+      const roll = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.045, 0.045, 0.36, 10),
+        new THREE.MeshStandardMaterial({ color: 0x1e40af, roughness: 0.75 }),
+      );
+      roll.rotation.z = Math.PI / 2;
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.008, 6, 12), subtleAccent);
+      band.rotation.y = Math.PI / 2;
+      g.add(roll, band);
+    } else if (kind === 'notebook') {
+      const cover = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.045, 0.24),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 }),
+      );
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.048, 0.025), subtleAccent);
+      g.add(cover, band);
+    } else {
+      // dossier
+      const folder = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.04, 0.32),
+        new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.8 }),
+      );
+      const seal = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.015, 0.05), subtleAccent);
+      seal.position.set(0, 0.025, 0.01);
+      g.add(folder, seal);
+    }
+    return g;
+  };
+  homeGroup.add(contractItemGroup);
 
   // Sleeping resident on Upper Floor Master Bed at night
   const sleeperGroup = new THREE.Group();
@@ -565,7 +845,7 @@ export function buildBuildingInteriorSystem(
       roughness: 0.38,
     }),
   );
-  stashBills.position.set(-2.25, Y + F2_Y + 0.95, -4.45);
+  stashBills.position.set(-1.92, Y + F2_Y + 0.95, -4.45);
   lootGroup.add(stashBills);
   homeGroup.add(lootGroup);
 
@@ -780,7 +1060,17 @@ export function buildBuildingInteriorSystem(
 
   const setTemplate = (
     template: BuildingInteriorTemplate,
-    opts?: { showSleeper?: boolean; showLoot?: boolean; wallHex?: number; isNight?: boolean },
+    opts?: {
+      showSleeper?: boolean;
+      showLoot?: boolean;
+      showFridgeBeer?: boolean;
+      showShelfCash?: boolean;
+      valuables?: ReadonlyArray<{ slotIndex: number; visualKind: ValuableVisualKind }>;
+      contractItemKind?: MarcoContractItemKind | null;
+      contractHidingSpotId?: string | null;
+      wallHex?: number;
+      isNight?: boolean;
+    },
   ) => {
     currentTemplate = template;
     (Object.keys(templateGroups) as BuildingInteriorTemplate[]).forEach((k) => {
@@ -795,6 +1085,32 @@ export function buildBuildingInteriorSystem(
     if (template === 'home') {
       sleeperGroup.visible = Boolean(opts?.showSleeper);
       lootGroup.visible = Boolean(opts?.showLoot);
+      fridgeBeerGroup.visible = Boolean(opts?.showFridgeBeer);
+      shelfCashGroup.visible = Boolean(opts?.showShelfCash);
+      valuableSlotGroups.forEach((sg) => {
+        sg.visible = false;
+        while (sg.children.length > 0) sg.remove(sg.children[0]);
+      });
+      if (opts?.valuables) {
+        for (const v of opts.valuables) {
+          const sg = valuableSlotGroups[v.slotIndex];
+          if (sg) {
+            sg.add(makeValuablePropMesh(v.visualKind));
+            sg.visible = true;
+          }
+        }
+      }
+      while (contractObjHolder.children.length > 0) {
+        contractObjHolder.remove(contractObjHolder.children[0]);
+      }
+      if (opts?.contractItemKind) {
+        const spot = getContractHidingSpot(opts.contractHidingSpotId ?? 'default');
+        contractItemGroup.position.set(spot.propX, Y + spot.propOffsetY, spot.propZ);
+        contractObjHolder.add(makeContractItemMesh(opts.contractItemKind));
+        contractItemGroup.visible = true;
+      } else {
+        contractItemGroup.visible = false;
+      }
     }
   };
 
@@ -807,6 +1123,9 @@ export function buildBuildingInteriorSystem(
     exitPos: { x: 0, y: Y, z: BUILDING_ROOM_HALF_D - 0.75 },
     spawnPos: { x: 0, y: Y, z: BUILDING_ROOM_HALF_D - 1.55 },
     lootPos: { x: -2.25, y: Y + F2_Y, z: -4.45 },
+    fridgePos: { ...HOME_FRIDGE_INTERACT_POS },
+    shelfCashPos: { ...HOME_SHELF_CASH_INTERACT_POS },
+    contractItemPos: { ...HOME_CONTRACT_ITEM_POS },
     setTemplate,
   };
 }

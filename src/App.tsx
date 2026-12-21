@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EndScreenOverlay } from './components/EndScreenOverlay';
 import { GameCanvas } from './components/GameCanvas';
 import { HudOverlay } from './components/HudOverlay';
@@ -16,6 +16,26 @@ import {
   getConsumableForHotbarCode,
   getTotalConsumableCount,
 } from './game/consumables';
+import {
+  MAX_STOLEN_VALUABLES,
+  sellAllStolenValuables,
+  sellStolenValuable,
+} from './game/houseLoot';
+import {
+  buildOakbridgeBuildingDoors,
+  CROWBAR_ITEM_ID,
+  CROWBAR_MAX_USES,
+  getCrowbarUsesLeft,
+} from './game/buildingDoors';
+import {
+  acceptMarcoContract,
+  createInitialMarcoContractState,
+  deliverMarcoContract,
+  ensureMarcoContractReady,
+  getMarcoContractCooldownRemainingMs,
+  getMarcoContractWaypoint,
+  sanitizeMarcoContractState,
+} from './game/marcoContracts';
 import {
   applyAutoShopSpikeAction,
   DEFAULT_KEY_BINDINGS,
@@ -44,16 +64,21 @@ import {
 const SAVE_KEY = 'oakbridge_save_v4';
 const SETTINGS_KEY = 'oakbridge_controls_v2';
 
+const OAKBRIDGE_DOORS = buildOakbridgeBuildingDoors();
+
 const DEFAULT_SAVE: SavedProgress = {
   cash: 350,
   discoveredDistricts: ['waldstueck'],
   organs: [],
+  valuables: [],
   consumables: {},
   ownedWeapons: [],
   equippedWeapon: null,
   pistolSuppressed: false,
   ownedUpgrades: [],
   vanSpikesEquipped: false,
+  crowbarUsesLeft: 0,
+  marcoContract: createInitialMarcoContractState(),
 };
 
 const DEFAULT_SETTINGS: ControlSettings = {
@@ -106,6 +131,9 @@ function loadProgress(): SavedProgress {
         ? parsed.discoveredDistricts
         : DEFAULT_SAVE.discoveredDistricts,
       organs: Array.isArray(parsed.organs) ? parsed.organs : [],
+      valuables: Array.isArray(parsed.valuables)
+        ? parsed.valuables.slice(0, MAX_STOLEN_VALUABLES)
+        : [],
       consumables,
       ownedWeapons,
       equippedWeapon,
@@ -115,6 +143,12 @@ function loadProgress(): SavedProgress {
         typeof parsed.vanSpikesEquipped === 'boolean'
           ? parsed.vanSpikesEquipped && ownedUpgrades.includes('upgrade-spikes')
           : ownedUpgrades.includes('upgrade-spikes'),
+      crowbarUsesLeft: getCrowbarUsesLeft(
+        ownedWeapons,
+        ownedUpgrades,
+        parsed.crowbarUsesLeft,
+      ),
+      marcoContract: sanitizeMarcoContractState(parsed.marcoContract),
     };
   } catch {
     return DEFAULT_SAVE;
@@ -186,6 +220,8 @@ export default function App() {
   const [waypoint, setWaypoint] = useState<MapWaypoint | null>(null);
   const [capturingKey, setCapturingKey] = useState(false);
   const [organBuyerOpen, setOrganBuyerOpen] = useState(false);
+  const [fenceDealerOpen, setFenceDealerOpen] = useState(false);
+  const [marcoNowMs, setMarcoNowMs] = useState<number>(() => Date.now());
   const [weaponDealerOpen, setWeaponDealerOpen] = useState(false);
   const [tableModalOpen, setTableModalOpen] = useState(false);
   const [hooksModalOpen, setHooksModalOpen] = useState(false);
@@ -334,6 +370,7 @@ export default function App() {
       if (e.target instanceof HTMLInputElement && e.code !== 'Escape') return;
       if (e.code === settings.keyBindings.map && !settingsOpen && !hud.inVanInterior && !hud.inBuildingInterior) {
         setOrganBuyerOpen(false);
+        setFenceDealerOpen(false);
         setWeaponDealerOpen(false);
         setTableModalOpen(false);
         setHooksModalOpen(false);
@@ -344,13 +381,14 @@ export default function App() {
         setLargeMapOpen((v) => !v);
       } else if (e.code === 'KeyH' && !settingsOpen && !largeMapOpen) {
         setHelpOpen((v) => !v);
-      } else if (e.code === 'KeyP' && !largeMapOpen && !organBuyerOpen && !weaponDealerOpen && !craftingTableOpen && !hooksModalOpen && !autoShopOpen && !gasShopState.open && !tableModalOpen) {
+      } else if (e.code === 'KeyP' && !largeMapOpen && !organBuyerOpen && !fenceDealerOpen && !weaponDealerOpen && !craftingTableOpen && !hooksModalOpen && !autoShopOpen && !gasShopState.open && !tableModalOpen) {
         setHelpOpen(false);
         setSettingsOpen((v) => !v);
       } else if (e.code === 'Escape') {
         if (largeMapOpen) setLargeMapOpen(false);
         else if (helpOpen) setHelpOpen(false);
         else if (organBuyerOpen) setOrganBuyerOpen(false);
+        else if (fenceDealerOpen) setFenceDealerOpen(false);
         else if (weaponDealerOpen) setWeaponDealerOpen(false);
         else if (craftingTableOpen) setCraftingTableOpen(false);
         else if (hooksModalOpen) setHooksModalOpen(false);
@@ -367,6 +405,7 @@ export default function App() {
         !helpOpen &&
         !largeMapOpen &&
         !organBuyerOpen &&
+        !fenceDealerOpen &&
         !weaponDealerOpen &&
         !tableModalOpen &&
         !hooksModalOpen &&
@@ -422,6 +461,7 @@ export default function App() {
     helpOpen,
     largeMapOpen,
     organBuyerOpen,
+    fenceDealerOpen,
     weaponDealerOpen,
     tableModalOpen,
     hooksModalOpen,
@@ -579,6 +619,108 @@ export default function App() {
     });
   }, [hud.vanUnderground, hud.inVehicle]);
 
+  const handleSellValuable = useCallback((uid: string) => {
+    setSavedProgress((prev) => {
+      const res = sellStolenValuable(prev.valuables ?? [], prev.cash, uid);
+      if (!res.ok) return prev;
+      soundEngine.playPickup();
+      return {
+        ...prev,
+        cash: res.cash,
+        valuables: res.valuables,
+      };
+    });
+  }, []);
+
+  const handleSellAllValuables = useCallback(() => {
+    setSavedProgress((prev) => {
+      const res = sellAllStolenValuables(prev.valuables ?? [], prev.cash);
+      if (!res.ok) return prev;
+      soundEngine.playPickup();
+      return {
+        ...prev,
+        cash: res.cash,
+        valuables: res.valuables,
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!fenceDealerOpen) return;
+    const syncContract = () => {
+      const now = Date.now();
+      setMarcoNowMs(now);
+      setSavedProgress((prev) => {
+        const cur = prev.marcoContract ?? createInitialMarcoContractState();
+        const next = ensureMarcoContractReady(cur, OAKBRIDGE_DOORS, now);
+        if (next === cur) return prev;
+        return { ...prev, marcoContract: next };
+      });
+    };
+    syncContract();
+    const timer = window.setInterval(syncContract, 1000);
+    return () => window.clearInterval(timer);
+  }, [fenceDealerOpen]);
+
+  const handleOpenFenceDealer = useCallback(() => {
+    const now = Date.now();
+    setMarcoNowMs(now);
+    setSavedProgress((prev) => {
+      const cur = prev.marcoContract ?? createInitialMarcoContractState();
+      const next = ensureMarcoContractReady(cur, OAKBRIDGE_DOORS, now);
+      if (next === cur) return prev;
+      return { ...prev, marcoContract: next };
+    });
+    setFenceDealerOpen(true);
+  }, []);
+
+  const handleAcceptMarcoContract = useCallback(() => {
+    setSavedProgress((prev) => {
+      const cur = prev.marcoContract ?? createInitialMarcoContractState();
+      const next = acceptMarcoContract(cur);
+      if (next === cur) return prev;
+      const wp = getMarcoContractWaypoint(next);
+      if (wp) setWaypoint(wp);
+      soundEngine.playPickup();
+      return { ...prev, marcoContract: next };
+    });
+  }, []);
+
+  const handleMarkMarcoContractHouse = useCallback(() => {
+    const wp = getMarcoContractWaypoint(savedProgress.marcoContract);
+    if (wp) {
+      setWaypoint(wp);
+      soundEngine.playDoorLatch();
+    }
+  }, [savedProgress.marcoContract]);
+
+  const handleDeliverMarcoContract = useCallback(() => {
+    const now = Date.now();
+    setMarcoNowMs(now);
+    setSavedProgress((prev) => {
+      const cur = prev.marcoContract ?? createInitialMarcoContractState();
+      const res = deliverMarcoContract(cur, prev.cash, now);
+      if (!res.ok) return prev;
+      setWaypoint((wp) => (wp?.id.startsWith('marco-') ? null : wp));
+      soundEngine.playCashRegister();
+      return {
+        ...prev,
+        cash: res.cash,
+        marcoContract: res.state,
+      };
+    });
+  }, []);
+
+  const effectiveWaypoint = useMemo(() => {
+    if (waypoint) return waypoint;
+    return getMarcoContractWaypoint(savedProgress.marcoContract);
+  }, [waypoint, savedProgress.marcoContract]);
+
+  const marcoCooldownMs = useMemo(() => {
+    const cur = savedProgress.marcoContract ?? createInitialMarcoContractState();
+    return getMarcoContractCooldownRemainingMs(cur, marcoNowMs);
+  }, [savedProgress.marcoContract, marcoNowMs]);
+
   const handleBuyWeapon = useCallback((item: WeaponItem) => {
     setSavedProgress((prev) => {
       if (prev.ownedWeapons.includes(item.id) || prev.cash < item.price) return prev;
@@ -596,6 +738,8 @@ export default function App() {
         cash: prev.cash - item.price,
         ownedWeapons: nextOwnedWeapons,
         ownedUpgrades: nextOwnedUpgrades,
+        crowbarUsesLeft:
+          item.id === CROWBAR_ITEM_ID ? CROWBAR_MAX_USES : prev.crowbarUsesLeft,
         equippedWeapon:
           item.isGear || item.isAttachment ? prev.equippedWeapon : item.id,
       };
@@ -786,6 +930,7 @@ export default function App() {
     settingsOpen ||
     helpOpen ||
     organBuyerOpen ||
+    fenceDealerOpen ||
     weaponDealerOpen ||
     tableModalOpen ||
     hooksModalOpen ||
@@ -816,6 +961,7 @@ export default function App() {
         consumableTrigger={consumableTrigger}
         timePresetTrigger={timePresetTrigger}
         onOpenOrganBuyer={() => setOrganBuyerOpen(true)}
+        onOpenFenceDealer={handleOpenFenceDealer}
         onOpenWeaponDealer={() => setWeaponDealerOpen(true)}
         onOpenGasShop={(_shopId, shopLabel) =>
           setGasShopState({ open: true, title: shopLabel })
@@ -850,6 +996,8 @@ export default function App() {
           hookedNpcs={hookedNpcs}
           organBuyerOpen={organBuyerOpen}
           playerOrgans={savedProgress.organs}
+          fenceDealerOpen={fenceDealerOpen}
+          playerValuables={savedProgress.valuables ?? []}
           weaponDealerOpen={weaponDealerOpen}
           ownedWeapons={savedProgress.ownedWeapons}
           equippedWeapon={savedProgress.equippedWeapon}
@@ -859,8 +1007,14 @@ export default function App() {
           autoShopOpen={autoShopOpen}
           ownedUpgrades={savedProgress.ownedUpgrades}
           vanSpikesEquipped={savedProgress.vanSpikesEquipped}
+          crowbarUsesLeft={savedProgress.crowbarUsesLeft}
           consumables={savedProgress.consumables}
-          waypoint={waypoint}
+          marcoContractState={savedProgress.marcoContract}
+          marcoCooldownMs={marcoCooldownMs}
+          onAcceptMarcoContract={handleAcceptMarcoContract}
+          onDeliverMarcoContract={handleDeliverMarcoContract}
+          onMarkMarcoContractHouse={handleMarkMarcoContractHouse}
+          waypoint={effectiveWaypoint}
           onSetWaypoint={setWaypoint}
           onOpenLargeMap={() => setLargeMapOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -882,6 +1036,9 @@ export default function App() {
           onCloseOrganBuyer={() => setOrganBuyerOpen(false)}
           onSellOrgan={handleSellOrgan}
           onSellAllOrgans={handleSellAllOrgans}
+          onCloseFenceDealer={() => setFenceDealerOpen(false)}
+          onSellValuable={handleSellValuable}
+          onSellAllValuables={handleSellAllValuables}
           onCloseWeaponDealer={() => setWeaponDealerOpen(false)}
           onBuyWeapon={handleBuyWeapon}
           onToggleEquipWeapon={handleToggleEquipWeapon}
@@ -911,7 +1068,7 @@ export default function App() {
           vanUnderground={hud.vanUnderground}
           patrols={hud.patrols}
           trafficCars={hud.trafficCars}
-          waypoint={waypoint}
+          waypoint={effectiveWaypoint}
           onSetWaypoint={setWaypoint}
           onClose={() => setLargeMapOpen(false)}
         />

@@ -239,6 +239,103 @@ export function registerPoliceCarTheft(
   };
 }
 
+export const POLICE_SIGHT_RANGE = 15;
+export const POLICE_SIGHT_HALF_ANGLE_DEG = 45;
+export const POLICE_SIGHT_FOV_COS = Math.cos((POLICE_SIGHT_HALF_ANGLE_DEG * Math.PI) / 180);
+export const POLICE_WITNESS_RANGE = POLICE_SIGHT_RANGE;
+
+/**
+ * Returns true if (targetX, targetZ) lies within the officer's 15m forward 90° vision cone
+ * (±45° left/right from the direction the officer is facing).
+ */
+export function isPointInPoliceSightCone(
+  copX: number,
+  copZ: number,
+  copYaw: number,
+  targetX: number,
+  targetZ: number,
+  maxRange: number = POLICE_SIGHT_RANGE,
+): boolean {
+  const dx = targetX - copX;
+  const dz = targetZ - copZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist > maxRange) return false;
+  if (dist < 0.001) return true;
+  const copFx = Math.sin(copYaw);
+  const copFz = Math.cos(copYaw);
+  const dot = (dx / dist) * copFx + (dz / dist) * copFz;
+  return dot >= POLICE_SIGHT_FOV_COS - 1e-9;
+}
+
+/**
+ * Registers aiming a firearm at someone (civilian or police officer) as a threat.
+ * Escalates to 1 star if currently clean, and never pushes wanted level above 1.
+ */
+export function registerWeaponThreat(
+  state: PoliceRuntimeState,
+  currentDistrict: DistrictId,
+): { wantedChanged: boolean; newLevel: number } {
+  const prevLevel = state.wantedLevel;
+  if (state.wantedLevel === 0) {
+    state.wantedLevel = 1;
+    state.wantedDistrict = currentDistrict === 'kanalisation' ? 'marktplatz' : currentDistrict;
+    state.escapeTimer = 0;
+  }
+  return {
+    wantedChanged: state.wantedLevel !== prevLevel,
+    newLevel: state.wantedLevel,
+  };
+}
+
+/**
+ * Escalates immediately to at least 2 wanted stars when a police officer sees
+ * the player attack a civilian.
+ */
+export function registerWitnessedCivilianAttack(
+  state: PoliceRuntimeState,
+  currentDistrict: DistrictId,
+): { wantedChanged: boolean; newLevel: number } {
+  const prevLevel = state.wantedLevel;
+  if (!state.wantedDistrict && currentDistrict !== 'kanalisation') {
+    state.wantedDistrict = currentDistrict;
+  } else if (!state.wantedDistrict) {
+    state.wantedDistrict = 'marktplatz';
+  }
+  if (state.wantedLevel < 2) {
+    state.wantedLevel = 2;
+    state.escapeTimer = 0;
+  }
+  return {
+    wantedChanged: state.wantedLevel !== prevLevel,
+    newLevel: state.wantedLevel,
+  };
+}
+
+/**
+ * Escalates immediately to at least 3 wanted stars when a police officer sees
+ * the player carrying a dead/knocked-out body.
+ */
+export function registerWitnessedBodyCarry(
+  state: PoliceRuntimeState,
+  currentDistrict: DistrictId,
+): { wantedChanged: boolean; newLevel: number } {
+  const prevLevel = state.wantedLevel;
+  if (!state.wantedDistrict && currentDistrict !== 'kanalisation') {
+    state.wantedDistrict = currentDistrict;
+  } else if (!state.wantedDistrict) {
+    state.wantedDistrict = 'marktplatz';
+  }
+  if (state.wantedLevel < 3) {
+    state.wantedLevel = 3;
+    state.escapeTimer = WALDSTUECK_ESCAPE_SEC;
+    state.inEscapeZone = currentDistrict === 'waldstueck';
+  }
+  return {
+    wantedChanged: state.wantedLevel !== prevLevel,
+    newLevel: state.wantedLevel,
+  };
+}
+
 /** Resets active arrest progress when the arresting officer is interrupted/hit. */
 export function cancelPoliceArrest(state: PoliceRuntimeState): void {
   state.arrestProgress = 0;

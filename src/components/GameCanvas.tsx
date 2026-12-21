@@ -93,6 +93,9 @@ import {
 } from '../game/npcRoutine';
 import {
   BuildingDoorDef,
+  consumeCrowbarUse,
+  CROWBAR_MAX_USES,
+  getCrowbarUsesLeft,
   isCrowbarOwned,
   isNighttimeForRespawn,
   resolveBuildingDoorAction,
@@ -110,6 +113,19 @@ import {
   WEALTH_TIER_LABELS,
   WEAPON_SHOP_ITEMS,
 } from '../game/worldData';
+import {
+  addStolenValuable,
+  FRIDGE_BEER_COUNT,
+  generateHouseValuables,
+  getHouseShelfCashAmount,
+  getHouseWealthTier,
+  MAX_STOLEN_VALUABLES,
+} from '../game/houseLoot';
+import {
+  collectMarcoContractItem,
+  createInitialMarcoContractState,
+  getContractHidingSpot,
+} from '../game/marcoContracts';
 import { soundEngine } from '../game/audio';
 import {
   createInitialClockState,
@@ -140,17 +156,23 @@ import {
   getDesiredExtraPoliceCount,
   HOSPITAL_RESPAWN,
   isInsideWaldstueckSafeZone,
+  isPointInPoliceSightCone,
   PLAYER_MAX_HEALTH,
   POLICE_BODY_DESPAWN_SEC,
   POLICE_CAR_SPAWN_POINTS,
   POLICE_SHOOT_COOLDOWN_SEC,
   POLICE_SHOT_DAMAGE_BODY,
   POLICE_SHOT_DAMAGE_HEAD,
+  POLICE_SIGHT_RANGE,
   POLICE_STATION_REINFORCE_SPAWNS,
   POLICE_STATION_RESPAWN,
+  POLICE_WITNESS_RANGE,
   registerPoliceAttack,
   registerPoliceCarTheft,
   registerPoliceKill,
+  registerWeaponThreat,
+  registerWitnessedBodyCarry,
+  registerWitnessedCivilianAttack,
   consumePoliceShotHit,
   stepPoliceEscape,
   toPoliceAlertSnapshot,
@@ -184,6 +206,7 @@ interface GameCanvasProps {
   customization?: CharacterCustomization;
   business?: BusinessState;
   onOpenOrganBuyer: () => void;
+  onOpenFenceDealer: () => void;
   onOpenWeaponDealer: () => void;
   onOpenGasShop: (shopId: string, shopLabel: string) => void;
   onOpenAutoShop: () => void;
@@ -248,6 +271,7 @@ export function GameCanvas({
   customization,
   business,
   onOpenOrganBuyer,
+  onOpenFenceDealer,
   onOpenWeaponDealer,
   onOpenGasShop,
   onOpenAutoShop,
@@ -319,6 +343,8 @@ export function GameCanvas({
 
   const onOpenOrganBuyerRef = useRef(onOpenOrganBuyer);
   onOpenOrganBuyerRef.current = onOpenOrganBuyer;
+  const onOpenFenceDealerRef = useRef(onOpenFenceDealer);
+  onOpenFenceDealerRef.current = onOpenFenceDealer;
   const onOpenWeaponDealerRef = useRef(onOpenWeaponDealer);
   onOpenWeaponDealerRef.current = onOpenWeaponDealer;
   const onOpenGasShopRef = useRef(onOpenGasShop);
@@ -700,9 +726,47 @@ export function GameCanvas({
     let activeBuilding: BuildingDoorDef | null = null;
     const unlockedHomes = new Set<string>();
     const lootedHomes = new Set<string>();
+    const lootedFridges = new Set<string>();
+    const lootedShelfCash = new Set<string>();
+    const lootedValuableIds = new Set<string>(
+      (progressRef.current.valuables ?? []).map((v) => v.uid),
+    );
+    const getRemainingHouseValuables = (door: BuildingDoorDef) => {
+      if (door.isPublic || door.template !== 'home') return [];
+      const tier = getHouseWealthTier(door.district);
+      return generateHouseValuables(door.id, door.name, tier, door.houseIndex ?? 0).filter(
+        (spawn) => !lootedValuableIds.has(spawn.uid),
+      );
+    };
+    const refreshHomeInterior = (door: BuildingDoorDef) => {
+      const nightNow = isNighttimeForRespawn(worldClock.timeMinutes);
+      const isHome = !door.isPublic && door.template === 'home';
+      const remainingValuables = isHome ? getRemainingHouseValuables(door) : [];
+      const activeMarco = progressRef.current.marcoContract?.activeContract;
+      const showContractItem =
+        isHome &&
+        activeMarco?.status === 'accepted' &&
+        activeMarco.targetDoorId === door.id;
+      world.buildingInteriors.setTemplate(door.template, {
+        showSleeper: !door.isPublic && nightNow,
+        showLoot: !door.isPublic && !lootedHomes.has(door.id),
+        showFridgeBeer: isHome && !lootedFridges.has(door.id),
+        showShelfCash: isHome && !lootedShelfCash.has(door.id),
+        valuables: remainingValuables.map((v) => ({
+          slotIndex: v.slotIndex,
+          visualKind: v.item.visualKind,
+        })),
+        contractItemKind: showContractItem ? activeMarco.itemKind : null,
+        contractHidingSpotId: showContractItem ? activeMarco.id : null,
+        wallHex: door.wallHex,
+        isNight: nightNow,
+      });
+    };
     let carriedPed: WorldPedestrian | null = null;
     let punchAnimTimer = 0;
     let punchCooldown = 0;
+    let lastAimedAttackPedId: string | null = null;
+    let aimAttackCooldown = 0;
     let tracerTimer = 0;
     let fireEffectTimer = 0;
     let fireEffectSuppressed = false;
@@ -1804,6 +1868,20 @@ export function GameCanvas({
         );
         return !hit || hit.distance >= dist - 0.65;
       };
+      const isOfficerWitnessingPlayer = (): boolean => {
+        if (isUnderground || inVanInterior || inBuildingInterior || endScreenActive) return false;
+        if (isInsideWaldstueckSafeZone(playerX, playerZ)) return false;
+        for (const cop of world.patrols) {
+          if (cop.despawned || cop.state !== 'walking') continue;
+          if (!isPointInPoliceSightCone(cop.x, cop.z, cop.yaw, playerX, playerZ, POLICE_SIGHT_RANGE)) {
+            continue;
+          }
+          if (hasLineOfSightToPlayer(cop.x, cop.y + 1.5, cop.z, POLICE_SIGHT_RANGE)) {
+            return true;
+          }
+        }
+        return false;
+      };
 
       // Handle Respawn from Arrested / Dead screen
       if (pendingRespawnRef.current) {
@@ -2904,9 +2982,59 @@ export function GameCanvas({
               }
             }
 
+            if (aimAttackCooldown > 0) aimAttackCooldown -= dt;
+            const aimedHit = findAimedPed(aimRange);
             if (!aimTargetInSight) {
-              aimTargetInSight = Boolean(findAimedPed(aimRange));
+              aimTargetInSight = Boolean(aimedHit);
             }
+            // Aiming pistol/revolver at someone counts as a threat (max 1 star)
+            if (
+              !isUnderground &&
+              !inVehicle &&
+              !inVanInterior &&
+              !inBuildingInterior &&
+              !carriedPed &&
+              (equippedWeapon === 'weapon-pistol' || equippedWeapon === 'weapon-revolver')
+            ) {
+              if (!aimedHit) {
+                lastAimedAttackPedId = null;
+              } else if (
+                aimedHit.ped.id !== lastAimedAttackPedId &&
+                aimAttackCooldown <= 0
+              ) {
+                lastAimedAttackPedId = aimedHit.ped.id;
+                aimAttackCooldown = 1.2;
+                const curDist = getDistrictAt(playerX, playerZ, isUnderground);
+                if (isPatrolNpc(aimedHit.ped)) {
+                  const tRes = registerWeaponThreat(policeState, curDist.id);
+                  lastPlayerSeenX = playerX;
+                  lastPlayerSeenZ = playerZ;
+                  hasSeenPlayer = true;
+                  if (tRes.wantedChanged) {
+                    showToast(
+                      'GESUCHT: 1 Stern! Zielen auf einen Polizisten gilt als Drohung!',
+                    );
+                  }
+                  clockHudDirty = true;
+                } else if (isOfficerWitnessingPlayer()) {
+                  const tRes = registerWeaponThreat(policeState, curDist.id);
+                  lastPlayerSeenX = playerX;
+                  lastPlayerSeenZ = playerZ;
+                  hasSeenPlayer = true;
+                  if (tRes.wantedChanged) {
+                    showToast(
+                      'GESUCHT: 1 Stern! Ein Polizist hat gesehen, wie du einen Zivilisten bedrohst!',
+                    );
+                  }
+                  clockHudDirty = true;
+                }
+              }
+            } else {
+              lastAimedAttackPedId = null;
+            }
+          } else {
+            lastAimedAttackPedId = null;
+            if (aimAttackCooldown > 0) aimAttackCooldown -= dt;
           }
 
           // Handle Punch / Weapon Attack on Surface
@@ -3222,6 +3350,18 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                         : wRes.newLevel === 2
                           ? `FAHNDUNG: 2 Sterne! Polizei sucht aktiv nach dir!`
                           : `GESUCHT: 1 Stern! Du hast einen Polizisten angegriffen!`,
+                    );
+                  }
+                  clockHudDirty = true;
+                } else if (isOfficerWitnessingPlayer()) {
+                  const curDist = getDistrictAt(playerX, playerZ, isUnderground);
+                  const wRes = registerWitnessedCivilianAttack(policeState, curDist.id);
+                  lastPlayerSeenX = playerX;
+                  lastPlayerSeenZ = playerZ;
+                  hasSeenPlayer = true;
+                  if (wRes.wantedChanged) {
+                    showToast(
+                      `FAHNDUNG: ${wRes.newLevel} Sterne! Ein Polizist hat deinen Angriff auf einen Zivilisten gesehen!`,
                     );
                   }
                   clockHudDirty = true;
@@ -3765,22 +3905,24 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               !endScreenActive &&
               !playerInSafeForest;
             let seesPlayer = false;
-            if (canDetectTarget && policeState.wantedLevel > 0) {
-              const sightRange = policeState.wantedLevel === 1 ? 26 : 42;
-              if (distToPlayer < sightRange) {
-                const copFx = Math.sin(p.yaw);
-                const copFz = Math.cos(p.yaw);
-                const toPx = (playerX - p.x) / Math.max(0.01, distToPlayer);
-                const toPz = (playerZ - p.z) / Math.max(0.01, distToPlayer);
-                const inFov =
-                  policeState.wantedLevel >= 2 ||
-                  distToPlayer < 12 ||
-                  copFx * toPx + copFz * toPz > 0.25;
-                if (inFov && hasLineOfSightToPlayer(p.x, p.y + 1.5, p.z, sightRange)) {
-                  seesPlayer = true;
-                  lastPlayerSeenX = playerX;
-                  lastPlayerSeenZ = playerZ;
-                  hasSeenPlayer = true;
+            if (canDetectTarget && (policeState.wantedLevel > 0 || carriedPed)) {
+              if (
+                isPointInPoliceSightCone(p.x, p.z, p.yaw, playerX, playerZ, POLICE_SIGHT_RANGE) &&
+                hasLineOfSightToPlayer(p.x, p.y + 1.5, p.z, POLICE_SIGHT_RANGE)
+              ) {
+                seesPlayer = true;
+                lastPlayerSeenX = playerX;
+                lastPlayerSeenZ = playerZ;
+                hasSeenPlayer = true;
+                if (carriedPed && distToPlayer <= POLICE_WITNESS_RANGE) {
+                  const curDist = getDistrictAt(playerX, playerZ, isUnderground);
+                  const bRes = registerWitnessedBodyCarry(policeState, curDist.id);
+                  if (bRes.wantedChanged) {
+                    showToast(
+                      `FAHNDUNG: ${bRes.newLevel} Sterne! Ein Polizist hat gesehen, wie du einen Körper trägst!`,
+                    );
+                    clockHudDirty = true;
+                  }
                 }
               }
             }
@@ -4834,42 +4976,153 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             closest = vanInteriorCandidates[0].point;
           }
         } else if (inBuildingInterior) {
+          const interiorCandidates: Array<{ dist: number; point: InteractablePoint }> = [];
           const exitP = world.buildingInteriors.exitPos;
           const lootP = world.buildingInteriors.lootPos;
           const dExit = Math.hypot(playerX - exitP.x, playerZ - exitP.z);
-          const dLoot = Math.hypot(playerX - lootP.x, playerZ - lootP.z);
-          const nearExitY = Math.abs(playerY - exitP.y) < 1.8;
-          const nearLootY = Math.abs(playerY - lootP.y) < 1.8;
+          if (Math.abs(playerY - exitP.y) < 1.8 && dExit <= 1.95) {
+            interiorCandidates.push({
+              dist: dExit,
+              point: {
+                id: 'building-exit',
+                type: 'building_exit',
+                title: `${activeBuilding?.name ?? 'Gebäude'} verlassen`,
+                subtitle: 'Zurück nach draußen auf die Straße',
+                district: currentDistrict.id,
+                x: exitP.x,
+                y: exitP.y,
+                z: exitP.z,
+                radius: 1.95,
+              },
+            });
+          }
           if (
             activeBuilding &&
             !activeBuilding.isPublic &&
-            !lootedHomes.has(activeBuilding.id) &&
-            nearLootY &&
-            dLoot <= 2.05
+            !lootedHomes.has(activeBuilding.id)
           ) {
-            closest = {
-              id: `loot-${activeBuilding.id}`,
-              type: 'building_loot',
-              title: `Bargeld einstecken (+$${activeBuilding.lootCash ?? 90})`,
-              subtitle: `Verstecktes Geld in ${activeBuilding.name}`,
-              district: currentDistrict.id,
-              x: lootP.x,
-              y: lootP.y,
-              z: lootP.z,
-              radius: 2.05,
-            };
-          } else if (nearExitY && dExit <= 1.95) {
-            closest = {
-              id: 'building-exit',
-              type: 'building_exit',
-              title: `${activeBuilding?.name ?? 'Gebäude'} verlassen`,
-              subtitle: 'Zurück nach draußen auf die Straße',
-              district: currentDistrict.id,
-              x: exitP.x,
-              y: exitP.y,
-              z: exitP.z,
-              radius: 1.95,
-            };
+            const dLoot = Math.hypot(playerX - lootP.x, playerZ - lootP.z);
+            if (Math.abs(playerY - lootP.y) < 1.8 && dLoot <= 2.05) {
+              interiorCandidates.push({
+                dist: dLoot,
+                point: {
+                  id: `loot-${activeBuilding.id}`,
+                  type: 'building_loot',
+                  title: `Bargeld einstecken (+$${activeBuilding.lootCash ?? 90})`,
+                  subtitle: `Verstecktes Geld in ${activeBuilding.name}`,
+                  district: currentDistrict.id,
+                  x: lootP.x,
+                  y: lootP.y,
+                  z: lootP.z,
+                  radius: 2.05,
+                },
+              });
+            }
+          }
+          if (activeBuilding && !activeBuilding.isPublic && activeBuilding.template === 'home') {
+            const fridgeP = world.buildingInteriors.fridgePos;
+            if (!lootedFridges.has(activeBuilding.id) && Math.abs(playerY - fridgeP.y) < 1.8) {
+              const dFridge = Math.hypot(playerX - fridgeP.x, playerZ - fridgeP.z);
+              if (dFridge <= 1.95) {
+                interiorCandidates.push({
+                  dist: dFridge,
+                  point: {
+                    id: `fridge-${activeBuilding.id}`,
+                    type: 'house_fridge',
+                    title: `Kühlschrank öffnen (+${FRIDGE_BEER_COUNT} Bier)`,
+                    subtitle: 'Gekühltes Bier mitnehmen (+40 HP pro Flasche)',
+                    district: currentDistrict.id,
+                    x: fridgeP.x,
+                    y: fridgeP.y,
+                    z: fridgeP.z,
+                    radius: 1.95,
+                  },
+                });
+              }
+            }
+            const shelfP = world.buildingInteriors.shelfCashPos;
+            if (!lootedShelfCash.has(activeBuilding.id) && Math.abs(playerY - shelfP.y) < 1.8) {
+              const dShelf = Math.hypot(playerX - shelfP.x, playerZ - shelfP.z);
+              if (dShelf <= 1.95) {
+                const shelfCash = getHouseShelfCashAmount(
+                  getHouseWealthTier(activeBuilding.district),
+                  activeBuilding.houseIndex ?? 0,
+                );
+                interiorCandidates.push({
+                  dist: dShelf,
+                  point: {
+                    id: `shelf-cash-${activeBuilding.id}`,
+                    type: 'house_shelf_cash',
+                    title: `Geld vom Regal nehmen (+$${shelfCash})`,
+                    subtitle: `Scheine in ${activeBuilding.name}`,
+                    district: currentDistrict.id,
+                    x: shelfP.x,
+                    y: shelfP.y,
+                    z: shelfP.z,
+                    radius: 1.95,
+                  },
+                });
+              }
+            }
+            const carriedValCount = (progressRef.current.valuables ?? []).length;
+            const remainingVals = getRemainingHouseValuables(activeBuilding);
+            for (const spawn of remainingVals) {
+              if (Math.abs(playerY - spawn.y) >= 1.8) continue;
+              const dVal = Math.hypot(playerX - spawn.x, playerZ - spawn.z);
+              if (dVal <= 1.85) {
+                interiorCandidates.push({
+                  dist: dVal,
+                  point: {
+                    id: spawn.uid,
+                    type: 'house_valuable',
+                    title: `${spawn.item.name} mitnehmen ($${spawn.item.value})`,
+                    subtitle:
+                      carriedValCount >= MAX_STOLEN_VALUABLES
+                        ? `Inventar voll (${carriedValCount}/${MAX_STOLEN_VALUABLES}) — bei Marco verkaufen`
+                        : `${spawn.slotLabel} · Beute ${carriedValCount}/${MAX_STOLEN_VALUABLES}`,
+                    district: currentDistrict.id,
+                    x: spawn.x,
+                    y: spawn.y,
+                    z: spawn.z,
+                    radius: 1.85,
+                  },
+                });
+              }
+            }
+            const activeMarco = progressRef.current.marcoContract?.activeContract;
+            if (
+              activeMarco &&
+              activeMarco.status === 'accepted' &&
+              activeMarco.targetDoorId === activeBuilding.id
+            ) {
+              const spot = getContractHidingSpot(activeMarco.id);
+              if (Math.abs(playerY - spot.interactY) < 1.8) {
+                const dContract = Math.hypot(
+                  playerX - spot.interactX,
+                  playerZ - spot.interactZ,
+                );
+                if (dContract <= 1.75) {
+                  interiorCandidates.push({
+                    dist: dContract,
+                    point: {
+                      id: activeMarco.id,
+                      type: 'house_contract_item',
+                      title: `${activeMarco.itemName} einstecken`,
+                      subtitle: `Marco-Auftrag · ${spot.label} (+$${activeMarco.reward})`,
+                      district: currentDistrict.id,
+                      x: spot.interactX,
+                      y: spot.interactY,
+                      z: spot.interactZ,
+                      radius: 1.75,
+                    },
+                  });
+                }
+              }
+            }
+          }
+          interiorCandidates.sort((a, b) => a.dist - b.dist);
+          if (interiorCandidates.length > 0) {
+            closest = interiorCandidates[0].point;
           }
         } else if (inVehicle) {
           if (!activeCar && !vanUnderground && Math.hypot(van.x - 99, van.z - 54) < 9.5) {
@@ -5063,12 +5316,12 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
 
           // Enterable public buildings (free) & private homes (crowbar required)
           if (!isUnderground && !carriedPed) {
-            const hasCrowbar =
-              forceCrowbarUrl ||
-              isCrowbarOwned(
-                progressRef.current.ownedWeapons,
-                progressRef.current.ownedUpgrades,
-              );
+            const crowbarUses = getCrowbarUsesLeft(
+              progressRef.current.ownedWeapons,
+              progressRef.current.ownedUpgrades,
+              progressRef.current.crowbarUsesLeft,
+            );
+            const hasCrowbar = forceCrowbarUrl || crowbarUses > 0;
             for (const door of world.buildingDoors) {
               const d = Math.hypot(playerX - door.doorX, playerZ - door.doorZ);
               if (d <= 2.65 && d < closestDist) {
@@ -5089,7 +5342,9 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                       ? 'Öffentliches Gebäude · Frei zugänglich'
                       : 'Aufgebrochenes Privathaus betreten'
                     : action === 'break_in'
-                      ? 'Mit dem Brecheisen einbrechen & durchsuchen'
+                      ? forceCrowbarUrl
+                        ? 'Mit dem Brecheisen einbrechen & durchsuchen'
+                        : `Brecheisen nutzen (${crowbarUses}/${CROWBAR_MAX_USES} Nutzungen übrig)`
                       : 'Brecheisen ($300) bei Viktor im Schwarzmarkt kaufen';
                 closest = {
                   id: door.id,
@@ -5353,6 +5608,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               showToast(`Zurück an der Oberfläche (${closest.title.replace('Ausgang: ', '')})`);
             } else if (closest.type === 'organ_buyer') {
               onOpenOrganBuyerRef.current();
+            } else if (closest.type === 'fence_dealer') {
+              onOpenFenceDealerRef.current();
             } else if (closest.type === 'weapon_dealer') {
               onOpenWeaponDealerRef.current();
             } else if (closest.type === 'gas_shop' || closest.type === 'auto_shop') {
@@ -5382,6 +5639,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                   isCrowbarOwned(
                     progressRef.current.ownedWeapons,
                     progressRef.current.ownedUpgrades,
+                    progressRef.current.crowbarUsesLeft,
                   );
                 const action = resolveBuildingDoorAction(
                   door,
@@ -5395,18 +5653,37 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 } else {
                   if (action === 'break_in') {
                     unlockedHomes.add(door.id);
-                    showToast(`${door.name} mit dem Brecheisen aufgebrochen!`);
+                    if (!forceCrowbarUrl) {
+                      const useRes = consumeCrowbarUse({
+                        ownedWeapons: progressRef.current.ownedWeapons,
+                        ownedUpgrades: progressRef.current.ownedUpgrades,
+                        crowbarUsesLeft: progressRef.current.crowbarUsesLeft,
+                      });
+                      const updated: SavedProgress = {
+                        ...progressRef.current,
+                        ownedWeapons: useRes.ownedWeapons,
+                        ownedUpgrades: useRes.ownedUpgrades,
+                        crowbarUsesLeft: useRes.usesLeft,
+                      };
+                      progressRef.current = updated;
+                      onProgressRef.current(updated);
+                      if (useRes.broken) {
+                        showToast(
+                          `${door.name} aufgebrochen — dein Brecheisen ist nach 2 Einsätzen zerbrochen!`,
+                        );
+                      } else {
+                        showToast(
+                          `${door.name} aufgebrochen! (Brecheisen: ${useRes.usesLeft}/${CROWBAR_MAX_USES} übrig)`,
+                        );
+                      }
+                    } else {
+                      showToast(`${door.name} mit dem Brecheisen aufgebrochen!`);
+                    }
                   } else {
                     showToast(`${door.name} betreten`);
                   }
                   activeBuilding = door;
-                  const nightNow = isNighttimeForRespawn(worldClock.timeMinutes);
-                  world.buildingInteriors.setTemplate(door.template, {
-                    showSleeper: !door.isPublic && nightNow,
-                    showLoot: !door.isPublic && !lootedHomes.has(door.id),
-                    wallHex: door.wallHex,
-                    isNight: nightNow,
-                  });
+                  refreshHomeInterior(door);
                   setEnvironmentLayer('building_interior');
                   const sp = world.buildingInteriors.spawnPos;
                   playerX = sp.x;
@@ -5429,15 +5706,88 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 };
                 progressRef.current = updated;
                 onProgressRef.current(updated);
-                const nightNow = isNighttimeForRespawn(worldClock.timeMinutes);
-                world.buildingInteriors.setTemplate(activeBuilding.template, {
-                  showSleeper: !activeBuilding.isPublic && nightNow,
-                  showLoot: false,
-                  wallHex: activeBuilding.wallHex,
-                  isNight: nightNow,
-                });
+                refreshHomeInterior(activeBuilding);
                 soundEngine.playPickup();
                 showToast(`+$${amount} aus ${activeBuilding.name} gestohlen!`);
+              }
+            } else if (closest.type === 'house_fridge') {
+              if (activeBuilding && !lootedFridges.has(activeBuilding.id)) {
+                lootedFridges.add(activeBuilding.id);
+                const prevBeer = progressRef.current.consumables['item-beer'] ?? 0;
+                const updated: SavedProgress = {
+                  ...progressRef.current,
+                  consumables: {
+                    ...progressRef.current.consumables,
+                    'item-beer': prevBeer + FRIDGE_BEER_COUNT,
+                  },
+                };
+                progressRef.current = updated;
+                onProgressRef.current(updated);
+                refreshHomeInterior(activeBuilding);
+                soundEngine.playPickup();
+                showToast(`+${FRIDGE_BEER_COUNT} Bier aus dem Kühlschrank genommen!`);
+              }
+            } else if (closest.type === 'house_shelf_cash') {
+              if (activeBuilding && !lootedShelfCash.has(activeBuilding.id)) {
+                const amount = getHouseShelfCashAmount(
+                  getHouseWealthTier(activeBuilding.district),
+                  activeBuilding.houseIndex ?? 0,
+                );
+                lootedShelfCash.add(activeBuilding.id);
+                const updated: SavedProgress = {
+                  ...progressRef.current,
+                  cash: progressRef.current.cash + amount,
+                };
+                progressRef.current = updated;
+                onProgressRef.current(updated);
+                refreshHomeInterior(activeBuilding);
+                soundEngine.playPickup();
+                showToast(`+$${amount} vom Regal genommen!`);
+              }
+            } else if (closest.type === 'house_valuable') {
+              if (activeBuilding) {
+                const remainingVals = getRemainingHouseValuables(activeBuilding);
+                const spawn = remainingVals.find((v) => v.uid === closest!.id);
+                if (spawn) {
+                  const res = addStolenValuable(progressRef.current.valuables ?? [], spawn.item);
+                  if (!res.ok) {
+                    showToast(
+                      `Inventar voll (${MAX_STOLEN_VALUABLES}/${MAX_STOLEN_VALUABLES}) — verkaufe Sachen bei Marco im Schwarzmarkt!`,
+                    );
+                  } else {
+                    lootedValuableIds.add(spawn.uid);
+                    const updated: SavedProgress = {
+                      ...progressRef.current,
+                      valuables: res.valuables,
+                    };
+                    progressRef.current = updated;
+                    onProgressRef.current(updated);
+                    refreshHomeInterior(activeBuilding);
+                    soundEngine.playPickup();
+                    showToast(
+                      `${spawn.item.name} eingesteckt ($${spawn.item.value}) · Beute ${res.valuables.length}/${MAX_STOLEN_VALUABLES}`,
+                    );
+                  }
+                }
+              }
+            } else if (closest.type === 'house_contract_item') {
+              if (activeBuilding) {
+                const curContractState =
+                  progressRef.current.marcoContract ?? createInitialMarcoContractState();
+                const res = collectMarcoContractItem(curContractState, activeBuilding.id);
+                if (res.ok) {
+                  const updated: SavedProgress = {
+                    ...progressRef.current,
+                    marcoContract: res.state,
+                  };
+                  progressRef.current = updated;
+                  onProgressRef.current(updated);
+                  refreshHomeInterior(activeBuilding);
+                  soundEngine.playPickup();
+                  showToast(
+                    `${res.itemName} gesichert! Bring es jetzt zurück zu Marco im Schwarzmarkt.`,
+                  );
+                }
               }
             } else if (closest.type === 'building_exit') {
               const exitBuilding = activeBuilding;
@@ -5588,6 +5938,13 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             vanZ: van.z,
             cash: progressRef.current.cash,
             organCount: progressRef.current.organs.length,
+            valuableCount: (progressRef.current.valuables ?? []).length,
+            valuableMax: MAX_STOLEN_VALUABLES,
+            crowbarUsesLeft: getCrowbarUsesLeft(
+              progressRef.current.ownedWeapons,
+              progressRef.current.ownedUpgrades,
+              progressRef.current.crowbarUsesLeft,
+            ),
             consumableCount: getTotalConsumableCount(progressRef.current.consumables),
             activeBuffLabel:
               drunkTimer > 0
@@ -5659,6 +6016,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                                                 isCrowbarOwned(
                                                   progressRef.current.ownedWeapons,
                                                   progressRef.current.ownedUpgrades,
+                                                  progressRef.current.crowbarUsesLeft,
                                                 ),
                                               unlockedHomes.has(d.id),
                                             );
@@ -5670,12 +6028,19 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                                           })()
                                         : closest.type === 'building_exit'
                                           ? 'door'
-                                          : closest.type === 'building_loot'
-                                            ? 'shop'
-                                            : closest.type === 'organ_buyer' ||
-                                                closest.type === 'weapon_dealer'
-                                              ? 'vendor'
-                                              : 'sewer',
+                                          : closest.type === 'house_contract_item'
+                                            ? 'contract'
+                                            : closest.type === 'building_loot' ||
+                                                closest.type === 'house_fridge' ||
+                                                closest.type === 'house_shelf_cash' ||
+                                                closest.type === 'house_valuable'
+                                              ? 'loot'
+                                              : closest.type === 'fence_dealer'
+                                                ? 'fence'
+                                                : closest.type === 'organ_buyer' ||
+                                                    closest.type === 'weapon_dealer'
+                                                  ? 'vendor'
+                                                  : 'sewer',
               };
             })(),
             isCrouching,

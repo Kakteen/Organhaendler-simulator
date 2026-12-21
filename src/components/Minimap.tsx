@@ -176,8 +176,9 @@ function MapSvg({
         >
           SCHWARZMARKT
         </text>
-        <circle cx={ux(-5.6)} cy={uy(-67.5)} r={large ? 6 : 2.3} fill="#4ade80" stroke="#052e16" strokeWidth={large ? 1.5 : 0.7} />
-        <circle cx={ux(5.6)} cy={uy(-67.5)} r={large ? 6 : 2.3} fill="#fbbf24" stroke="#451a03" strokeWidth={large ? 1.5 : 0.7} />
+        <circle cx={ux(-7.6)} cy={uy(-67.5)} r={large ? 6 : 2.3} fill="#4ade80" stroke="#052e16" strokeWidth={large ? 1.5 : 0.7} />
+        <circle cx={ux(0)} cy={uy(-67.5)} r={large ? 6 : 2.3} fill="#f59e0b" stroke="#451a03" strokeWidth={large ? 1.5 : 0.7} />
+        <circle cx={ux(7.6)} cy={uy(-67.5)} r={large ? 6 : 2.3} fill="#ef4444" stroke="#450a0a" strokeWidth={large ? 1.5 : 0.7} />
 
         {large && (
           <>
@@ -187,10 +188,13 @@ function MapSvg({
             <text x={ux(2.8)} y={uy(-16)} textAnchor="middle" fill="#67e8f9" fontSize="10.5" fontWeight="600">
               ↑ East Harbor
             </text>
-            <text x={ux(-6.5)} y={uy(-70.5)} textAnchor="middle" fill="#4ade80" fontSize="10.5" fontWeight="700">
+            <text x={ux(-8.1)} y={uy(-70.5)} textAnchor="middle" fill="#4ade80" fontSize="9.8" fontWeight="700">
               Dr. Kroll · Organe
             </text>
-            <text x={ux(6.5)} y={uy(-70.5)} textAnchor="middle" fill="#fbbf24" fontSize="10.5" fontWeight="700">
+            <text x={ux(0)} y={uy(-70.5)} textAnchor="middle" fill="#f59e0b" fontSize="9.8" fontWeight="700">
+              Marco · Hehler
+            </text>
+            <text x={ux(8.1)} y={uy(-70.5)} textAnchor="middle" fill="#fbbf24" fontSize="9.8" fontWeight="700">
               Viktor · Waffen
             </text>
             <text x={ux(20)} y={uy(-70.5)} textAnchor="middle" fill="#7dd3fc" fontSize="10" fontWeight="700">

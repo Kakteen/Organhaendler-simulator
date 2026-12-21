@@ -5226,75 +5226,40 @@ export function buildOakbridgeWorld(
   };
 
   const patrolRoutes: THREE.Vector2[][] = [
-    // Downtown (marktplatz) — 2 officers
+    // Downtown (marktplatz) — 1 officer
     [
       new THREE.Vector2(-21, -22),
       new THREE.Vector2(26, -22),
       new THREE.Vector2(26, -2),
       new THREE.Vector2(-21, -2),
     ],
-    // Westside (maple_heights) — officer 1
+    // Westside (maple_heights) — 1 officer
     [
       new THREE.Vector2(-61, -33),
       new THREE.Vector2(-61, 19),
       new THREE.Vector2(-97, 19),
       new THREE.Vector2(-97, -33),
     ],
-    // East Harbor (hafenviertel) — officer 1
+    // East Harbor (hafenviertel) — 1 officer
     [
       new THREE.Vector2(79, -22),
       new THREE.Vector2(89, -22),
       new THREE.Vector2(89, 19),
       new THREE.Vector2(79, 19),
     ],
-    // Downtown (marktplatz) — officer 2
-    [
-      new THREE.Vector2(26, -2),
-      new THREE.Vector2(-21, -2),
-      new THREE.Vector2(-21, 20),
-      new THREE.Vector2(26, 20),
-    ],
-    // Northwood (pinehurst) — officer 1
+    // Northwood (pinehurst) — 1 officer
     [
       new THREE.Vector2(-48, -90),
       new THREE.Vector2(38, -90),
       new THREE.Vector2(38, -56),
       new THREE.Vector2(-48, -56),
     ],
-    // Southbridge (rustmill) — officer 1
+    // Southbridge (rustmill) — 1 officer
     [
       new THREE.Vector2(-52, 72),
       new THREE.Vector2(30, 72),
       new THREE.Vector2(30, 94),
       new THREE.Vector2(-52, 94),
-    ],
-    // Westside (maple_heights) — officer 2
-    [
-      new THREE.Vector2(-70, -28),
-      new THREE.Vector2(-70, 24),
-      new THREE.Vector2(-100, 24),
-      new THREE.Vector2(-100, -28),
-    ],
-    // East Harbor (hafenviertel) — officer 2
-    [
-      new THREE.Vector2(96, -34),
-      new THREE.Vector2(118, -34),
-      new THREE.Vector2(118, 22),
-      new THREE.Vector2(96, 22),
-    ],
-    // Northwood (pinehurst) — officer 2
-    [
-      new THREE.Vector2(-90, -96),
-      new THREE.Vector2(-56, -96),
-      new THREE.Vector2(-56, -62),
-      new THREE.Vector2(-90, -62),
-    ],
-    // Southbridge (rustmill) — officer 2
-    [
-      new THREE.Vector2(-42, 96),
-      new THREE.Vector2(28, 96),
-      new THREE.Vector2(28, 72),
-      new THREE.Vector2(-42, 72),
     ],
   ];
 
@@ -6289,40 +6254,40 @@ export function buildOakbridgeWorld(
     anisotropy,
   );
   const organSign = new THREE.Mesh(
-    new THREE.BoxGeometry(4.8, 1.0, 0.22),
+    new THREE.BoxGeometry(4.4, 0.95, 0.22),
     new THREE.MeshStandardMaterial({
       map: organSignTex,
       emissive: 0x14532d,
       emissiveIntensity: 0.55,
     }),
   );
-  organSign.position.set(-5.6, UY + 3.2, -73.4);
+  organSign.position.set(-7.6, UY + 3.2, -73.4);
   undergroundGroup.add(organSign);
 
   const organCounter = new THREE.Mesh(
-    new THREE.BoxGeometry(5.2, 1.15, 1.4),
+    new THREE.BoxGeometry(4.8, 1.15, 1.4),
     new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.35 }),
   );
-  organCounter.position.set(-5.6, UY + 0.57, -67.5);
+  organCounter.position.set(-7.6, UY + 0.57, -67.5);
   undergroundGroup.add(organCounter);
-  addUndergroundCollider(-8.3, -2.9, -68.3, -66.7);
+  addUndergroundCollider(-10.0, -5.2, -68.3, -66.7);
 
   // Surgical cooler box on Organ Buyer counter
   const coolerBox = new THREE.Mesh(
     new THREE.BoxGeometry(0.95, 0.5, 0.62),
     new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
   );
-  coolerBox.position.set(-6.8, UY + 1.4, -67.5);
+  coolerBox.position.set(-8.8, UY + 1.4, -67.5);
   const coolerLid = new THREE.Mesh(
     new THREE.BoxGeometry(0.98, 0.1, 0.65),
     new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.4 }),
   );
-  coolerLid.position.set(-6.8, UY + 1.66, -67.5);
+  coolerLid.position.set(-8.8, UY + 1.66, -67.5);
   const cashCase = new THREE.Mesh(
     new THREE.BoxGeometry(0.85, 0.22, 0.58),
     new THREE.MeshStandardMaterial({ color: 0x09090b, metalness: 0.5, roughness: 0.3 }),
   );
-  cashCase.position.set(-4.3, UY + 1.26, -67.5);
+  cashCase.position.set(-6.3, UY + 1.26, -67.5);
   undergroundGroup.add(coolerBox, coolerLid, cashCase);
 
   const organBuyerRig = buildNPC(
@@ -6335,7 +6300,7 @@ export function buildOakbridgeWorld(
     },
     anisotropy,
   );
-  organBuyerRig.root.position.set(-5.6, UY, -69.6);
+  organBuyerRig.root.position.set(-7.6, UY, -69.6);
   undergroundGroup.add(organBuyerRig.root);
 
   staticInteractables.push({
@@ -6344,13 +6309,98 @@ export function buildOakbridgeWorld(
     title: 'Dr. Kroll · Organ-Ankauf',
     subtitle: 'Organe gegen Bargeld verkaufen',
     district: 'kanalisation',
-    x: -5.6,
+    x: -7.6,
     y: UY,
     z: -65.8,
-    radius: 3.4,
+    radius: 3.1,
   });
 
-  // --- STALL 2 (RIGHT): VIKTOR · WAFFENHANDEL ---
+  // --- STALL 2 (CENTER): MARCO · HEHLER (WERTSACHEN-ANKAUF) ---
+  const fenceSignTex = createSignTexture(
+    'HEHLER · ANKAUF',
+    '#451a03',
+    '#fef3c7',
+    '#f59e0b',
+    anisotropy,
+  );
+  const fenceSign = new THREE.Mesh(
+    new THREE.BoxGeometry(4.4, 0.95, 0.22),
+    new THREE.MeshStandardMaterial({
+      map: fenceSignTex,
+      emissive: 0x78350f,
+      emissiveIntensity: 0.58,
+    }),
+  );
+  fenceSign.position.set(0, UY + 3.2, -73.4);
+  undergroundGroup.add(fenceSign);
+
+  const fenceCounter = new THREE.Mesh(
+    new THREE.BoxGeometry(4.8, 1.15, 1.4),
+    new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.52, metalness: 0.38 }),
+  );
+  fenceCounter.position.set(0, UY + 0.57, -67.5);
+  undergroundGroup.add(fenceCounter);
+  addUndergroundCollider(-2.4, 2.4, -68.3, -66.7);
+
+  // Display props on Marco's counter: flatscreen TV, gold bar & red velvet jewelry box
+  const displayTv = new THREE.Mesh(
+    new THREE.BoxGeometry(1.1, 0.62, 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.22, metalness: 0.5 }),
+  );
+  displayTv.position.set(-1.15, UY + 1.5, -67.5);
+  const displayTvScr = new THREE.Mesh(
+    new THREE.BoxGeometry(1.0, 0.52, 0.02),
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.35,
+    }),
+  );
+  displayTvScr.position.set(-1.15, UY + 1.5, -67.44);
+  const fenceJewelBox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.2, 0.34),
+    new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.65 }),
+  );
+  fenceJewelBox.position.set(0.35, UY + 1.25, -67.48);
+  const fenceGoldBar = new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.14, 0.22),
+    new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.35,
+      metalness: 0.82,
+      roughness: 0.2,
+    }),
+  );
+  fenceGoldBar.position.set(1.25, UY + 1.22, -67.5);
+  undergroundGroup.add(displayTv, displayTvScr, fenceJewelBox, fenceGoldBar);
+
+  const fenceDealerRig = buildNPC(
+    {
+      skinHex: '#cfa07b',
+      shirtHex: '#92400e',
+      pantsHex: '#18181b',
+      hasGlasses: true,
+      hasStache: true,
+    },
+    anisotropy,
+  );
+  fenceDealerRig.root.position.set(0, UY, -69.6);
+  undergroundGroup.add(fenceDealerRig.root);
+
+  staticInteractables.push({
+    id: 'fence-dealer',
+    type: 'fence_dealer',
+    title: 'Marco · Hehler',
+    subtitle: 'Schmuck, TV & Wertsachen verkaufen',
+    district: 'kanalisation',
+    x: 0,
+    y: UY,
+    z: -65.8,
+    radius: 3.1,
+  });
+
+  // --- STALL 3 (RIGHT): VIKTOR · WAFFENHANDEL ---
   const weaponSignTex = createSignTexture(
     'WAFFENHANDEL',
     '#450a0a',
@@ -6359,44 +6409,44 @@ export function buildOakbridgeWorld(
     anisotropy,
   );
   const weaponSign = new THREE.Mesh(
-    new THREE.BoxGeometry(4.8, 1.0, 0.22),
+    new THREE.BoxGeometry(4.4, 0.95, 0.22),
     new THREE.MeshStandardMaterial({
       map: weaponSignTex,
       emissive: 0x7f1d1d,
       emissiveIntensity: 0.55,
     }),
   );
-  weaponSign.position.set(5.6, UY + 3.2, -73.4);
+  weaponSign.position.set(7.6, UY + 3.2, -73.4);
   undergroundGroup.add(weaponSign);
 
   const weaponCounter = new THREE.Mesh(
-    new THREE.BoxGeometry(5.2, 1.15, 1.4),
+    new THREE.BoxGeometry(4.8, 1.15, 1.4),
     new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.52, metalness: 0.42 }),
   );
-  weaponCounter.position.set(5.6, UY + 0.57, -67.5);
+  weaponCounter.position.set(7.6, UY + 0.57, -67.5);
   undergroundGroup.add(weaponCounter);
-  addUndergroundCollider(2.9, 8.3, -68.3, -66.7);
+  addUndergroundCollider(5.2, 10.0, -68.3, -66.7);
 
   // Weapon rack & display props on Weapon Dealer counter
   const ammoCrate = new THREE.Mesh(
     new THREE.BoxGeometry(1.1, 0.48, 0.65),
     new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.75 }),
   );
-  ammoCrate.position.set(4.3, UY + 1.38, -67.5);
+  ammoCrate.position.set(6.3, UY + 1.38, -67.5);
   const displayBat = new THREE.Mesh(
     new THREE.CylinderGeometry(0.06, 0.035, 1.0, 10),
     new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.5 }),
   );
   displayBat.rotation.z = Math.PI / 2;
-  displayBat.position.set(6.7, UY + 1.21, -67.5);
+  displayBat.position.set(8.7, UY + 1.21, -67.5);
   undergroundGroup.add(ammoCrate, displayBat);
 
   const crateMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
   const barrelMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5, metalness: 0.35 });
   [
-    [-10.5, -70, 2.2, 1.4, 2.2],
+    [-11.8, -71.5, 1.8, 1.4, 1.8],
     [-9.8, -56, 2.0, 1.8, 2.0],
-    [10.5, -69, 2.4, 1.6, 2.4],
+    [11.8, -71.5, 1.8, 1.4, 1.8],
     [9.8, -55, 1.8, 1.4, 1.8],
   ].forEach(([cx, cz, w, h, d]) => {
     const crate = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), crateMat);
@@ -6425,7 +6475,7 @@ export function buildOakbridgeWorld(
     },
     anisotropy,
   );
-  weaponDealerRig.root.position.set(5.6, UY, -69.6);
+  weaponDealerRig.root.position.set(7.6, UY, -69.6);
   undergroundGroup.add(weaponDealerRig.root);
 
   staticInteractables.push({
@@ -6434,10 +6484,10 @@ export function buildOakbridgeWorld(
     title: 'Viktor · Waffenhändler',
     subtitle: 'Waffen & Ausrüstung kaufen',
     district: 'kanalisation',
-    x: 5.6,
+    x: 7.6,
     y: UY,
     z: -65.8,
-    radius: 3.4,
+    radius: 3.1,
   });
 
   const buildExitLadder = (

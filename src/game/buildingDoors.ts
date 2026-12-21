@@ -29,16 +29,80 @@ export interface BuildingDoorDef {
 
 export const CROWBAR_ITEM_ID = 'item-crowbar';
 export const CROWBAR_PRICE = 300;
+export const CROWBAR_MAX_USES = 2;
 export const NIGHT_RESPAWN_MINUTE = 22 * 60; // 22:00
 
 /**
- * Returns true if the player has purchased the Brecheisen (crowbar) from the weapons store.
+ * Returns remaining uses for the Brecheisen (0 if not owned or broken).
+ * Legacy saves that own item-crowbar without crowbarUsesLeft default to full durability (2).
+ */
+export function getCrowbarUsesLeft(
+  ownedWeapons: readonly string[],
+  ownedUpgrades: readonly string[],
+  crowbarUsesLeft?: number,
+): number {
+  const ownsFlag =
+    ownedWeapons.includes(CROWBAR_ITEM_ID) || ownedUpgrades.includes(CROWBAR_ITEM_ID);
+  if (!ownsFlag) return 0;
+  if (typeof crowbarUsesLeft === 'number' && Number.isFinite(crowbarUsesLeft)) {
+    return Math.max(0, Math.min(CROWBAR_MAX_USES, Math.floor(crowbarUsesLeft)));
+  }
+  return CROWBAR_MAX_USES;
+}
+
+/**
+ * Returns true if the player has a usable Brecheisen (crowbar) from the weapons store.
  */
 export function isCrowbarOwned(
   ownedWeapons: readonly string[],
   ownedUpgrades: readonly string[],
+  crowbarUsesLeft?: number,
 ): boolean {
-  return ownedWeapons.includes(CROWBAR_ITEM_ID) || ownedUpgrades.includes(CROWBAR_ITEM_ID);
+  return getCrowbarUsesLeft(ownedWeapons, ownedUpgrades, crowbarUsesLeft) > 0;
+}
+
+/**
+ * Consumes 1 durability point from the Brecheisen when breaking into a locked house.
+ * When uses reach 0, the crowbar is removed from ownedWeapons/ownedUpgrades so it must be re-purchased.
+ */
+export function consumeCrowbarUse(params: {
+  ownedWeapons: readonly string[];
+  ownedUpgrades: readonly string[];
+  crowbarUsesLeft?: number;
+}): {
+  broken: boolean;
+  usesLeft: number;
+  ownedWeapons: string[];
+  ownedUpgrades: string[];
+} {
+  const currentUses = getCrowbarUsesLeft(
+    params.ownedWeapons,
+    params.ownedUpgrades,
+    params.crowbarUsesLeft,
+  );
+  if (currentUses <= 0) {
+    return {
+      broken: true,
+      usesLeft: 0,
+      ownedWeapons: params.ownedWeapons.filter((id) => id !== CROWBAR_ITEM_ID),
+      ownedUpgrades: params.ownedUpgrades.filter((id) => id !== CROWBAR_ITEM_ID),
+    };
+  }
+  const nextUses = currentUses - 1;
+  if (nextUses <= 0) {
+    return {
+      broken: true,
+      usesLeft: 0,
+      ownedWeapons: params.ownedWeapons.filter((id) => id !== CROWBAR_ITEM_ID),
+      ownedUpgrades: params.ownedUpgrades.filter((id) => id !== CROWBAR_ITEM_ID),
+    };
+  }
+  return {
+    broken: false,
+    usesLeft: nextUses,
+    ownedWeapons: [...params.ownedWeapons],
+    ownedUpgrades: [...params.ownedUpgrades],
+  };
 }
 
 /**

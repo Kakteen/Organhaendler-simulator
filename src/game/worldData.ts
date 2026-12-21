@@ -689,12 +689,12 @@ export const WEAPON_SHOP_ITEMS: WeaponItem[] = [
     id: 'item-crowbar',
     name: 'Brecheisen',
     description:
-      'Schweres Stahl-Brecheisen zum Aufbrechen verschlossener Privathäuser in Oakbridge. Öffentliche Gebäude sind immer frei betretbar.',
+      'Schweres Stahl-Brecheisen zum Aufbrechen verschlossener Privathäuser in Oakbridge. Geht nach 2 Einsätzen kaputt und muss neu gekauft werden.',
     price: 300,
     hitsToKnockout: 3,
     range: 2.5,
     isGear: true,
-    effectLabel: 'Bricht alle Privathäuser auf',
+    effectLabel: '2 Nutzungen · Bricht Privathäuser auf',
   },
   {
     id: 'item-runners',
