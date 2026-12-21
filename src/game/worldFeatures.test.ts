@@ -1,12 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BEER_INPUT_DELAY_SEC,
   buyConsumable,
+  computeDrunkBlurPx,
+  computeDrunkIntensity,
   consumeConsumable,
+  consumeDueAction,
+  consumeDueCameraDelta,
+  createControlDelayQueue,
   GAS_SHOP_ITEMS,
   getConsumableForHotbarCode,
   getOwnedHotbarConsumables,
   getTotalConsumableCount,
+  scheduleDelayedAction,
+  scheduleDelayedCameraDelta,
+  seedControlDelayQueue,
+  stepDelayedContinuousControls,
 } from './consumables';
 import {
   generateDenseForest,
@@ -79,6 +89,68 @@ test('getOwnedHotbarConsumables maps owned items to keys 5-0 for the bottom inve
   assert.equal(getConsumableForHotbarCode(owned, 'Digit5')?.id, 'item-beer');
   assert.equal(getConsumableForHotbarCode(owned, 'Digit6')?.id, 'item-donuts');
   assert.equal(getConsumableForHotbarCode(owned, 'Digit9'), null);
+});
+
+test('Bier heals 40 HP, enables drunk effect, and delays controls by 0.5 seconds', () => {
+  const beer = GAS_SHOP_ITEMS.find((i) => i.id === 'item-beer')!;
+  assert.equal(beer.healHp, 40);
+  assert.ok((beer.drunkSec ?? 0) > 0);
+  assert.equal(BEER_INPUT_DELAY_SEC, 0.5);
+
+  assert.equal(computeDrunkIntensity(0, 8), 0);
+  assert.equal(computeDrunkIntensity(4, 8), 1);
+  assert.ok(computeDrunkIntensity(0.75, 8) > 0 && computeDrunkIntensity(0.75, 8) < 1);
+  assert.equal(computeDrunkBlurPx(0, 2), 0);
+  assert.ok(computeDrunkBlurPx(1, 2) > 2);
+
+  const q = createControlDelayQueue();
+  seedControlDelayQueue(q, 1.0, {
+    moveX: 0,
+    moveY: 0,
+    sprint: false,
+    brake: false,
+    crouch: false,
+  });
+
+  // Push forward input at t = 1.0s; should NOT apply until t = 1.5s
+  const atStart = stepDelayedContinuousControls(q, 1.0, {
+    moveX: 0,
+    moveY: 1,
+    sprint: true,
+    brake: false,
+    crouch: false,
+  });
+  assert.equal(atStart.moveY, 0);
+  assert.equal(atStart.sprint, false);
+
+  const atMid = stepDelayedContinuousControls(q, 1.4, {
+    moveX: 0,
+    moveY: 1,
+    sprint: true,
+    brake: false,
+    crouch: false,
+  });
+  assert.equal(atMid.moveY, 0);
+
+  const atDelayed = stepDelayedContinuousControls(q, 1.51, {
+    moveX: 0,
+    moveY: 0,
+    sprint: false,
+    brake: false,
+    crouch: false,
+  });
+  assert.equal(atDelayed.moveY, 1);
+  assert.equal(atDelayed.sprint, true);
+
+  // Action & camera delta also delay by 0.5s
+  scheduleDelayedAction(q.jumps, 2.0);
+  assert.equal(consumeDueAction(q.jumps, 2.49), false);
+  assert.equal(consumeDueAction(q.jumps, 2.5), true);
+  assert.equal(consumeDueAction(q.jumps, 2.6), false);
+
+  scheduleDelayedCameraDelta(q, 3.0, 0.25, -0.1);
+  assert.deepEqual(consumeDueCameraDelta(q, 3.49), { yaw: 0, pitch: 0 });
+  assert.deepEqual(consumeDueCameraDelta(q, 3.5), { yaw: 0.25, pitch: -0.1 });
 });
 
 test('generateDenseForest spaces open-area trees within <= 2.0m and thinForestRandomly removes 50% twice (to 25%)', () => {

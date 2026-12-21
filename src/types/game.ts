@@ -123,6 +123,8 @@ export interface ConsumableItem {
   effectLabel: string;
   speedBoostSec?: number;
   smokeSec?: number;
+  healHp?: number;
+  drunkSec?: number;
 }
 
 export interface InteractablePoint {
@@ -439,6 +441,7 @@ export interface HudSnapshot {
   playerHealth?: number;
   playerMaxHealth?: number;
   damageFlash?: number;
+  drunkLevel?: number;
   endScreen?: EndScreenState | null;
 }
 

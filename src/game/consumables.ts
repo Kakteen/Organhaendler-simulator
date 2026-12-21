@@ -6,10 +6,13 @@ export const GAS_SHOP_ITEMS: ConsumableItem[] = [
     name: 'Bier',
     price: 15,
     category: 'drink',
-    description: 'Kaltes Flaschenbier aus dem Getränkekühler der Tankstelle.',
+    description:
+      'Kaltes Flaschenbier. Heilt 40 HP, verschwimmt die Sicht und verzögert die Steuerung um 0,5s.',
     consumeVerb: 'Trinken',
-    effectLabel: 'Erfrischung · +10% Tempo (8s)',
+    effectLabel: '+40 HP · Sicht verschwommen · 0,5s Verzögerung (8s)',
     speedBoostSec: 8,
+    healHp: 40,
+    drunkSec: 8,
   },
   {
     id: 'item-cigarettes',
@@ -159,3 +162,163 @@ export function getConsumableForHotbarCode(
   const match = entries.find((entry) => entry.keyCode === code);
   return match ? match.item : null;
 }
+
+export const BEER_INPUT_DELAY_SEC = 0.5;
+export const BEER_HEAL_HP = 40;
+
+export function computeDrunkIntensity(
+  remainingSec: number,
+  totalSec = 8,
+): number {
+  if (remainingSec <= 0 || totalSec <= 0) return 0;
+  const elapsed = Math.max(0, totalSec - remainingSec);
+  const fadeIn = Math.min(1, elapsed / 0.35);
+  const fadeOut = Math.min(1, remainingSec / 1.5);
+  return Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut)));
+}
+
+export function computeDrunkBlurPx(
+  intensity: number,
+  elapsedSec: number,
+): number {
+  if (intensity <= 0.001) return 0;
+  const pulse =
+    4.8 + Math.sin(elapsedSec * 2.2) * 1.3 + Math.cos(elapsedSec * 1.35) * 0.6;
+  return Math.max(0, pulse * intensity);
+}
+
+export interface ContinuousControlState {
+  moveX: number;
+  moveY: number;
+  sprint: boolean;
+  brake: boolean;
+  crouch: boolean;
+}
+
+interface TimedStateEntry {
+  time: number;
+  state: ContinuousControlState;
+}
+
+interface TimedEventEntry<T> {
+  executeAt: number;
+  payload: T;
+}
+
+export interface ControlDelayQueue {
+  states: TimedStateEntry[];
+  jumps: number[];
+  punches: number[];
+  interacts: number[];
+  cameraDeltas: TimedEventEntry<{ yaw: number; pitch: number }>[];
+}
+
+export function createControlDelayQueue(): ControlDelayQueue {
+  return {
+    states: [],
+    jumps: [],
+    punches: [],
+    interacts: [],
+    cameraDeltas: [],
+  };
+}
+
+export function clearControlDelayQueue(queue: ControlDelayQueue): void {
+  queue.states.length = 0;
+  queue.jumps.length = 0;
+  queue.punches.length = 0;
+  queue.interacts.length = 0;
+  queue.cameraDeltas.length = 0;
+}
+
+export function seedControlDelayQueue(
+  queue: ControlDelayQueue,
+  nowSec: number,
+  initial: ContinuousControlState,
+  delaySec = BEER_INPUT_DELAY_SEC,
+): void {
+  clearControlDelayQueue(queue);
+  queue.states.push({
+    time: nowSec - delaySec,
+    state: { ...initial },
+  });
+}
+
+export function stepDelayedContinuousControls(
+  queue: ControlDelayQueue,
+  nowSec: number,
+  current: ContinuousControlState,
+  delaySec = BEER_INPUT_DELAY_SEC,
+): ContinuousControlState {
+  queue.states.push({
+    time: nowSec,
+    state: { ...current },
+  });
+
+  const cutoff = nowSec - delaySec;
+  let chosen = queue.states[0]?.state ?? current;
+  let keepFrom = 0;
+
+  for (let i = 0; i < queue.states.length; i++) {
+    if (queue.states[i].time <= cutoff) {
+      chosen = queue.states[i].state;
+      keepFrom = i;
+    } else {
+      break;
+    }
+  }
+
+  if (keepFrom > 0) {
+    queue.states.splice(0, keepFrom);
+  }
+  return chosen;
+}
+
+export function scheduleDelayedAction(
+  timestamps: number[],
+  nowSec: number,
+  delaySec = BEER_INPUT_DELAY_SEC,
+): void {
+  timestamps.push(nowSec + delaySec);
+}
+
+export function consumeDueAction(timestamps: number[], nowSec: number): boolean {
+  let fired = false;
+  while (timestamps.length > 0 && timestamps[0] <= nowSec) {
+    timestamps.shift();
+    fired = true;
+  }
+  return fired;
+}
+
+export function scheduleDelayedCameraDelta(
+  queue: ControlDelayQueue,
+  nowSec: number,
+  yaw: number,
+  pitch: number,
+  delaySec = BEER_INPUT_DELAY_SEC,
+): void {
+  if (yaw === 0 && pitch === 0) return;
+  queue.cameraDeltas.push({
+    executeAt: nowSec + delaySec,
+    payload: { yaw, pitch },
+  });
+}
+
+export function consumeDueCameraDelta(
+  queue: ControlDelayQueue,
+  nowSec: number,
+): { yaw: number; pitch: number } {
+  let yaw = 0;
+  let pitch = 0;
+  while (
+    queue.cameraDeltas.length > 0 &&
+    queue.cameraDeltas[0].executeAt <= nowSec
+  ) {
+    const item = queue.cameraDeltas.shift()!;
+    yaw += item.payload.yaw;
+    pitch += item.payload.pitch;
+  }
+  return { yaw, pitch };
+}
+

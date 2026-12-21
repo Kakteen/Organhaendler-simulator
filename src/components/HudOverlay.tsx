@@ -458,6 +458,20 @@ export function HudOverlay({
         />
       )}
 
+      {/* DRUNK BLURRED-VISION VIGNETTE (beer effect) */}
+      {(hud.drunkLevel ?? 0) > 0.01 && (
+        <div
+          data-testid="drunk-vignette"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10"
+          style={{
+            background: `radial-gradient(ellipse at center, rgba(245,158,11,0) 40%, rgba(120,53,15,${(
+              (hud.drunkLevel ?? 0) * 0.42
+            ).toFixed(3)}) 100%)`,
+          }}
+        />
+      )}
+
       {/* TOP BAR HUD */}
       <div
         className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-2.5 sm:gap-3 sm:p-4"
@@ -592,7 +606,15 @@ export function HudOverlay({
                 {hud.activeBuffLabel && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-emerald-300 font-semibold">{hud.activeBuffLabel}</span>
+                    <span
+                      className={
+                        (hud.drunkLevel ?? 0) > 0.01
+                          ? 'text-amber-300 font-semibold'
+                          : 'text-emerald-300 font-semibold'
+                      }
+                    >
+                      {hud.activeBuffLabel}
+                    </span>
                   </>
                 )}
               </div>

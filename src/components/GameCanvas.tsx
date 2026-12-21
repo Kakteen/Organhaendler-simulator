@@ -18,7 +18,20 @@ import {
   VanNpcStyle,
   WealthTier,
 } from '../types/game';
-import { getTotalConsumableCount } from '../game/consumables';
+import {
+  BEER_INPUT_DELAY_SEC,
+  clearControlDelayQueue,
+  computeDrunkBlurPx,
+  computeDrunkIntensity,
+  consumeDueAction,
+  consumeDueCameraDelta,
+  createControlDelayQueue,
+  getTotalConsumableCount,
+  scheduleDelayedAction,
+  scheduleDelayedCameraDelta,
+  seedControlDelayQueue,
+  stepDelayedContinuousControls,
+} from '../game/consumables';
 import {
   animateCharacterRig,
   applyCharacterCustomization,
@@ -723,6 +736,17 @@ export function GameCanvas({
     let speedBuffName = '';
     let smokeTimer = 0;
     let smokeEmitTimer = 0;
+    let drunkTimer = 0;
+    let drunkTotalSec = 8;
+    let drunkIntensity = 0;
+    let drunkClockSec = 0;
+    let drunkFilterActive = false;
+    let lastDrunkBlurStr = '';
+    let activeCrouch = false;
+    let effJumpPressed = false;
+    let effPunchPressed = false;
+    let effInteractPressed = false;
+    const controlDelayQueue = createControlDelayQueue();
     let inGasStationShop = false;
     const vanPhys = createVehiclePhysicsState();
     vanPhys.chassisY = world.groundHeightAt(world.playerVan.x, world.playerVan.z, false);
@@ -1834,6 +1858,15 @@ export function GameCanvas({
         // Reset police, health, end screen state
         playerHealth = PLAYER_MAX_HEALTH;
         damageFlash = 0;
+        drunkTimer = 0;
+        drunkIntensity = 0;
+        clearControlDelayQueue(controlDelayQueue);
+        if (drunkFilterActive) {
+          renderer.domElement.style.filter = '';
+          renderer.domElement.style.transform = '';
+          drunkFilterActive = false;
+          lastDrunkBlurStr = '';
+        }
         endScreenActive = false;
         policeState.wantedLevel = 0;
         policeState.attackCounter = 0;
@@ -2124,7 +2157,40 @@ export function GameCanvas({
             : curSettings.cameraDistance;
       camDist = THREE.MathUtils.damp(camDist, targetCamDist, isAiming ? 12 : 6, dt);
 
-      if (inp.cameraDeltaYaw !== 0 || inp.cameraDeltaPitch !== 0) {
+      if (!pausedRef.current) {
+        drunkClockSec += dt;
+      }
+
+      if (drunkTimer > 0 && !pausedRef.current) {
+        if (inp.cameraDeltaYaw !== 0 || inp.cameraDeltaPitch !== 0) {
+          scheduleDelayedCameraDelta(
+            controlDelayQueue,
+            drunkClockSec,
+            inp.cameraDeltaYaw,
+            inp.cameraDeltaPitch,
+            BEER_INPUT_DELAY_SEC,
+          );
+          inp.cameraDeltaYaw = 0;
+          inp.cameraDeltaPitch = 0;
+        }
+        const delayedCam = consumeDueCameraDelta(controlDelayQueue, drunkClockSec);
+        if (delayedCam.yaw !== 0 || delayedCam.pitch !== 0) {
+          const ySign = curSettings.invertY ? -1 : 1;
+          camYaw += delayedCam.yaw * curSettings.cameraSensitivity;
+          const minPitch =
+            inVanInterior || inBuildingInterior ? -0.75 : isAiming ? -0.38 : 0.08;
+          const maxPitch =
+            inVanInterior || inBuildingInterior ? 0.9 : isAiming ? 0.24 : 1.15;
+          camPitch = THREE.MathUtils.clamp(
+            camPitch + delayedCam.pitch * curSettings.cameraSensitivity * ySign,
+            minPitch,
+            maxPitch,
+          );
+          manualLookGrace = 0.45;
+        } else if (manualLookGrace > 0) {
+          manualLookGrace = Math.max(0, manualLookGrace - dt);
+        }
+      } else if (inp.cameraDeltaYaw !== 0 || inp.cameraDeltaPitch !== 0) {
         const ySign = curSettings.invertY ? -1 : 1;
         camYaw += inp.cameraDeltaYaw * curSettings.cameraSensitivity;
         const minPitch =
@@ -2284,16 +2350,23 @@ export function GameCanvas({
         if (keys[kb.right] || keys['ArrowRight']) kbX += 1;
         if (keys[kb.left] || keys['ArrowLeft']) kbX -= 1;
 
-        const moveX = Math.abs(inp.moveX) > 0.05 ? inp.moveX : kbX;
-        const moveY = Math.abs(inp.moveY) > 0.05 ? inp.moveY : kbY;
-        const isSprinting =
+        const rawMoveX = Math.abs(inp.moveX) > 0.05 ? inp.moveX : kbX;
+        const rawMoveY = Math.abs(inp.moveY) > 0.05 ? inp.moveY : kbY;
+        const rawSprint =
           inp.sprint || Boolean(keys[kb.sprint] || keys['ShiftLeft'] || keys['ShiftRight']);
-        const isBraking = inp.brake || Boolean(keys[kb.jump]);
-        const isCrouching = !inVehicle && !inVanInterior && !inBuildingInterior && inp.crouch;
+        const rawBrake = inp.brake || Boolean(keys[kb.jump]);
+        const rawCrouch = inp.crouch;
 
         const pendingCons = pendingConsumableRef.current;
         if (pendingCons) {
           pendingConsumableRef.current = null;
+          let healNote = '';
+          if (pendingCons.healHp && pendingCons.healHp > 0) {
+            const prevHp = playerHealth;
+            playerHealth = Math.min(PLAYER_MAX_HEALTH, playerHealth + pendingCons.healHp);
+            const healed = Math.round(playerHealth - prevHp);
+            healNote = healed > 0 ? ` · +${healed} HP` : ' · HP voll';
+          }
           if (pendingCons.speedBoostSec) {
             speedBuffTimer = pendingCons.speedBoostSec;
             speedBuffMult = pendingCons.id === 'item-beer' ? 1.1 : 1.15;
@@ -2302,8 +2375,84 @@ export function GameCanvas({
           if (pendingCons.smokeSec) {
             smokeTimer = pendingCons.smokeSec;
           }
-          showToast(`${pendingCons.name} konsumiert · ${pendingCons.effectLabel}`);
+          if (pendingCons.drunkSec && pendingCons.drunkSec > 0) {
+            if (drunkTimer <= 0) {
+              seedControlDelayQueue(
+                controlDelayQueue,
+                drunkClockSec,
+                {
+                  moveX: rawMoveX,
+                  moveY: rawMoveY,
+                  sprint: rawSprint,
+                  brake: rawBrake,
+                  crouch: rawCrouch,
+                },
+                BEER_INPUT_DELAY_SEC,
+              );
+            }
+            drunkTimer = pendingCons.drunkSec;
+            drunkTotalSec = pendingCons.drunkSec;
+            drunkIntensity = computeDrunkIntensity(drunkTimer, drunkTotalSec);
+          }
+          lastHudEmit = -1;
+          showToast(
+            pendingCons.drunkSec
+              ? `${pendingCons.name} getrunken${healNote} · Sicht verschwommen · 0,5s Verzögerung`
+              : `${pendingCons.name} konsumiert${healNote} · ${pendingCons.effectLabel}`,
+          );
         }
+
+        if (drunkTimer > 0) {
+          drunkTimer = Math.max(0, drunkTimer - dt);
+          if (drunkTimer <= 0) {
+            drunkIntensity = 0;
+            clearControlDelayQueue(controlDelayQueue);
+          } else {
+            drunkIntensity = computeDrunkIntensity(drunkTimer, drunkTotalSec);
+          }
+        } else {
+          drunkIntensity = 0;
+        }
+
+        let moveX = rawMoveX;
+        let moveY = rawMoveY;
+        let isSprinting = rawSprint;
+        let isBraking = rawBrake;
+        activeCrouch = rawCrouch;
+        effJumpPressed = inp.jumpPressed;
+        effPunchPressed = inp.punchPressed;
+        effInteractPressed = inp.interactPressed;
+        inp.jumpPressed = false;
+        inp.punchPressed = false;
+        inp.interactPressed = false;
+
+        if (drunkTimer > 0) {
+          const delayed = stepDelayedContinuousControls(
+            controlDelayQueue,
+            drunkClockSec,
+            {
+              moveX: rawMoveX,
+              moveY: rawMoveY,
+              sprint: rawSprint,
+              brake: rawBrake,
+              crouch: rawCrouch,
+            },
+            BEER_INPUT_DELAY_SEC,
+          );
+          moveX = delayed.moveX;
+          moveY = delayed.moveY;
+          isSprinting = delayed.sprint;
+          isBraking = delayed.brake;
+          activeCrouch = delayed.crouch;
+          if (effJumpPressed) scheduleDelayedAction(controlDelayQueue.jumps, drunkClockSec, BEER_INPUT_DELAY_SEC);
+          if (effPunchPressed) scheduleDelayedAction(controlDelayQueue.punches, drunkClockSec, BEER_INPUT_DELAY_SEC);
+          if (effInteractPressed) scheduleDelayedAction(controlDelayQueue.interacts, drunkClockSec, BEER_INPUT_DELAY_SEC);
+          effJumpPressed = consumeDueAction(controlDelayQueue.jumps, drunkClockSec);
+          effPunchPressed = consumeDueAction(controlDelayQueue.punches, drunkClockSec);
+          effInteractPressed = consumeDueAction(controlDelayQueue.interacts, drunkClockSec);
+        }
+
+        const isCrouching = !inVehicle && !inVanInterior && !inBuildingInterior && activeCrouch;
 
         if (speedBuffTimer > 0) {
           speedBuffTimer = Math.max(0, speedBuffTimer - dt);
@@ -2317,7 +2466,7 @@ export function GameCanvas({
             slot.life = slot.maxLife;
             slot.mesh.position.set(
               playerX + Math.sin(playerYaw) * 0.28,
-              playerY + (inp.crouch ? 1.25 : 1.62),
+              playerY + (activeCrouch ? 1.25 : 1.62),
               playerZ + Math.cos(playerYaw) * 0.28,
             );
             slot.mesh.scale.setScalar(0.8);
@@ -2405,8 +2554,8 @@ export function GameCanvas({
           playerYaw = activeCar.yaw;
           playerVelY = 0;
           isGrounded = true;
-          inp.jumpPressed = false;
-          inp.punchPressed = false;
+          effJumpPressed = false;
+          effPunchPressed = false;
 
           if (curSettings.autoFollowCamera && !isDragging && manualLookGrace <= 0) {
             if (activeCar.speed > -1.0) {
@@ -2496,8 +2645,8 @@ export function GameCanvas({
           playerYaw = van.yaw;
           playerVelY = 0;
           isGrounded = true;
-          inp.jumpPressed = false;
-          inp.punchPressed = false;
+          effJumpPressed = false;
+          effPunchPressed = false;
 
           if (curSettings.autoFollowCamera && !isDragging && manualLookGrace <= 0) {
             if (van.speed > -1.0) {
@@ -2541,8 +2690,8 @@ export function GameCanvas({
           playerY = -32;
           playerYaw = camYaw;
           agent47.root.visible = false;
-          inp.jumpPressed = false;
-          inp.punchPressed = false;
+          effJumpPressed = false;
+          effPunchPressed = false;
         } else if (inBuildingInterior) {
           // --- FIRST-PERSON MOVEMENT INSIDE HOUSES & PUBLIC BUILDINGS ---
           _fwd.set(Math.sin(camYaw), 0, Math.cos(camYaw));
@@ -2568,8 +2717,8 @@ export function GameCanvas({
           playerY = world.buildingInteriors.getFloorHeightAt(playerX, playerZ, playerY);
           playerYaw = camYaw;
           agent47.root.visible = false;
-          inp.jumpPressed = false;
-          inp.punchPressed = false;
+          effJumpPressed = false;
+          effPunchPressed = false;
         } else {
           // --- ON-FOOT AGENT 47 MOVEMENT ---
           _fwd.set(Math.sin(camYaw), 0, Math.cos(camYaw));
@@ -2694,12 +2843,12 @@ export function GameCanvas({
           }
 
           const groundH = world.groundHeightAt(playerX, playerZ, isUnderground);
-          if (inp.jumpPressed && isGrounded && !isCrouching) {
+          if (effJumpPressed && isGrounded && !isCrouching) {
             playerVelY = 7.8;
             isGrounded = false;
             soundEngine.playJump();
           }
-          inp.jumpPressed = false;
+          effJumpPressed = false;
 
           playerVelY -= 22 * dt;
           playerY += playerVelY * dt;
@@ -2759,8 +2908,8 @@ export function GameCanvas({
           }
 
           // Handle Punch / Weapon Attack on Surface
-          if (inp.punchPressed) {
-            inp.punchPressed = false;
+          if (effPunchPressed) {
+            effPunchPressed = false;
             if (!isUnderground && !carriedPed && punchCooldown <= 0) {
               const weaponDef = equippedWeapon
                 ? WEAPON_SHOP_ITEMS.find((w) => w.id === equippedWeapon)
@@ -4957,8 +5106,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           }
         }
 
-        if (inp.interactPressed) {
-          inp.interactPressed = false;
+        if (effInteractPressed) {
+          effInteractPressed = false;
           if (inVehicle && activeCar) {
             const exitingCar = activeCar;
             inVehicle = false;
@@ -5425,11 +5574,13 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             organCount: progressRef.current.organs.length,
             consumableCount: getTotalConsumableCount(progressRef.current.consumables),
             activeBuffLabel:
-              speedBuffTimer > 0
-                ? `${speedBuffName} (${Math.ceil(speedBuffTimer)}s)`
-                : smokeTimer > 0
-                  ? `Zigarette (${Math.ceil(smokeTimer)}s)`
-                  : null,
+              drunkTimer > 0
+                ? `Bier · Verschwommen (${Math.ceil(drunkTimer)}s)`
+                : speedBuffTimer > 0
+                  ? `${speedBuffName} (${Math.ceil(speedBuffTimer)}s)`
+                  : smokeTimer > 0
+                    ? `Zigarette (${Math.ceil(smokeTimer)}s)`
+                    : null,
             equippedWeapon: progressRef.current.equippedWeapon,
             pistolSuppressed:
               progressRef.current.pistolSuppressed &&
@@ -5552,6 +5703,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             playerHealth,
             playerMaxHealth: PLAYER_MAX_HEALTH,
             damageFlash,
+            drunkLevel: drunkIntensity,
           });
         }
       }
@@ -5598,7 +5750,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
 
         const targetHeight = inVehicle
           ? 1.85
-          : inputRef.current.crouch
+          : activeCrouch
             ? 1.15
             : isAiming
               ? 1.5
@@ -5661,6 +5813,24 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           _camTarget.z += sz * 0.5;
         }
         camera.lookAt(_camTarget);
+      }
+
+      if (drunkIntensity > 0.001) {
+        camera.rotation.z += Math.sin(elapsed * 1.45) * 0.038 * drunkIntensity;
+        camera.rotation.x += Math.cos(elapsed * 1.9) * 0.014 * drunkIntensity;
+        const blurPx = computeDrunkBlurPx(drunkIntensity, elapsed);
+        const filterStr = `blur(${blurPx.toFixed(1)}px) saturate(${(1 + drunkIntensity * 0.18).toFixed(2)})`;
+        if (filterStr !== lastDrunkBlurStr) {
+          lastDrunkBlurStr = filterStr;
+          renderer.domElement.style.filter = filterStr;
+          renderer.domElement.style.transform = `scale(${(1 + drunkIntensity * 0.045).toFixed(3)})`;
+          drunkFilterActive = true;
+        }
+      } else if (drunkFilterActive) {
+        renderer.domElement.style.filter = '';
+        renderer.domElement.style.transform = '';
+        drunkFilterActive = false;
+        lastDrunkBlurStr = '';
       }
 
       if (world.skyDome.visible) {
@@ -5789,6 +5959,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
       rainSystem.dispose();
       world.goreSystem.dispose();
       envTex.dispose();
+      renderer.domElement.style.filter = '';
+      renderer.domElement.style.transform = '';
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
