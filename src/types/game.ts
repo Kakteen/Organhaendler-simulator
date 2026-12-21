@@ -276,6 +276,24 @@ export interface PoliceAlertState {
   searchTimer: number;
   witnessCount: number;
   statusLabel: string;
+  attackCounter?: number;
+  wantedDistrict?: DistrictId | null;
+  escapeTimer?: number; // seconds left in waldstueck at 3-5 stars
+  inEscapeZone?: boolean;
+  activePoliceCars?: number;
+  extraPoliceCount?: number;
+  arrestProgress?: number; // 0..1 progress of active 1-second arrest
+}
+
+export interface EndScreenState {
+  kind: 'arrested' | 'dead';
+  wantedLevel: number;
+  lostOrgans: number;
+  baseFine: number;
+  organFine: number;
+  totalFine: number;
+  cashLost: number;
+  remainingCash: number;
 }
 
 export interface UndergroundProperty {
@@ -418,6 +436,10 @@ export interface HudSnapshot {
   sleepingNpcCount?: number;
   inBuildingInterior?: boolean;
   activeBuildingName?: string | null;
+  playerHealth?: number;
+  playerMaxHealth?: number;
+  damageFlash?: number;
+  endScreen?: EndScreenState | null;
 }
 
 export interface SavedProgress {

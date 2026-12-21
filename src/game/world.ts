@@ -97,6 +97,13 @@ export interface WorldPatrol extends RagdollBody {
   vanImpactCooldown: number;
   organs: OrganItem[];
   wealthClass?: WealthTier;
+  isExtraSpawn?: boolean;
+  shootCooldown?: number;
+  despawned?: boolean;
+  pistolMesh?: THREE.Object3D;
+  weaponDrawn?: boolean;
+  chasingPlayer?: boolean;
+  arrestTimer?: number;
 }
 
 export interface WorldPedestrian extends RagdollBody {
@@ -163,6 +170,8 @@ export interface WorldTrafficCar {
   isPlayerControlled: boolean;
   driverName: string;
   driverWealth: WealthTier;
+  isChasingSpawn?: boolean;
+  shootCooldown?: number;
 }
 
 export interface WorldParkedCar {
@@ -269,6 +278,10 @@ export interface BuiltWorld {
   lampBulbInst: THREE.InstancedMesh;
   puddleInst: THREE.InstancedMesh | null;
   puddleMat: THREE.MeshStandardMaterial;
+  spawnExtraPoliceOfficer: (x: number, z: number, id: string, name: string) => WorldPatrol;
+  removeExtraPoliceOfficer: (patrol: WorldPatrol) => void;
+  spawnExtraPoliceCar: (x: number, z: number, yaw: number, id: string) => WorldTrafficCar;
+  removeExtraPoliceCar: (car: WorldTrafficCar) => void;
 }
 
 /**
@@ -5143,30 +5156,27 @@ export function buildOakbridgeWorld(
   });
 
   // =========================================================================
-  // POLICE PATROLS ON FOOT
+  // POLICE PATROLS ON FOOT (doubled from 3 to 6 officers!)
   // =========================================================================
-  const patrolRoutes: THREE.Vector2[][] = [
-    [
-      new THREE.Vector2(-21, -22),
-      new THREE.Vector2(26, -22),
-      new THREE.Vector2(26, -2),
-      new THREE.Vector2(-21, -2),
-    ],
-    [
-      new THREE.Vector2(-61, -33),
-      new THREE.Vector2(-61, 19),
-      new THREE.Vector2(-97, 19),
-      new THREE.Vector2(-97, -33),
-    ],
-    [
-      new THREE.Vector2(79, -22),
-      new THREE.Vector2(89, -22),
-      new THREE.Vector2(89, 19),
-      new THREE.Vector2(79, 19),
-    ],
-  ];
+  const attachPolicePistol = (rig: CharacterRig): THREE.Object3D | undefined => {
+    const parent = rig.rightForearm ?? rig.rightArm;
+    if (!parent) return undefined;
+    const { pistol } = buildPistolModel();
+    pistol.position.set(0, -0.35, 0.11);
+    pistol.rotation.x = Math.PI * 0.5;
+    pistol.scale.setScalar(1.3);
+    pistol.visible = false;
+    parent.add(pistol);
+    return pistol;
+  };
 
-  patrolRoutes.forEach((waypoints, idx) => {
+  const createPoliceOfficer = (
+    id: string,
+    name: string,
+    waypoints: THREE.Vector2[],
+    isExtraSpawn = false,
+    hasStache = false,
+  ): WorldPatrol => {
     const start = waypoints[0];
     const patrolDistrict = getDistrictAt(start.x, start.y, false);
     const patrolWealth = getDistrictWealthClass(patrolDistrict.id);
@@ -5176,27 +5186,23 @@ export function buildOakbridgeWorld(
         shirtHex: '#1e3a8a',
         pantsHex: '#172554',
         isPolice: true,
-        hasStache: idx === 0,
+        hasStache,
         wealthClass: patrolWealth,
       },
       anisotropy,
     );
-    rig.root.position.set(start.x, 0, start.y);
+    const pistolMesh = attachPolicePistol(rig);
+    const startY = groundHeightAt(start.x, start.y, false);
+    rig.root.position.set(start.x, startY, start.y);
     surfaceGroup.add(rig.root);
 
-    for (let wi = 0; wi < waypoints.length; wi++) {
-      const a = waypoints[wi];
-      const b = waypoints[(wi + 1) % waypoints.length];
-      exclusionSegments.push({ x1: a.x, z1: a.y, x2: b.x, z2: b.y, halfWidth: 1.7 });
-    }
-
-    patrols.push({
-      id: `cop-${idx}`,
-      name: `Polizist ${idx + 1}`,
+    const officer: WorldPatrol = {
+      id,
+      name,
       rig,
       waypoints,
-      currentIdx: 1,
-      ...createRagdollState(start.x, start.y, 0),
+      currentIdx: waypoints.length > 1 ? 1 : 0,
+      ...createRagdollState(start.x, start.y, startY),
       speed: 2.8,
       state: 'walking',
       hits: 0,
@@ -5205,8 +5211,183 @@ export function buildOakbridgeWorld(
       vanImpactCooldown: 0,
       organs: generateNpcOrgans(patrolWealth),
       wealthClass: patrolWealth,
-    });
+      isExtraSpawn,
+      shootCooldown: 0.9 + Math.random() * 0.7,
+      despawned: false,
+      pistolMesh,
+      weaponDrawn: false,
+      chasingPlayer: false,
+      arrestTimer: 0,
+    };
+    patrols.push(officer);
+    return officer;
+  };
+
+  const patrolRoutes: THREE.Vector2[][] = [
+    // Downtown (marktplatz) — 2 officers
+    [
+      new THREE.Vector2(-21, -22),
+      new THREE.Vector2(26, -22),
+      new THREE.Vector2(26, -2),
+      new THREE.Vector2(-21, -2),
+    ],
+    // Westside (maple_heights) — officer 1
+    [
+      new THREE.Vector2(-61, -33),
+      new THREE.Vector2(-61, 19),
+      new THREE.Vector2(-97, 19),
+      new THREE.Vector2(-97, -33),
+    ],
+    // East Harbor (hafenviertel) — officer 1
+    [
+      new THREE.Vector2(79, -22),
+      new THREE.Vector2(89, -22),
+      new THREE.Vector2(89, 19),
+      new THREE.Vector2(79, 19),
+    ],
+    // Downtown (marktplatz) — officer 2
+    [
+      new THREE.Vector2(26, -2),
+      new THREE.Vector2(-21, -2),
+      new THREE.Vector2(-21, 20),
+      new THREE.Vector2(26, 20),
+    ],
+    // Northwood (pinehurst) — officer 1
+    [
+      new THREE.Vector2(-48, -90),
+      new THREE.Vector2(38, -90),
+      new THREE.Vector2(38, -56),
+      new THREE.Vector2(-48, -56),
+    ],
+    // Southbridge (rustmill) — officer 1
+    [
+      new THREE.Vector2(-52, 72),
+      new THREE.Vector2(30, 72),
+      new THREE.Vector2(30, 94),
+      new THREE.Vector2(-52, 94),
+    ],
+    // Westside (maple_heights) — officer 2
+    [
+      new THREE.Vector2(-70, -28),
+      new THREE.Vector2(-70, 24),
+      new THREE.Vector2(-100, 24),
+      new THREE.Vector2(-100, -28),
+    ],
+    // East Harbor (hafenviertel) — officer 2
+    [
+      new THREE.Vector2(96, -34),
+      new THREE.Vector2(118, -34),
+      new THREE.Vector2(118, 22),
+      new THREE.Vector2(96, 22),
+    ],
+    // Northwood (pinehurst) — officer 2
+    [
+      new THREE.Vector2(-90, -96),
+      new THREE.Vector2(-56, -96),
+      new THREE.Vector2(-56, -62),
+      new THREE.Vector2(-90, -62),
+    ],
+    // Southbridge (rustmill) — officer 2
+    [
+      new THREE.Vector2(-42, 96),
+      new THREE.Vector2(28, 96),
+      new THREE.Vector2(28, 72),
+      new THREE.Vector2(-42, 72),
+    ],
+  ];
+
+  patrolRoutes.forEach((waypoints, idx) => {
+    for (let wi = 0; wi < waypoints.length; wi++) {
+      const a = waypoints[wi];
+      const b = waypoints[(wi + 1) % waypoints.length];
+      exclusionSegments.push({ x1: a.x, z1: a.y, x2: b.x, z2: b.y, halfWidth: 1.7 });
+    }
+    createPoliceOfficer(
+      `cop-${idx}`,
+      `Polizist ${idx + 1}`,
+      waypoints,
+      false,
+      idx % 2 === 0,
+    );
   });
+
+  const spawnExtraPoliceOfficer = (
+    x: number,
+    z: number,
+    id: string,
+    name: string,
+  ): WorldPatrol => {
+    const wps = [
+      new THREE.Vector2(x, z),
+      new THREE.Vector2(-10, -2),
+    ];
+    return createPoliceOfficer(id, name, wps, true, Math.random() < 0.45);
+  };
+
+  const removeExtraPoliceOfficer = (patrol: WorldPatrol) => {
+    surfaceGroup.remove(patrol.rig.root);
+    const idx = patrols.indexOf(patrol);
+    if (idx !== -1) patrols.splice(idx, 1);
+  };
+
+  const spawnExtraPoliceCar = (
+    x: number,
+    z: number,
+    yaw: number,
+    id: string,
+  ): WorldTrafficCar => {
+    const { car, bodyPivot, wheels, headLightMat, tailLightMat } = buildCarMesh(0x1e3a8a, true);
+    const gy = groundHeightAt(x, z, false);
+    car.position.set(x, gy, z);
+    car.rotation.y = yaw;
+    surfaceGroup.add(car);
+    const policeCar: WorldTrafficCar = {
+      id,
+      carName: 'Einsatzwagen',
+      mesh: car,
+      bodyPivot,
+      wheels,
+      headLightMat,
+      tailLightMat,
+      waypoints: [new THREE.Vector2(x, z)],
+      currentIdx: 0,
+      x,
+      z,
+      yaw,
+      vx: 0,
+      vz: 0,
+      angVelY: 0,
+      pitch: 0,
+      pitchVel: 0,
+      roll: 0,
+      rollVel: 0,
+      stunTimer: 0,
+      baseSpeed: 11.2,
+      currentSpeed: 0,
+      speed: 0,
+      steerAngle: 0,
+      colorHex: '#2563eb',
+      honkCooldown: 0,
+      waitTimer: 0,
+      bypassTimer: 0,
+      isPolice: true,
+      hasDriver: true,
+      hijacked: false,
+      isPlayerControlled: false,
+      driverName: 'Einsatzpolizist',
+      driverWealth: 'middle',
+      isChasingSpawn: true,
+      shootCooldown: 1.4,
+    };
+    trafficCars.push(policeCar);
+    return policeCar;
+  };
+
+  const removeExtraPoliceCar = (car: WorldTrafficCar) => {
+    surfaceGroup.remove(car.mesh);
+    const idx = trafficCars.indexOf(car);
+    if (idx !== -1) trafficCars.splice(idx, 1);
+  };
 
   // =========================================================================
   // STREET & GAS STATION CUSTOMER PEDESTRIAN NPCs (Wealth-tiered per District!)
@@ -6956,5 +7137,9 @@ export function buildOakbridgeWorld(
     lampBulbInst: bulbInst,
     puddleInst,
     puddleMat,
+    spawnExtraPoliceOfficer,
+    removeExtraPoliceOfficer,
+    spawnExtraPoliceCar,
+    removeExtraPoliceCar,
   };
 }

@@ -9,6 +9,7 @@ import {
   Focus,
   Hammer,
   Hand,
+  Heart,
   HelpCircle,
   Lock,
   Map as MapIcon,
@@ -16,6 +17,7 @@ import {
   Moon,
   Navigation,
   Settings,
+  Star,
   Sun,
   Sunrise,
   Sunset,
@@ -38,6 +40,10 @@ import {
   canAimWeapon,
   MAX_VAN_HOOKS,
 } from '../game/combatPhysics';
+import {
+  LOW_HEALTH_VIGNETTE_THRESHOLD,
+  PLAYER_MAX_HEALTH,
+} from '../game/policeSystem';
 import { GAS_SHOP_ITEMS, getOwnedHotbarConsumables } from '../game/consumables';
 import {
   AUTO_SHOP_UPGRADES,
@@ -252,6 +258,14 @@ export function HudOverlay({
   const vanParkedInAutoShop = hud.vanInAutoShop && !hud.vanUnderground && !hud.inVehicle;
   const ownedHotbarItems = getOwnedHotbarConsumables(consumables);
   const organTotalVal = playerOrgans.reduce((s, o) => s + o.value, 0);
+  const hp = Math.max(0, Math.min(hud.playerMaxHealth ?? PLAYER_MAX_HEALTH, hud.playerHealth ?? PLAYER_MAX_HEALTH));
+  const maxHp = hud.playerMaxHealth ?? PLAYER_MAX_HEALTH;
+  const hpPct = Math.round((hp / maxHp) * 100);
+  const lowHpVignette = hp < LOW_HEALTH_VIGNETTE_THRESHOLD;
+  const hitFlashOpacity = Math.min(0.65, (hud.damageFlash ?? 0) * 0.65);
+  const wantedLevel = hud.police?.wantedLevel ?? 0;
+  const escapeTimer = Math.ceil(hud.police?.escapeTimer ?? 0);
+  const inEscapeZone = Boolean(hud.police?.inEscapeZone);
 
   const wpDist = waypoint
     ? getDistanceMeters(hud.playerX, hud.playerZ, waypoint.x, waypoint.z)
@@ -428,6 +442,22 @@ export function HudOverlay({
 
   return (
     <>
+      {/* LOW-HEALTH RED VIGNETTE (< 30 HP) */}
+      {(lowHpVignette || hitFlashOpacity > 0.01) && (
+        <div
+          data-testid="low-health-vignette"
+          aria-hidden="true"
+          className={`pointer-events-none fixed inset-0 z-10 transition-opacity duration-150 ${
+            lowHpVignette ? 'animate-pulse' : ''
+          }`}
+          style={{
+            background: `radial-gradient(ellipse at center, rgba(220,38,38,0) 42%, rgba(185,28,28,${
+              lowHpVignette ? Math.max(0.62, hitFlashOpacity) : hitFlashOpacity
+            }) 100%)`,
+          }}
+        />
+      )}
+
       {/* TOP BAR HUD */}
       <div
         className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-2.5 sm:gap-3 sm:p-4"
@@ -595,8 +625,99 @@ export function HudOverlay({
           </div>
         </div>
 
+        {/* TOP-CENTER: Wanted Stars & Escape Status */}
+        {wantedLevel > 0 && (
+          <div
+            data-testid="wanted-hud"
+            className="pointer-events-none flex flex-col items-center gap-1"
+          >
+            <div className="ob-panel flex items-center gap-1.5 rounded-xl border-rose-500/55 px-3.5 py-2 shadow-lg">
+              <div className="flex items-center gap-0.5" aria-label={`Fahndung ${wantedLevel} von 5 Sternen`}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <Star
+                    key={n}
+                    className={`h-4 w-4 sm:h-5 sm:w-5 transition-colors ${
+                      n <= wantedLevel
+                        ? wantedLevel >= 3
+                          ? 'fill-rose-500 text-rose-400 animate-pulse'
+                          : 'fill-amber-400 text-amber-300'
+                        : 'text-neutral-700'
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className="hidden sm:inline text-[11px] font-bold uppercase tracking-wider text-rose-300 ml-1">
+                {hud.police?.statusLabel}
+              </span>
+            </div>
+            <div className="ob-panel rounded-lg px-2.5 py-1 text-[10px] sm:text-[11px] font-semibold text-neutral-200 whitespace-nowrap">
+              {wantedLevel <= 2 ? (
+                <span>Entkommen: Stadtteil verlassen</span>
+              ) : inEscapeZone ? (
+                <span className="text-emerald-300 font-mono-num">
+                  Waldstück-Versteck: {escapeTimer}s bis entkommen
+                </span>
+              ) : (
+                <span className="text-amber-300">
+                  Entkommen: 60s im West-Waldstück warten
+                </span>
+              )}
+            </div>
+            {(hud.police?.arrestProgress ?? 0) > 0.01 && (
+              <div
+                data-testid="arrest-progress-hud"
+                className="ob-panel w-52 rounded-lg border-rose-500/70 px-3 py-1.5 text-center"
+              >
+                <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                  Verhaftung… (Schlagen!)
+                </div>
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
+                  <div
+                    className="h-full rounded-full bg-rose-500 transition-[width] duration-75"
+                    style={{ width: `${Math.min(100, Math.round((hud.police?.arrestProgress ?? 0) * 100))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* TOP-RIGHT: Readouts + Quick QoL Utility Buttons */}
         <div className="pointer-events-auto relative flex shrink-0 items-start gap-1.5 sm:gap-2">
+          {/* Health Bar Readout */}
+          <div
+            data-testid="hud-health"
+            className={`ob-panel rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 min-w-[78px] sm:min-w-[104px] ${
+              lowHpVignette ? 'border-rose-500/70' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5 text-[10px] font-medium uppercase tracking-wider leading-none">
+              <span className="inline-flex items-center gap-1 text-neutral-400">
+                <Heart
+                  className={`h-3 w-3 ${
+                    lowHpVignette ? 'fill-rose-500 text-rose-400 animate-pulse' : 'fill-emerald-400/80 text-emerald-400'
+                  }`}
+                />
+                HP
+              </span>
+              <span
+                className={`font-mono-num font-bold ${
+                  lowHpVignette ? 'text-rose-400' : hp <= 60 ? 'text-amber-300' : 'text-emerald-300'
+                }`}
+              >
+                {hp}
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
+              <div
+                className={`h-full rounded-full transition-all duration-150 ${
+                  lowHpVignette ? 'bg-rose-500' : hp <= 60 ? 'bg-amber-400' : 'bg-emerald-400'
+                }`}
+                style={{ width: `${hpPct}%` }}
+              />
+            </div>
+          </div>
+
           {/* Organs Readout */}
           {hud.organCount > 0 && (
             <div className="ob-panel rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-2 text-right">

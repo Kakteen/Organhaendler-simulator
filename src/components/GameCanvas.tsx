@@ -7,6 +7,7 @@ import {
   ConsumableItem,
   ControlSettings,
   DisguiseId,
+  EndScreenState,
   HudSnapshot,
   InputState,
   InteractablePoint,
@@ -115,6 +116,33 @@ import {
   updateSuspicionAndAlerts,
 } from '../game/stealth';
 import {
+  ARREST_DISTANCE_METERS,
+  ARREST_DURATION_SEC,
+  ARREST_VEHICLE_DOOR_DIST,
+  cancelPoliceArrest,
+  computeArrestPenalty,
+  computeDeathPenalty,
+  createInitialPoliceRuntimeState,
+  getDesiredChasingPoliceCars,
+  getDesiredExtraPoliceCount,
+  HOSPITAL_RESPAWN,
+  isInsideWaldstueckSafeZone,
+  PLAYER_MAX_HEALTH,
+  POLICE_BODY_DESPAWN_SEC,
+  POLICE_CAR_SPAWN_POINTS,
+  POLICE_SHOOT_COOLDOWN_SEC,
+  POLICE_SHOT_DAMAGE_BODY,
+  POLICE_SHOT_DAMAGE_HEAD,
+  POLICE_STATION_REINFORCE_SPAWNS,
+  POLICE_STATION_RESPAWN,
+  registerPoliceAttack,
+  registerPoliceKill,
+  rollPoliceShotHit,
+  stepPoliceEscape,
+  toPoliceAlertSnapshot,
+  WALDSTUECK_SAFE_BOUNDS,
+} from '../game/policeSystem';
+import {
   CASUAL_DIALOGS,
   createSpeechBubble,
   PANIC_DIALOGS,
@@ -167,6 +195,9 @@ interface GameCanvasProps {
   ) => void;
   onProgressChange: (progress: SavedProgress) => void;
   onHudUpdate: (snapshot: HudSnapshot) => void;
+  respawnSignal?: { seq: number; kind: 'arrested' | 'dead' } | null;
+  onPlayerArrested?: (penalty: EndScreenState) => void;
+  onPlayerDied?: (penalty: EndScreenState) => void;
 }
 
 const _fwd = new THREE.Vector3();
@@ -216,6 +247,9 @@ export function GameCanvas({
   onHangNpcOnHook,
   onProgressChange,
   onHudUpdate,
+  respawnSignal = null,
+  onPlayerArrested,
+  onPlayerDied,
 }: GameCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -243,6 +277,8 @@ export function GameCanvas({
   const pedLodRef = useRef<Map<string, number>>(new Map());
   const pendingConsumableRef = useRef<ConsumableItem | null>(null);
   const pendingTimePresetRef = useRef<number | null>(null);
+  const pendingRespawnRef = useRef<{ seq: number; kind: 'arrested' | 'dead' } | null>(null);
+  const lastRespawnSeqRef = useRef<number>(0);
   const customizationRef = useRef<CharacterCustomization | undefined>(customization);
   customizationRef.current = customization;
   const businessRef = useRef<BusinessState | undefined>(business);
@@ -259,6 +295,13 @@ export function GameCanvas({
       pendingTimePresetRef.current = timePresetTrigger.minutes;
     }
   }, [timePresetTrigger]);
+
+  useEffect(() => {
+    if (respawnSignal && respawnSignal.seq !== lastRespawnSeqRef.current) {
+      lastRespawnSeqRef.current = respawnSignal.seq;
+      pendingRespawnRef.current = respawnSignal;
+    }
+  }, [respawnSignal]);
 
   const onOpenOrganBuyerRef = useRef(onOpenOrganBuyer);
   onOpenOrganBuyerRef.current = onOpenOrganBuyer;
@@ -288,6 +331,10 @@ export function GameCanvas({
   onProgressRef.current = onProgressChange;
   const onHudRef = useRef(onHudUpdate);
   onHudRef.current = onHudUpdate;
+  const onArrestedRef = useRef(onPlayerArrested);
+  onArrestedRef.current = onPlayerArrested;
+  const onDiedRef = useRef(onPlayerDied);
+  onDiedRef.current = onPlayerDied;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -473,6 +520,21 @@ export function GameCanvas({
     const tracerStart = new THREE.Vector3();
     const tracerEnd = new THREE.Vector3();
 
+    // Pre-allocated enemy police gunshot tracer & muzzle flash
+    const copTracerPositions = new Float32Array(6);
+    const copTracerGeo = new THREE.BufferGeometry();
+    copTracerGeo.setAttribute('position', new THREE.BufferAttribute(copTracerPositions, 3));
+    const copTracerMat = new THREE.LineBasicMaterial({
+      color: 0xf87171,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const copTracerLine = new THREE.Line(copTracerGeo, copTracerMat);
+    copTracerLine.visible = false;
+    copTracerLine.frustumCulled = false;
+    scene.add(copTracerLine);
+    let copTracerTimer = 0;
+
     const muzzleFlashMat = new THREE.MeshBasicMaterial({
       color: 0xfde047,
       transparent: true,
@@ -630,6 +692,21 @@ export function GameCanvas({
     let tracerTimer = 0;
     let fireEffectTimer = 0;
     let fireEffectSuppressed = false;
+    let playerHealth = PLAYER_MAX_HEALTH;
+    let damageFlash = 0;
+    let endScreenActive = false;
+    const policeState = createInitialPoliceRuntimeState();
+    const extraPatrols: WorldPatrol[] = [];
+    const extraPoliceCars: WorldTrafficCar[] = [];
+    let extraPoliceSpawnSeq = 0;
+    let extraCarSpawnSeq = 0;
+    let lastPlayerSeenX = playerX;
+    let lastPlayerSeenZ = playerZ;
+    let prevTrackPlayerX = playerX;
+    let prevTrackPlayerZ = playerZ;
+    let playerIsMoving = false;
+    let hasSeenPlayer = false;
+    let sirenFlashAccum = 0;
 
     let camYaw = playerYaw;
     let camPitch = 0.32;
@@ -1549,6 +1626,268 @@ export function GameCanvas({
         lastPoolLimit = -1;
       }
 
+      // Helper to remove all extra spawned police units & cars
+      const cleanupExtraPolice = () => {
+        for (const ep of extraPatrols) {
+          world.removeExtraPoliceOfficer(ep);
+        }
+        extraPatrols.length = 0;
+        for (const ec of extraPoliceCars) {
+          world.removeExtraPoliceCar(ec);
+        }
+        extraPoliceCars.length = 0;
+      };
+
+      const isPatrolNpc = (npc: WorldPedestrian | WorldPatrol): npc is WorldPatrol =>
+        world.patrols.includes(npc as WorldPatrol);
+
+      const triggerArrest = () => {
+        if (endScreenActive) return;
+        endScreenActive = true;
+        const curProg = progressRef.current;
+        const penalty = computeArrestPenalty(
+          policeState.wantedLevel,
+          curProg.organs.length,
+          curProg.cash,
+        );
+        const updatedProg: SavedProgress = {
+          ...curProg,
+          cash: penalty.remainingCash,
+          organs: [],
+        };
+        progressRef.current = updatedProg;
+        onProgressRef.current(updatedProg);
+        soundEngine.updatePoliceSirens(false, 0, true, true);
+        soundEngine.updateVehicleAudio(false, 0, 0, true);
+        copTracerLine.visible = false;
+        onArrestedRef.current?.(penalty);
+        clockHudDirty = true;
+      };
+
+      const triggerDeath = () => {
+        if (endScreenActive) return;
+        endScreenActive = true;
+        playerHealth = 0;
+        const curProg = progressRef.current;
+        const penalty = computeDeathPenalty(curProg.organs.length, curProg.cash);
+        const updatedProg: SavedProgress = {
+          ...curProg,
+          cash: 0,
+          organs: [],
+        };
+        progressRef.current = updatedProg;
+        onProgressRef.current(updatedProg);
+        soundEngine.updatePoliceSirens(false, 0, true, true);
+        soundEngine.updateVehicleAudio(false, 0, 0, true);
+        copTracerLine.visible = false;
+        onDiedRef.current?.(penalty);
+        clockHudDirty = true;
+      };
+
+      const applyPoliceBulletDamage = (
+        shooterX: number,
+        shooterY: number,
+        shooterZ: number,
+        isHeadshot: boolean,
+        shooterDist: number,
+      ) => {
+        if (
+          endScreenActive ||
+          isUnderground ||
+          inVanInterior ||
+          inBuildingInterior ||
+          isInsideWaldstueckSafeZone(playerX, playerZ)
+        ) {
+          return;
+        }
+
+        const isHit = rollPoliceShotHit(playerIsMoving);
+        const targetY = playerY + (inVehicle ? 1.32 : isHeadshot ? 1.62 : 1.08);
+        let endX = playerX;
+        let endY = targetY;
+        let endZ = playerZ;
+        if (!isHit) {
+          // Draw tracer visibly off-target when shot misses a moving player
+          const dx = playerX - shooterX;
+          const dz = playerZ - shooterZ;
+          const len = Math.max(0.01, Math.hypot(dx, dz));
+          const perpX = -dz / len;
+          const perpZ = dx / len;
+          const side = Math.random() < 0.5 ? -1 : 1;
+          const missOffset = 1.2 + Math.random() * 0.55;
+          endX += perpX * side * missOffset;
+          endZ += perpZ * side * missOffset;
+          endY += (Math.random() - 0.5) * 0.5;
+        }
+
+        // Draw red enemy bullet tracer
+        copTracerPositions[0] = shooterX;
+        copTracerPositions[1] = shooterY;
+        copTracerPositions[2] = shooterZ;
+        copTracerPositions[3] = endX;
+        copTracerPositions[4] = endY;
+        copTracerPositions[5] = endZ;
+        copTracerGeo.attributes.position.needsUpdate = true;
+        copTracerLine.visible = true;
+        copTracerTimer = 0.18;
+
+        soundEngine.playPistolShot({ x: shooterX, y: shooterY, z: shooterZ }, 'street');
+        if (!isHit) {
+          if (shooterDist < 40) {
+            showToast('Schuss verfehlt!');
+          }
+          return;
+        }
+
+        const dmg = isHeadshot ? POLICE_SHOT_DAMAGE_HEAD : POLICE_SHOT_DAMAGE_BODY;
+        playerHealth = Math.max(0, playerHealth - dmg);
+        damageFlash = isHeadshot ? 0.95 : 0.68;
+        camShake = Math.max(camShake, isHeadshot ? 0.28 : 0.16);
+
+        soundEngine.playBulletFleshImpact(
+          isHeadshot,
+          { x: playerX, y: playerY + 1.1, z: playerZ },
+          'street',
+        );
+        if (shooterDist < 40) {
+          showToast(
+            isHeadshot
+              ? `Kopfschuss! -${dmg} HP (${playerHealth}/${PLAYER_MAX_HEALTH})`
+              : `Getroffen! -${dmg} HP (${playerHealth}/${PLAYER_MAX_HEALTH})`,
+          );
+        }
+        clockHudDirty = true;
+        if (playerHealth <= 0) {
+          triggerDeath();
+        }
+      };
+
+      const hasLineOfSightToPlayer = (fromX: number, fromY: number, fromZ: number, maxDist: number): boolean => {
+        const dx = playerX - fromX;
+        const targetY = playerY + (inVehicle ? 1.25 : 1.15);
+        const dy = targetY - fromY;
+        const dz = playerZ - fromZ;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > maxDist || dist < 0.05) return dist <= maxDist;
+        const hit = raycastSurfaceColliders(
+          { x: fromX, y: fromY, z: fromZ },
+          { x: dx / dist, y: dy / dist, z: dz / dist },
+          dist,
+          world.surfaceColliders,
+          0.6,
+          0.2,
+        );
+        return !hit || hit.distance >= dist - 0.65;
+      };
+
+      // Handle Respawn from Arrested / Dead screen
+      if (pendingRespawnRef.current) {
+        const req = pendingRespawnRef.current;
+        pendingRespawnRef.current = null;
+        const loc = req.kind === 'arrested' ? POLICE_STATION_RESPAWN : HOSPITAL_RESPAWN;
+
+        // Dismount vehicle / interiors cleanly
+        if (activeCar) {
+          activeCar.isPlayerControlled = false;
+          activeCar = null;
+        }
+        inVehicle = false;
+        inVanInterior = false;
+        inBuildingInterior = false;
+        activeBuilding = null;
+        isUnderground = false;
+        vanUnderground = false;
+        carriedPed = null;
+        world.surfaceGroup.visible = true;
+        world.undergroundGroup.visible = false;
+        world.vanInteriorGroup.visible = false;
+        world.buildingInteriors.group.visible = false;
+
+        // Place player right outside Police Station or Hospital
+        playerX = loc.playerX;
+        playerZ = loc.playerZ;
+        playerY = world.groundHeightAt(playerX, playerZ, false);
+        playerVelY = 0;
+        playerYaw = loc.playerYaw;
+        isGrounded = true;
+
+        // Park Black Van right in front on the road
+        world.playerVan.x = loc.vanX;
+        world.playerVan.z = loc.vanZ;
+        world.playerVan.yaw = loc.vanYaw;
+        world.playerVan.speed = 0;
+        world.playerVan.steerAngle = 0;
+        const vanGroundY = world.groundHeightAt(loc.vanX, loc.vanZ, false);
+        world.playerVan.mesh.visible = true;
+        world.playerVan.mesh.position.set(loc.vanX, vanGroundY, loc.vanZ);
+        world.playerVan.mesh.rotation.set(0, loc.vanYaw, 0);
+        vanPhys.vx = 0;
+        vanPhys.vz = 0;
+        vanPhys.angVelY = 0;
+        vanPhys.pitch = 0;
+        vanPhys.pitchVel = 0;
+        vanPhys.roll = 0;
+        vanPhys.rollVel = 0;
+        vanPhys.chassisY = vanGroundY;
+        vanPhys.chassisVelY = 0;
+
+        // Reset police, health, end screen state
+        playerHealth = PLAYER_MAX_HEALTH;
+        damageFlash = 0;
+        endScreenActive = false;
+        policeState.wantedLevel = 0;
+        policeState.attackCounter = 0;
+        policeState.wantedDistrict = null;
+        policeState.escapeTimer = 0;
+        policeState.inEscapeZone = false;
+        policeState.suspicionPercent = 0;
+        policeState.arrestProgress = 0;
+        hasSeenPlayer = false;
+        cleanupExtraPolice();
+        for (const p of world.patrols) {
+          const wp = p.waypoints[0];
+          const py = world.groundHeightAt(wp.x, wp.y, false);
+          Object.assign(p, createRagdollState(wp.x, wp.y, py));
+          p.currentIdx = p.waypoints.length > 1 ? 1 : 0;
+          p.hits = 0;
+          p.state = 'walking';
+          p.respawnTimer = 0;
+          p.despawned = false;
+          p.chasingPlayer = false;
+          p.weaponDrawn = false;
+          p.arrestTimer = 0;
+          if (p.pistolMesh) p.pistolMesh.visible = false;
+          p.severedLimbs = createInitialSeveredLimbs();
+          syncCharacterDismemberment(p.rig, p.severedLimbs, true);
+          p.rig.root.visible = true;
+          p.rig.root.position.set(wp.x, py, wp.y);
+          p.rig.root.rotation.set(0, 0, 0);
+          applyRagdollPose(p.rig, p.limbs);
+        }
+
+        agent47.root.visible = true;
+        agent47.root.position.set(playerX, playerY, playerZ);
+        agent47.root.rotation.y = playerYaw;
+        camYaw = playerYaw;
+        camPitch = 0.28;
+        cameraSnapped = false;
+        copTracerLine.visible = false;
+        showToast(
+          req.kind === 'arrested'
+            ? 'Entlassen vor der Polizeistation — Dein Van steht davor.'
+            : 'Respawn vor dem Krankenhaus — Dein Van steht davor.',
+        );
+        clockHudDirty = true;
+      }
+
+      if (copTracerTimer > 0) {
+        copTracerTimer -= dt;
+        if (copTracerTimer <= 0) copTracerLine.visible = false;
+      }
+      if (damageFlash > 0) {
+        damageFlash = Math.max(0, damageFlash - dt * 1.65);
+      }
+
       // Sync World Clock & Dynamic Weather (honors Settings overrides even while paused)
       if (pausedRef.current) {
         wasEverPaused = true;
@@ -1861,7 +2200,7 @@ export function GameCanvas({
       let aimHeadLocked = false;
       const findAimedPed = (
         range: number,
-      ): { ped: WorldPedestrian; isHeadshot: boolean } | null => {
+      ): { ped: WorldPedestrian | WorldPatrol; isHeadshot: boolean } | null => {
         camera.updateMatrixWorld();
         _ndc.set(0, 0);
         _raycaster.setFromCamera(_ndc, camera);
@@ -1874,10 +2213,14 @@ export function GameCanvas({
           0.2,
         );
         const maxSightDist = solidWallHit ? solidWallHit.distance + 0.25 : range;
-        let closestPed: WorldPedestrian | null = null;
+        let closestPed: WorldPedestrian | WorldPatrol | null = null;
         let closestIsHeadshot = false;
         let closestCamDist = Infinity;
-        for (const ped of world.pedestrians) {
+        const candidates: Array<WorldPedestrian | WorldPatrol> = isUnderground
+          ? world.pedestrians
+          : [...world.pedestrians, ...world.patrols];
+        for (const ped of candidates) {
+          if ('despawned' in ped && ped.despawned) continue;
           if (
             ped.state !== 'walking' &&
             ped.state !== 'getting_up' &&
@@ -1911,9 +2254,10 @@ export function GameCanvas({
         return closestPed ? { ped: closestPed, isHeadshot: closestIsHeadshot } : null;
       };
 
-      if (pausedRef.current) {
+      if (pausedRef.current || endScreenActive) {
         soundEngine.updateVehicleAudio(false, 0, 0, true);
         soundEngine.updateAmbientAudio(false, isUnderground, true);
+        soundEngine.updatePoliceSirens(false, 0, true, true);
         if (!inVanInterior && !inBuildingInterior) {
           sunLight.position.set(
             playerX + activeLighting.sunPosition.x * 0.55,
@@ -2436,9 +2780,13 @@ export function GameCanvas({
 
               const fX = Math.sin(playerYaw);
               const fZ = Math.cos(playerYaw);
-              let bestPed: WorldPedestrian | null = null;
+              let bestPed: WorldPedestrian | WorldPatrol | null = null;
               let bestIsHeadshot = false;
               let bestDist = Infinity;
+
+              const attackableTargets: Array<WorldPedestrian | WorldPatrol> = isUnderground
+                ? world.pedestrians
+                : [...world.pedestrians, ...world.patrols];
 
               if (isAiming && isRanged) {
                 const aimed = findAimedPed(range);
@@ -2447,7 +2795,8 @@ export function GameCanvas({
                   bestIsHeadshot = aimed.isHeadshot || aimHeadLocked;
                 }
               } else {
-                for (const ped of world.pedestrians) {
+                for (const ped of attackableTargets) {
+                  if ('despawned' in ped && ped.despawned) continue;
                   if (
                     ped.state !== 'walking' &&
                     ped.state !== 'getting_up' &&
@@ -2467,11 +2816,12 @@ export function GameCanvas({
                 }
               }
 
-              let downedShotPed: WorldPedestrian | null = null;
+              let downedShotPed: WorldPedestrian | WorldPatrol | null = null;
               const activeShotColliders = isUnderground ? world.undergroundColliders : world.surfaceColliders;
               if (isRanged && !bestPed) {
                 let bestDownDist = Infinity;
-                for (const ped of world.pedestrians) {
+                for (const ped of attackableTargets) {
+                  if ('despawned' in ped && ped.despawned) continue;
                   if (
                     ped.state !== 'knocked_out' &&
                     ped.state !== 'ragdoll_ko' &&
@@ -2677,6 +3027,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               }
 
               if (bestPed) {
+                const hitIsCop = isPatrolNpc(bestPed);
                 const hitDirX = isRanged && Math.hypot(_shotDir.x, _shotDir.z) > 0.05 ? _shotDir.x : fX;
                 const hitDirZ = isRanged && Math.hypot(_shotDir.x, _shotDir.z) > 0.05 ? _shotDir.z : fZ;
                 const outcome = applyPlayerAttackHit(
@@ -2687,6 +3038,43 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                   Math.random(),
                   bestIsHeadshot,
                 );
+                if (hitIsCop) {
+                  const cop = bestPed as WorldPatrol;
+                  // Interrupt active arrest whenever the officer is hit/punched
+                  const wasArresting = (cop.arrestTimer ?? 0) > 0.02;
+                  cop.arrestTimer = 0;
+                  if (wasArresting) {
+                    cancelPoliceArrest(policeState);
+                    showToast(`${cop.name}: Verhaftung abgebrochen!`);
+                  }
+
+                  const curDist = getDistrictAt(playerX, playerZ, isUnderground);
+                  const wRes = registerPoliceAttack(policeState, curDist.id);
+                  lastPlayerSeenX = playerX;
+                  lastPlayerSeenZ = playerZ;
+                  hasSeenPlayer = true;
+                  if (outcome.knockedOut) {
+                    bestPed.respawnTimer = POLICE_BODY_DESPAWN_SEC;
+                    bestPed.staysDown = true;
+                    const kRes = registerPoliceKill(policeState, curDist.id);
+                    if (kRes.wantedChanged) {
+                      showToast(
+                        `FAHNDUNG: ${kRes.newLevel} Sterne! Du hast einen Polizisten getötet!`,
+                      );
+                    } else {
+                      showToast(`${bestPed.name} getötet — nicht tragbar (60s)`);
+                    }
+                  } else if (wRes.wantedChanged) {
+                    showToast(
+                      wRes.newLevel >= 3
+                        ? `FAHNDUNG: ${wRes.newLevel} Sterne! Polizei eröffnet das Feuer!`
+                        : wRes.newLevel === 2
+                          ? `FAHNDUNG: 2 Sterne! Polizei sucht aktiv nach dir!`
+                          : `GESUCHT: 1 Stern! Du hast einen Polizisten angegriffen!`,
+                    );
+                  }
+                  clockHudDirty = true;
+                }
                 if (isRanged) {
                   const woundY = bestPed.y + (outcome.headshot ? 1.62 : 1.08);
                   world.goreSystem.spawnGunshotBlood(
@@ -2712,11 +3100,19 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                     { x: bestPed.x, y: bestPed.y, z: bestPed.z },
                     inVanInterior ? 'room' : 'street',
                   );
-                  showToast(
-                    outcome.headshot
-                      ? `Kopftreffer! ${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`
-                      : `${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`,
-                  );
+                  if (!hitIsCop) {
+                    showToast(
+                      outcome.headshot
+                        ? `Kopftreffer! ${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`
+                        : `${bestPed.name} ist bewusstlos! [${formatKeyCode(kb.interact)}] zum Aufheben`,
+                    );
+                  } else {
+                    showToast(
+                      outcome.headshot
+                        ? `Kopftreffer! ${bestPed.name} getötet — nicht tragbar (60s)`
+                        : `${bestPed.name} getötet — nicht tragbar (60s)`,
+                    );
+                  }
                 } else if (outcome.knockdownOnly) {
                   if (!isRanged)
                     soundEngine.playPunch(
@@ -2725,7 +3121,9 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                       inVanInterior ? 'room' : 'street',
                     );
                   showToast(
-                    `${bestPed.name} umgeworfen — richtet sich wieder auf (1/${outcome.hitsNeeded})`,
+                    hitIsCop
+                      ? `${bestPed.name} umgeworfen (${outcome.hits}/${outcome.hitsNeeded}) · Angriff ${policeState.attackCounter}`
+                      : `${bestPed.name} umgeworfen — richtet sich wieder auf (1/${outcome.hitsNeeded})`,
                   );
                 } else {
                   if (!isRanged)
@@ -2734,7 +3132,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                       { x: bestPed.x, y: bestPed.y, z: bestPed.z },
                       inVanInterior ? 'room' : 'street',
                     );
-                  showToast(`${bestPed.name}: Treffer (${outcome.hits}/${outcome.hitsNeeded})`);
+                  showToast(
+                    hitIsCop
+                      ? `${bestPed.name}: Treffer (${outcome.hits}/${outcome.hitsNeeded}) · Angriff ${policeState.attackCounter}`
+                      : `${bestPed.name}: Treffer (${outcome.hits}/${outcome.hitsNeeded})`,
+                  );
                 }
               } else if (downedShotPed && isRanged) {
                 world.goreSystem.spawnGunshotBlood(
@@ -3048,11 +3450,108 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           }
         };
 
-        // Update Police Patrols (walking + ragdoll + wheel dismemberment)
+        // Spawn / remove extra Police Officers at Polizei-Station (3–4 stars: +6, 5 stars: double again!)
+        const basePatrolCount = Math.max(
+          1,
+          world.patrols.filter((pt) => !pt.isExtraSpawn).length,
+        );
+        const desiredExtraCops = getDesiredExtraPoliceCount(
+          policeState.wantedLevel,
+          basePatrolCount,
+        );
+        while (extraPatrols.length < desiredExtraCops) {
+          const sp =
+            POLICE_STATION_REINFORCE_SPAWNS[
+              extraPoliceSpawnSeq % POLICE_STATION_REINFORCE_SPAWNS.length
+            ];
+          const jitterX = (Math.random() - 0.5) * 1.8;
+          const jitterZ = (Math.random() - 0.5) * 1.4;
+          extraPoliceSpawnSeq += 1;
+          const cop = world.spawnExtraPoliceOfficer(
+            sp.x + jitterX,
+            sp.z + jitterZ,
+            `extra-cop-${extraPoliceSpawnSeq}`,
+            `Einsatzkraft ${extraPoliceSpawnSeq}`,
+          );
+          extraPatrols.push(cop);
+        }
+        while (extraPatrols.length > desiredExtraCops && policeState.wantedLevel === 0) {
+          const popped = extraPatrols.pop();
+          if (popped) world.removeExtraPoliceOfficer(popped);
+        }
+
+        // Spawn / remove chasing Police Cars at 4–5 stars
+        const desiredPoliceCars = getDesiredChasingPoliceCars(policeState.wantedLevel);
+        while (extraPoliceCars.length < desiredPoliceCars) {
+          const baseSp =
+            POLICE_CAR_SPAWN_POINTS[extraCarSpawnSeq % POLICE_CAR_SPAWN_POINTS.length];
+          extraCarSpawnSeq += 1;
+          // Pick spawn offset reasonably near player if base point is very far
+          const distBase = Math.hypot(baseSp.x - playerX, baseSp.z - playerZ);
+          let sx = baseSp.x;
+          let sz = baseSp.z;
+          if (distBase > 85) {
+            const ang = (extraCarSpawnSeq * 2.1) % (Math.PI * 2);
+            sx = THREE.MathUtils.clamp(playerX + Math.cos(ang) * 46, -132, 128);
+            sz = THREE.MathUtils.clamp(playerZ + Math.sin(ang) * 46, -125, 118);
+          }
+          if (isInsideWaldstueckSafeZone(sx, sz)) {
+            const distToEast = WALDSTUECK_SAFE_BOUNDS.maxX - sx;
+            const distToNorth = sz - WALDSTUECK_SAFE_BOUNDS.minZ;
+            if (distToEast <= distToNorth) {
+              sx = WALDSTUECK_SAFE_BOUNDS.maxX + 8;
+            } else {
+              sz = WALDSTUECK_SAFE_BOUNDS.minZ - 8;
+            }
+          }
+          const yaw = Math.atan2(playerX - sx, playerZ - sz);
+          const pc = world.spawnExtraPoliceCar(sx, sz, yaw, `chase-car-${extraCarSpawnSeq}`);
+          extraPoliceCars.push(pc);
+        }
+        if (policeState.wantedLevel < 4 && extraPoliceCars.length > 0) {
+          while (extraPoliceCars.length > 0) {
+            const popped = extraPoliceCars.pop();
+            if (popped) world.removeExtraPoliceCar(popped);
+          }
+        }
+
+        // Update European police sirens audio
+        soundEngine.updatePoliceSirens(
+          policeState.wantedLevel >= 2 && !endScreenActive,
+          policeState.wantedLevel,
+          isUnderground || inVanInterior || inBuildingInterior,
+          pausedRef.current,
+        );
+        sirenFlashAccum += dt * 9.5;
+
+        // Compute active driver-door world position for vehicle arrest detection
+        const playerVeh = inVehicle ? (activeCar ?? world.playerVan) : null;
+        const driverDoorX = playerVeh ? playerVeh.x - Math.cos(playerVeh.yaw) * 1.18 : playerX;
+        const driverDoorZ = playerVeh ? playerVeh.z + Math.sin(playerVeh.yaw) * 1.18 : playerZ;
+        const footMoveSpeedNow =
+          Math.hypot(playerX - prevTrackPlayerX, playerZ - prevTrackPlayerZ) / Math.max(dt, 0.008);
+        playerIsMoving = playerVeh ? Math.abs(playerVeh.speed) > 0.5 : footMoveSpeedNow > 0.4;
+        prevTrackPlayerX = playerX;
+        prevTrackPlayerZ = playerZ;
+        const playerInSafeForest = isInsideWaldstueckSafeZone(playerX, playerZ);
+
+        // Update Police Patrols (wanted AI, chasing, shooting at 3+ stars, 1s arrest, 60s body despawn)
+        const extraCopsToRemove: WorldPatrol[] = [];
+        const vanHasSpikesNow = hasActiveVanSpikes(
+          progressRef.current.ownedUpgrades,
+          progressRef.current.vanSpikesEquipped,
+        );
+        let maxArrestRatio = 0;
         for (const p of world.patrols) {
+          if (p.despawned) {
+            p.rig.root.visible = false;
+            p.arrestTimer = 0;
+            continue;
+          }
           if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
           if (p.vanImpactCooldown > 0) p.vanImpactCooldown = Math.max(0, p.vanImpactCooldown - dt);
 
+          const prevState = p.state;
           if (vanWheels && !inVanInterior) {
             applyVehicleToNpc(
               p,
@@ -3067,19 +3566,197 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               2.62,
               true,
             );
+            if (
+              prevState === 'walking' &&
+              p.state !== 'walking' &&
+              Math.abs(van.speed) > 1.2
+            ) {
+              // Hitting an arresting officer with the van always cancels their arrest timer
+              p.arrestTimer = 0;
+              const isDeadNow =
+                p.state === 'knocked_out' || p.state === 'ragdoll_ko' || p.state === 'dismembered';
+              if (isDeadNow) {
+                p.respawnTimer = POLICE_BODY_DESPAWN_SEC;
+                p.staysDown = true;
+              }
+              // Running over a police officer WITHOUT spikes does NOT count as an attack!
+              if (vanHasSpikesNow) {
+                const curDist = getDistrictAt(playerX, playerZ, isUnderground);
+                const wRes = registerPoliceAttack(policeState, curDist.id);
+                lastPlayerSeenX = playerX;
+                lastPlayerSeenZ = playerZ;
+                hasSeenPlayer = true;
+                if (isDeadNow) {
+                  const kRes = registerPoliceKill(policeState, curDist.id);
+                  if (kRes.wantedChanged) {
+                    showToast(
+                      `FAHNDUNG: ${kRes.newLevel} Sterne! Polizist mit Spikes getötet!`,
+                    );
+                  }
+                } else if (wRes.wantedChanged) {
+                  showToast(`FAHNDUNG: ${wRes.newLevel} Stern${wRes.newLevel > 1 ? 'e' : ''}!`);
+                }
+                clockHudDirty = true;
+              }
+            }
           }
 
+          const showCopGun = p.state === 'walking' && policeState.wantedLevel >= 3;
+          p.weaponDrawn = showCopGun;
+          if (p.pistolMesh) p.pistolMesh.visible = showCopGun;
+
           if (p.state === 'walking') {
-            const wp = p.waypoints[p.currentIdx];
-            const dx = wp.x - p.x;
-            const dz = wp.y - p.z;
-            const dist = Math.hypot(dx, dz);
-            let movedSpeed = 0;
-            if (dist < 0.7) {
-              p.currentIdx = (p.currentIdx + 1) % p.waypoints.length;
-            } else {
-              movedSpeed = moveNpcSafely(p, dx / dist, dz / dist, dt);
+            const distToPlayer = Math.hypot(playerX - p.x, playerZ - p.z);
+            const canDetectTarget =
+              !isUnderground &&
+              !inVanInterior &&
+              !inBuildingInterior &&
+              !endScreenActive &&
+              !playerInSafeForest;
+            let seesPlayer = false;
+            if (canDetectTarget && policeState.wantedLevel > 0) {
+              const sightRange = policeState.wantedLevel === 1 ? 26 : 42;
+              if (distToPlayer < sightRange) {
+                const copFx = Math.sin(p.yaw);
+                const copFz = Math.cos(p.yaw);
+                const toPx = (playerX - p.x) / Math.max(0.01, distToPlayer);
+                const toPz = (playerZ - p.z) / Math.max(0.01, distToPlayer);
+                const inFov =
+                  policeState.wantedLevel >= 2 ||
+                  distToPlayer < 12 ||
+                  copFx * toPx + copFz * toPz > 0.25;
+                if (inFov && hasLineOfSightToPlayer(p.x, p.y + 1.5, p.z, sightRange)) {
+                  seesPlayer = true;
+                  lastPlayerSeenX = playerX;
+                  lastPlayerSeenZ = playerZ;
+                  hasSeenPlayer = true;
+                }
+              }
             }
+
+            // 1 star: chase ONLY when officer sees player
+            // 2+ stars: actively search for and chase player
+            const shouldChase =
+              canDetectTarget &&
+              ((policeState.wantedLevel === 1 && seesPlayer) ||
+                policeState.wantedLevel >= 2);
+            p.chasingPlayer = shouldChase;
+
+            let movedSpeed = 0;
+            if (shouldChase) {
+              const targetX = seesPlayer || policeState.wantedLevel >= 2 ? playerX : lastPlayerSeenX;
+              const targetZ = seesPlayer || policeState.wantedLevel >= 2 ? playerZ : lastPlayerSeenZ;
+              const dx = targetX - p.x;
+              const dz = targetZ - p.z;
+              const dist = Math.hypot(dx, dz);
+              const chaseSpeed =
+                policeState.wantedLevel >= 5
+                  ? 5.0
+                  : policeState.wantedLevel >= 3
+                    ? 4.6
+                    : 4.1;
+              const savedSpeed = p.speed;
+              p.speed = chaseSpeed;
+
+              // At 3+ stars, stop at medium range when shooting directly if not closing for arrest
+              const holdingToShoot =
+                policeState.wantedLevel >= 3 && seesPlayer && dist > 6.5 && dist < 24;
+              if (!holdingToShoot && dist > 0.55) {
+                const prevCopX = p.x;
+                const prevCopZ = p.z;
+                movedSpeed = moveNpcSafely(p, dx / dist, dz / dist, dt);
+                if (isInsideWaldstueckSafeZone(p.x, p.z)) {
+                  p.x = prevCopX;
+                  p.z = prevCopZ;
+                  movedSpeed = 0;
+                }
+              } else if (dist > 0.1) {
+                p.yaw = dampAngle(p.yaw, Math.atan2(dx, dz), 10, dt);
+              }
+              p.speed = savedSpeed;
+
+              // Shoot at player from 3+ stars (even when player is driving away in the Van!)
+              if (policeState.wantedLevel >= 3 && seesPlayer && distToPlayer < 36) {
+                p.shootCooldown = (p.shootCooldown ?? 1.2) - dt;
+                if (p.shootCooldown <= 0) {
+                  p.shootCooldown = POLICE_SHOOT_COOLDOWN_SEC;
+                  const headChance = inVehicle ? 0.12 : 0.22;
+                  const isHead = Math.random() < headChance;
+                  applyPoliceBulletDamage(
+                    p.x,
+                    p.y + 1.38,
+                    p.z,
+                    isHead,
+                    distToPlayer,
+                  );
+                }
+              }
+
+              // Arrest check: requires 1.0 second continuous proximity (<1m on foot or at vehicle door)
+              // Getting hit resets p.arrestTimer to 0 immediately!
+              if (!endScreenActive && policeState.wantedLevel > 0) {
+                const inArrestRange = inVehicle
+                  ? Boolean(
+                      playerVeh &&
+                        Math.hypot(p.x - driverDoorX, p.z - driverDoorZ) <
+                          ARREST_VEHICLE_DOOR_DIST &&
+                        Math.abs(playerVeh.speed) < 7.5,
+                    )
+                  : distToPlayer < ARREST_DISTANCE_METERS;
+                if (inArrestRange) {
+                  p.arrestTimer = (p.arrestTimer ?? 0) + dt;
+                  const ratio = Math.min(1, p.arrestTimer / ARREST_DURATION_SEC);
+                  if (ratio > maxArrestRatio) maxArrestRatio = ratio;
+                  if (p.arrestTimer >= ARREST_DURATION_SEC) {
+                    p.arrestTimer = 0;
+                    policeState.arrestProgress = 0;
+                    triggerArrest();
+                  }
+                } else {
+                  p.arrestTimer = 0;
+                }
+              } else {
+                p.arrestTimer = 0;
+              }
+            } else if (hasSeenPlayer && policeState.wantedLevel === 1) {
+              p.arrestTimer = 0;
+              // Brief glance around patrol route
+              const wp = p.waypoints[p.currentIdx];
+              const dx = wp.x - p.x;
+              const dz = wp.y - p.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist < 0.7) {
+                p.currentIdx = (p.currentIdx + 1) % p.waypoints.length;
+              } else {
+                const prevCopX = p.x;
+                const prevCopZ = p.z;
+                movedSpeed = moveNpcSafely(p, dx / dist, dz / dist, dt);
+                if (isInsideWaldstueckSafeZone(p.x, p.z)) {
+                  p.x = prevCopX;
+                  p.z = prevCopZ;
+                  movedSpeed = 0;
+                }
+              }
+            } else {
+              p.arrestTimer = 0;
+              const wp = p.waypoints[p.currentIdx];
+              const dx = wp.x - p.x;
+              const dz = wp.y - p.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist < 0.7) {
+                p.currentIdx = (p.currentIdx + 1) % p.waypoints.length;
+              } else {
+                const prevCopX = p.x;
+                const prevCopZ = p.z;
+                movedSpeed = moveNpcSafely(p, dx / dist, dz / dist, dt);
+                if (isInsideWaldstueckSafeZone(p.x, p.z)) {
+                  p.x = prevCopX;
+                  p.z = prevCopZ;
+                  movedSpeed = 0;
+                }
+              }
+            }
+
             const gRes = stepNpcVerticalGravity(
               p,
               dt,
@@ -3097,7 +3774,19 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             p.rig.root.visible = true;
             p.rig.root.position.set(p.x, p.y, p.z);
             p.rig.root.rotation.set(0, p.yaw, 0);
-            animateCharacterRig(p.rig, dt, movedSpeed, false, gRes.grounded, false);
+            animateCharacterRig(
+              p.rig,
+              dt,
+              movedSpeed,
+              false,
+              gRes.grounded,
+              false,
+              0,
+              false,
+              showCopGun ? 'weapon-pistol' : null,
+              false,
+              showCopGun && seesPlayer,
+            );
           } else if (
             p.state === 'ragdoll_recover' ||
             p.state === 'ragdoll_ko' ||
@@ -3135,11 +3824,45 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             applyRagdollPose(p.rig, p.limbs);
             syncCharacterDismemberment(p.rig, p.severedLimbs, p.state !== 'dismembered');
 
-            if (p.state === 'dismembered') {
+            if (p.state === 'dismembered' || p.state === 'ragdoll_ko') {
+              p.staysDown = true;
+              if (p.respawnTimer <= 0) p.respawnTimer = POLICE_BODY_DESPAWN_SEC;
               p.respawnTimer -= dt;
               if (p.respawnTimer <= 0) {
+                if (p.isExtraSpawn) {
+                  extraCopsToRemove.push(p);
+                } else {
+                  const startWp = p.waypoints[0];
+                  const py = world.groundHeightAt(startWp.x, startWp.y, false);
+                  Object.assign(p, createRagdollState(startWp.x, startWp.y, py));
+                  p.currentIdx = 1 % p.waypoints.length;
+                  p.hits = 0;
+                  p.state = 'walking';
+                  p.severedLimbs = createInitialSeveredLimbs();
+                  syncCharacterDismemberment(p.rig, p.severedLimbs, true);
+                  p.rig.root.visible = true;
+                  p.rig.root.rotation.set(0, 0, 0);
+                  applyRagdollPose(p.rig, p.limbs);
+                }
+              }
+            }
+          } else if (p.state === 'knocked_out') {
+            stepNpcVerticalGravity(p, dt, world.groundHeightAt(p.x, p.z, false), Math.random());
+            p.rig.root.visible = true;
+            p.rig.root.position.set(p.x, p.y, p.z);
+            p.rig.root.rotation.set(p.rotX, p.yaw, p.rotZ);
+            applyRagdollPose(p.rig, p.limbs);
+            // Police corpses stay down and despawn after 60 seconds (never wake up early)
+            p.staysDown = true;
+            if (p.respawnTimer <= 0) p.respawnTimer = POLICE_BODY_DESPAWN_SEC;
+            p.respawnTimer -= dt;
+            if (p.respawnTimer <= 0) {
+              if (p.isExtraSpawn) {
+                extraCopsToRemove.push(p);
+              } else {
                 const startWp = p.waypoints[0];
-                Object.assign(p, createRagdollState(startWp.x, startWp.y, 0));
+                const py = world.groundHeightAt(startWp.x, startWp.y, false);
+                Object.assign(p, createRagdollState(startWp.x, startWp.y, py));
                 p.currentIdx = 1 % p.waypoints.length;
                 p.hits = 0;
                 p.state = 'walking';
@@ -3150,18 +3873,14 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 applyRagdollPose(p.rig, p.limbs);
               }
             }
-          } else if (p.state === 'knocked_out') {
-            stepNpcVerticalGravity(p, dt, world.groundHeightAt(p.x, p.z, false), Math.random());
-            p.rig.root.visible = true;
-            p.rig.root.position.set(p.x, p.y, p.z);
-            p.rig.root.rotation.set(p.rotX, p.yaw, p.rotZ);
-            applyRagdollPose(p.rig, p.limbs);
-            p.respawnTimer -= dt;
-            if (p.respawnTimer <= 0) {
-              p.state = 'getting_up';
-              p.staysDown = false;
-              p.getUpProgress = 0;
-            }
+          }
+        }
+        policeState.arrestProgress = endScreenActive ? 0 : maxArrestRatio;
+        if (extraCopsToRemove.length > 0) {
+          for (const deadExtra of extraCopsToRemove) {
+            const eIdx = extraPatrols.indexOf(deadExtra);
+            if (eIdx !== -1) extraPatrols.splice(eIdx, 1);
+            world.removeExtraPoliceOfficer(deadExtra);
           }
         }
 
@@ -3509,6 +4228,73 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 }
               }
             }
+          } else if (car.isChasingSpawn && policeState.wantedLevel >= 4 && !endScreenActive) {
+            // Chasing police cruiser actively pursues the player across Oakbridge
+            const dx = playerX - car.x;
+            const dz = playerZ - car.z;
+            const dist = Math.hypot(dx, dz);
+            const dirX = dist > 0.01 ? dx / dist : Math.sin(car.yaw);
+            const dirZ = dist > 0.01 ? dz / dist : Math.cos(car.yaw);
+            const nearForestBorder =
+              playerInSafeForest &&
+              isInsideWaldstueckSafeZone(car.x + dirX * 4.5, car.z + dirZ * 4.5);
+            const targetSpd =
+              nearForestBorder || dist <= 4.2 ? 0 : dist > 7.5 ? car.baseSpeed : 3.5;
+            car.currentSpeed = THREE.MathUtils.damp(car.currentSpeed, targetSpd, 4.5, dt);
+
+            const stepX = car.x + dirX * car.currentSpeed * dt;
+            const stepZ = car.z + dirZ * car.currentSpeed * dt;
+            if (!carStaticCollidesAt(stepX, car.z, car) && !isInsideWaldstueckSafeZone(stepX, car.z)) {
+              car.x = stepX;
+            } else {
+              // Simple slide around building corners (never into West-Waldstück)
+              const slideZ = car.z + (dz >= 0 ? 1 : -1) * car.currentSpeed * 0.8 * dt;
+              if (
+                !carStaticCollidesAt(car.x, slideZ, car) &&
+                !isInsideWaldstueckSafeZone(car.x, slideZ)
+              ) {
+                car.z = slideZ;
+              }
+            }
+            if (!carStaticCollidesAt(car.x, stepZ, car) && !isInsideWaldstueckSafeZone(car.x, stepZ)) {
+              car.z = stepZ;
+            } else {
+              const slideX = car.x + (dx >= 0 ? 1 : -1) * car.currentSpeed * 0.8 * dt;
+              if (
+                !carStaticCollidesAt(slideX, car.z, car) &&
+                !isInsideWaldstueckSafeZone(slideX, car.z)
+              ) {
+                car.x = slideX;
+              }
+            }
+            if (dist > 0.5) {
+              car.yaw = dampAngle(car.yaw, Math.atan2(dirX, dirZ), 6.5, dt);
+            }
+            car.vx = Math.sin(car.yaw) * car.currentSpeed;
+            car.vz = Math.cos(car.yaw) * car.currentSpeed;
+            car.angVelY = (car.yaw - prevYaw) / Math.max(dt, 0.008);
+
+            // Chasing police car lights flicker bright during chase
+            if (car.headLightMat) {
+              car.headLightMat.emissiveIntensity = Math.sin(sirenFlashAccum) > 0 ? 1.8 : 0.4;
+            }
+
+            // Officers in chasing cruiser shoot at player when within range (even in Van!)
+            if (
+              !isUnderground &&
+              !inVanInterior &&
+              !inBuildingInterior &&
+              !playerInSafeForest &&
+              dist < 32 &&
+              hasLineOfSightToPlayer(car.x, 1.5, car.z, 32)
+            ) {
+              car.shootCooldown = (car.shootCooldown ?? 1.6) - dt;
+              if (car.shootCooldown <= 0) {
+                car.shootCooldown = POLICE_SHOOT_COOLDOWN_SEC;
+                const isHead = Math.random() < (inVehicle ? 0.1 : 0.18);
+                applyPoliceBulletDamage(car.x, 1.45, car.z, isHead, dist);
+              }
+            }
           } else {
             const wp = car.waypoints[car.currentIdx];
             const dx = wp.x - car.x;
@@ -3774,6 +4560,19 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           : inBuildingInterior && activeBuilding
             ? getDistrictAt(activeBuilding.doorX, activeBuilding.doorZ, false)
             : getDistrictAt(playerX, playerZ, isUnderground);
+
+        // Police escape rule:
+        // - 1–2 stars: leave the wanted district
+        // - 3–5 stars: wait 60s inside waldstueck
+        if (!endScreenActive && policeState.wantedLevel > 0) {
+          const esc = stepPoliceEscape(policeState, currentDistrict.id, dt);
+          if (esc.escaped) {
+            hasSeenPlayer = false;
+            cleanupExtraPolice();
+            showToast('Entkommen! Die Polizei hat die Fahndung abgebrochen.');
+            clockHudDirty = true;
+          }
+        }
         if (
           !inVanInterior &&
           !inBuildingInterior &&
@@ -4728,21 +5527,31 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 ? activeBuilding.doorZ
                 : playerZ,
             playerYaw,
-            patrols: world.patrols.map((p) => ({
-              id: p.id,
-              x: p.x,
-              z: p.z,
-              yaw: p.yaw,
-            })),
+            patrols: world.patrols
+              .filter((p) => !p.despawned && p.state === 'walking')
+              .map((p) => ({
+                id: p.id,
+                x: p.x,
+                z: p.z,
+                yaw: p.yaw,
+              })),
             trafficCars: world.trafficCars.map((c) => ({
               id: c.id,
               x: c.x,
               z: c.z,
               yaw: c.yaw,
-              color: c.colorHex,
+              color: c.isChasingSpawn ? '#ef4444' : c.colorHex,
             })),
             toastMessage: toastText,
             clock: { ...worldClock },
+            police: toPoliceAlertSnapshot(
+              policeState,
+              extraPoliceCars.length,
+              extraPatrols.length,
+            ),
+            playerHealth,
+            playerMaxHealth: PLAYER_MAX_HEALTH,
+            damageFlash,
           });
         }
       }

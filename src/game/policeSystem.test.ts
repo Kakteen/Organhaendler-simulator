@@ -1,0 +1,192 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ARREST_DURATION_SEC,
+  cancelPoliceArrest,
+  computeArrestPenalty,
+  computeDeathPenalty,
+  createInitialPoliceRuntimeState,
+  getArrestFineForWantedLevel,
+  getDesiredChasingPoliceCars,
+  getDesiredExtraPoliceCount,
+  HOSPITAL_RESPAWN,
+  isInsideWaldstueckSafeZone,
+  LOW_HEALTH_VIGNETTE_THRESHOLD,
+  PLAYER_MAX_HEALTH,
+  POLICE_BODY_DESPAWN_SEC,
+  POLICE_MOVING_HIT_CHANCE,
+  POLICE_SHOOT_COOLDOWN_SEC,
+  POLICE_SHOT_DAMAGE_BODY,
+  POLICE_SHOT_DAMAGE_HEAD,
+  POLICE_STATION_RESPAWN,
+  registerPoliceAttack,
+  registerPoliceKill,
+  rollPoliceShotHit,
+  stepPoliceEscape,
+  WALDSTUECK_ESCAPE_SEC,
+} from './policeSystem';
+
+test('police health and damage constants match exact specification', () => {
+  assert.equal(PLAYER_MAX_HEALTH, 100);
+  assert.equal(POLICE_SHOT_DAMAGE_BODY, 30);
+  assert.equal(POLICE_SHOT_DAMAGE_HEAD, 60);
+  assert.equal(LOW_HEALTH_VIGNETTE_THRESHOLD, 30);
+  assert.equal(POLICE_BODY_DESPAWN_SEC, 60);
+  assert.equal(WALDSTUECK_ESCAPE_SEC, 60);
+});
+
+test('attacking police sets wanted level to 1 and adds +1 star every 5th attack up to 5', () => {
+  const state = createInitialPoliceRuntimeState();
+  // Attacks 1..4 => 1 star
+  for (let i = 1; i <= 4; i++) {
+    const r = registerPoliceAttack(state, 'marktplatz');
+    assert.equal(r.newLevel, 1, `attack ${i} should stay at 1 star`);
+    assert.equal(state.wantedDistrict, 'marktplatz');
+  }
+  // Attack 5 => 2 stars
+  assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 2);
+  // Attack 10 => 3 stars
+  for (let i = 6; i <= 9; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 2);
+  assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 3);
+  // Attack 15 => 4 stars
+  for (let i = 11; i <= 14; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 3);
+  assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 4);
+  // Attack 20 => 5 stars
+  for (let i = 16; i <= 19; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 4);
+  assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 5);
+  // Attack 25 => stays capped at 5 stars
+  for (let i = 21; i <= 25; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 5);
+});
+
+test('arrest fines scale by wanted stars plus 25 per lost organ', () => {
+  assert.equal(getArrestFineForWantedLevel(1), 50);
+  assert.equal(getArrestFineForWantedLevel(2), 100);
+  assert.equal(getArrestFineForWantedLevel(3), 150);
+  assert.equal(getArrestFineForWantedLevel(4), 250);
+  assert.equal(getArrestFineForWantedLevel(5), 450);
+
+  const p1 = computeArrestPenalty(1, 3, 500);
+  assert.equal(p1.baseFine, 50);
+  assert.equal(p1.organFine, 75);
+  assert.equal(p1.totalFine, 125);
+  assert.equal(p1.cashLost, 125);
+  assert.equal(p1.remainingCash, 375);
+  assert.equal(p1.lostOrgans, 3);
+
+  const p5 = computeArrestPenalty(5, 4, 300);
+  assert.equal(p5.baseFine, 450);
+  assert.equal(p5.organFine, 100);
+  assert.equal(p5.totalFine, 550);
+  assert.equal(p5.cashLost, 300);
+  assert.equal(p5.remainingCash, 0);
+});
+
+test('death penalty loses all organs and all cash', () => {
+  const dead = computeDeathPenalty(5, 1200);
+  assert.equal(dead.kind, 'dead');
+  assert.equal(dead.lostOrgans, 5);
+  assert.equal(dead.cashLost, 1200);
+  assert.equal(dead.remainingCash, 0);
+});
+
+test('escape at 1-2 stars clears wanted level when leaving the wanted district', () => {
+  const state = createInitialPoliceRuntimeState();
+  registerPoliceAttack(state, 'marktplatz');
+  assert.equal(state.wantedLevel, 1);
+  assert.equal(stepPoliceEscape(state, 'marktplatz', 1).escaped, false);
+  assert.equal(stepPoliceEscape(state, 'pinehurst', 0.1).escaped, true);
+  assert.equal(state.wantedLevel, 0);
+  assert.equal(state.attackCounter, 0);
+});
+
+test('escape at 3-5 stars requires waiting 60 seconds in waldstueck', () => {
+  const state = createInitialPoliceRuntimeState();
+  state.wantedLevel = 3;
+  state.wantedDistrict = 'marktplatz';
+  state.escapeTimer = 60;
+
+  assert.equal(stepPoliceEscape(state, 'pinehurst', 10).escaped, false);
+  assert.equal(state.inEscapeZone, false);
+  assert.equal(state.escapeTimer, 60);
+
+  assert.equal(stepPoliceEscape(state, 'waldstueck', 30).escaped, false);
+  assert.equal(state.inEscapeZone, true);
+  assert.equal(state.escapeTimer, 30);
+
+  // Leaving waldstueck resets timer
+  assert.equal(stepPoliceEscape(state, 'maple_heights', 1).escaped, false);
+  assert.equal(state.escapeTimer, 60);
+
+  // Full 60s inside waldstueck clears wanted level
+  assert.equal(stepPoliceEscape(state, 'waldstueck', 60).escaped, true);
+  assert.equal(state.wantedLevel, 0);
+});
+
+test('reinforcement counts double at 3 stars and double again at 5 stars', () => {
+  assert.equal(getDesiredExtraPoliceCount(0, 6), 0);
+  assert.equal(getDesiredExtraPoliceCount(2, 6), 0);
+  assert.equal(getDesiredExtraPoliceCount(3, 6), 6); // 6 base + 6 extra = 12
+  assert.equal(getDesiredExtraPoliceCount(4, 6), 6); // 6 base + 6 extra = 12 + police cars
+  assert.equal(getDesiredExtraPoliceCount(5, 6), 18); // 6 base + 18 extra = 24 (double 12!)
+
+  assert.equal(getDesiredChasingPoliceCars(3), 0);
+  assert.equal(getDesiredChasingPoliceCars(4), 2);
+  assert.equal(getDesiredChasingPoliceCars(5), 4);
+});
+
+test('respawn locations are placed directly outside police station and hospital', () => {
+  assert.equal(POLICE_STATION_RESPAWN.vanZ, -2.0);
+  assert.equal(POLICE_STATION_RESPAWN.playerX, -10.0);
+  assert.equal(HOSPITAL_RESPAWN.playerZ, -14.4);
+  assert.ok(HOSPITAL_RESPAWN.vanX > HOSPITAL_RESPAWN.playerX);
+});
+
+test('arrest takes 1 second and cancelPoliceArrest resets progress to 0', () => {
+  assert.equal(ARREST_DURATION_SEC, 1.0);
+  const state = createInitialPoliceRuntimeState();
+  state.wantedLevel = 1;
+  state.arrestProgress = 0.72;
+  cancelPoliceArrest(state);
+  assert.equal(state.arrestProgress, 0);
+});
+
+test('killing a police officer escalates wanted level straight to at least 3 stars', () => {
+  const state = createInitialPoliceRuntimeState();
+  const res = registerPoliceKill(state, 'marktplatz');
+  assert.equal(res.wantedChanged, true);
+  assert.equal(res.newLevel, 3);
+  assert.equal(state.escapeTimer, 60);
+
+  // Killing another cop while already at 4 stars stays at 4
+  state.wantedLevel = 4;
+  const res4 = registerPoliceKill(state, 'marktplatz');
+  assert.equal(res4.wantedChanged, false);
+  assert.equal(res4.newLevel, 4);
+});
+
+test('police have 5s shooting cooldown and 50% hit chance against moving targets', () => {
+  assert.equal(POLICE_SHOOT_COOLDOWN_SEC, 5.0);
+  assert.equal(POLICE_MOVING_HIT_CHANCE, 0.5);
+
+  // Standing still always hits
+  assert.equal(rollPoliceShotHit(false, 0.0), true);
+  assert.equal(rollPoliceShotHit(false, 0.99), true);
+
+  // Moving hits 50% of the time
+  assert.equal(rollPoliceShotHit(true, 0.0), true);
+  assert.equal(rollPoliceShotHit(true, 0.49), true);
+  assert.equal(rollPoliceShotHit(true, 0.5), false);
+  assert.equal(rollPoliceShotHit(true, 0.99), false);
+});
+
+test('West-Waldstück is recognized as a police-free safe zone', () => {
+  assert.equal(isInsideWaldstueckSafeZone(-124, 72), true);
+  assert.equal(isInsideWaldstueckSafeZone(-125.5, 74.8), true);
+  assert.equal(isInsideWaldstueckSafeZone(-112, 50), true);
+
+  // Outside districts are not safe zones
+  assert.equal(isInsideWaldstueckSafeZone(-10, -14), false);
+  assert.equal(isInsideWaldstueckSafeZone(-82, -14), false);
+  assert.equal(isInsideWaldstueckSafeZone(0, 0), false);
+});
+

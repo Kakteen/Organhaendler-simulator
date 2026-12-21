@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { EndScreenOverlay } from './components/EndScreenOverlay';
 import { GameCanvas } from './components/GameCanvas';
 import { HudOverlay } from './components/HudOverlay';
 import { LargeMapModal } from './components/Minimap';
@@ -29,6 +30,7 @@ import {
   AutoShopUpgradeItem,
   ConsumableItem,
   ControlSettings,
+  EndScreenState,
   HudSnapshot,
   InputState,
   OrganItem,
@@ -203,6 +205,11 @@ export default function App() {
   } | null>(null);
   const [tableNpc, setTableNpc] = useState<VanBodyEntry | null>(null);
   const [hookedNpcs, setHookedNpcs] = useState<VanBodyEntry[]>([]);
+  const [endScreen, setEndScreen] = useState<EndScreenState | null>(null);
+  const [respawnSignal, setRespawnSignal] = useState<{
+    seq: number;
+    kind: 'arrested' | 'dead';
+  } | null>(null);
 
   const [isTouchDevice] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -271,6 +278,9 @@ export default function App() {
     trafficCars: [],
     toastMessage: null,
     clock: createInitialClockState(),
+    playerHealth: 100,
+    playerMaxHealth: 100,
+    damageFlash: 0,
   });
 
   useEffect(() => {
@@ -320,7 +330,7 @@ export default function App() {
     }
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || capturingKey) return;
+      if (e.repeat || capturingKey || endScreen) return;
       if (e.target instanceof HTMLInputElement && e.code !== 'Escape') return;
       if (e.code === settings.keyBindings.map && !settingsOpen && !hud.inVanInterior && !hud.inBuildingInterior) {
         setOrganBuyerOpen(false);
@@ -425,6 +435,7 @@ export default function App() {
     hud.inVanInterior,
     hud.inBuildingInterior,
     hud.carryingNpc,
+    endScreen,
   ]);
 
   const handlePlaceNpcOnTable = useCallback(
@@ -729,6 +740,47 @@ export default function App() {
     window.location.reload();
   }, []);
 
+  const handlePlayerArrested = useCallback((penalty: EndScreenState) => {
+    setLargeMapOpen(false);
+    setSettingsOpen(false);
+    setHelpOpen(false);
+    setOrganBuyerOpen(false);
+    setWeaponDealerOpen(false);
+    setTableModalOpen(false);
+    setHooksModalOpen(false);
+    setCraftingTableOpen(false);
+    setAutoShopOpen(false);
+    setGasShopState((prev) => ({ ...prev, open: false }));
+    setEndScreen(penalty);
+  }, []);
+
+  const handlePlayerDied = useCallback((penalty: EndScreenState) => {
+    setLargeMapOpen(false);
+    setSettingsOpen(false);
+    setHelpOpen(false);
+    setOrganBuyerOpen(false);
+    setWeaponDealerOpen(false);
+    setTableModalOpen(false);
+    setHooksModalOpen(false);
+    setCraftingTableOpen(false);
+    setAutoShopOpen(false);
+    setGasShopState((prev) => ({ ...prev, open: false }));
+    setEndScreen(penalty);
+  }, []);
+
+  const handleEndScreenRespawn = useCallback(() => {
+    const kind = endScreen?.kind ?? 'arrested';
+    setEndScreen(null);
+    setRespawnSignal((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind }));
+  }, [endScreen]);
+
+  const handleEndScreenReturnToMenu = useCallback(() => {
+    const kind = endScreen?.kind ?? 'arrested';
+    setEndScreen(null);
+    setRespawnSignal((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind }));
+    setStarted(false);
+  }, [endScreen]);
+
   const anyModalOpen =
     largeMapOpen ||
     settingsOpen ||
@@ -739,7 +791,8 @@ export default function App() {
     hooksModalOpen ||
     craftingTableOpen ||
     autoShopOpen ||
-    gasShopState.open;
+    gasShopState.open ||
+    Boolean(endScreen);
 
   useEffect(() => {
     document.body.dataset.state = !started ? 'title' : anyModalOpen ? 'paused' : 'playing';
@@ -778,9 +831,12 @@ export default function App() {
         onHangNpcOnHook={handleHangNpcOnHook}
         onProgressChange={setSavedProgress}
         onHudUpdate={setHud}
+        respawnSignal={respawnSignal}
+        onPlayerArrested={handlePlayerArrested}
+        onPlayerDied={handlePlayerDied}
       />
 
-      {started && (
+      {started && !endScreen && (
         <HudOverlay
           hud={hud}
           touchEnabled={touchEnabled}
@@ -883,6 +939,14 @@ export default function App() {
             savedProgress.equippedWeapon === 'weapon-revolver'
           }
           onToggleAim={handleToggleAim}
+        />
+      )}
+
+      {started && endScreen && (
+        <EndScreenOverlay
+          state={endScreen}
+          onRespawn={handleEndScreenRespawn}
+          onReturnToMenu={handleEndScreenReturnToMenu}
         />
       )}
 
