@@ -28,43 +28,31 @@ import {
 } from './marcoContracts';
 import { buildTemplateInteriorColliders, filterInteriorCollidersAtY } from './buildingInteriorLayout';
 
-test('crowbar breaks after exactly 2 uses and can be re-purchased', () => {
-  assert.equal(CROWBAR_MAX_USES, 2);
+test('crowbar breaks after exactly 1 use and can be re-purchased', () => {
+  assert.equal(CROWBAR_MAX_USES, 1);
 
-  // Legacy save owning crowbar without crowbarUsesLeft defaults to 2 uses
-  assert.equal(getCrowbarUsesLeft([CROWBAR_ITEM_ID], [CROWBAR_ITEM_ID]), 2);
+  // Legacy save owning crowbar without crowbarUsesLeft defaults to 1 use
+  assert.equal(getCrowbarUsesLeft([CROWBAR_ITEM_ID], [CROWBAR_ITEM_ID]), 1);
   assert.equal(isCrowbarOwned([CROWBAR_ITEM_ID], [CROWBAR_ITEM_ID]), true);
 
-  // 1st break-in: 2 -> 1 (still owned)
+  // 1st break-in: 1 -> 0 (breaks immediately and is removed)
   const afterFirst = consumeCrowbarUse({
     ownedWeapons: ['weapon-bat', CROWBAR_ITEM_ID],
     ownedUpgrades: [CROWBAR_ITEM_ID],
-    crowbarUsesLeft: 2,
+    crowbarUsesLeft: 1,
   });
-  assert.equal(afterFirst.broken, false);
-  assert.equal(afterFirst.usesLeft, 1);
-  assert.equal(afterFirst.ownedWeapons.includes(CROWBAR_ITEM_ID), true);
-  assert.equal(afterFirst.ownedUpgrades.includes(CROWBAR_ITEM_ID), true);
+  assert.equal(afterFirst.broken, true);
+  assert.equal(afterFirst.usesLeft, 0);
+  assert.equal(afterFirst.ownedWeapons.includes(CROWBAR_ITEM_ID), false);
+  assert.equal(afterFirst.ownedUpgrades.includes(CROWBAR_ITEM_ID), false);
+  assert.equal(afterFirst.ownedWeapons.includes('weapon-bat'), true);
   assert.equal(
     isCrowbarOwned(afterFirst.ownedWeapons, afterFirst.ownedUpgrades, afterFirst.usesLeft),
-    true,
-  );
-
-  // 2nd break-in: 1 -> 0 (breaks and is removed)
-  const afterSecond = consumeCrowbarUse({
-    ownedWeapons: afterFirst.ownedWeapons,
-    ownedUpgrades: afterFirst.ownedUpgrades,
-    crowbarUsesLeft: afterFirst.usesLeft,
-  });
-  assert.equal(afterSecond.broken, true);
-  assert.equal(afterSecond.usesLeft, 0);
-  assert.equal(afterSecond.ownedWeapons.includes(CROWBAR_ITEM_ID), false);
-  assert.equal(afterSecond.ownedUpgrades.includes(CROWBAR_ITEM_ID), false);
-  assert.equal(afterSecond.ownedWeapons.includes('weapon-bat'), true);
-  assert.equal(
-    isCrowbarOwned(afterSecond.ownedWeapons, afterSecond.ownedUpgrades, afterSecond.usesLeft),
     false,
   );
+
+  // Legacy 2-use value is clamped to 1 and breaks on first use
+  assert.equal(getCrowbarUsesLeft([CROWBAR_ITEM_ID], [CROWBAR_ITEM_ID], 2), 1);
 });
 
 test('all Marco special contracts pay at least 350 and target a private house', () => {

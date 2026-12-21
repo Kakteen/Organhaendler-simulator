@@ -29,12 +29,12 @@ export interface BuildingDoorDef {
 
 export const CROWBAR_ITEM_ID = 'item-crowbar';
 export const CROWBAR_PRICE = 300;
-export const CROWBAR_MAX_USES = 2;
+export const CROWBAR_MAX_USES = 1;
 export const NIGHT_RESPAWN_MINUTE = 22 * 60; // 22:00
 
 /**
  * Returns remaining uses for the Brecheisen (0 if not owned or broken).
- * Legacy saves that own item-crowbar without crowbarUsesLeft default to full durability (2).
+ * Legacy saves that own item-crowbar without crowbarUsesLeft default to full durability (1).
  */
 export function getCrowbarUsesLeft(
   ownedWeapons: readonly string[],

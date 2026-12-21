@@ -94,12 +94,13 @@ test('getOwnedHotbarConsumables maps owned items to keys 5-0 for the bottom inve
 test('Bier heals 40 HP, enables drunk effect, and delays controls by 0.5 seconds', () => {
   const beer = GAS_SHOP_ITEMS.find((i) => i.id === 'item-beer')!;
   assert.equal(beer.healHp, 40);
-  assert.ok((beer.drunkSec ?? 0) > 0);
+  assert.equal(beer.drunkSec, 45);
+  assert.equal(beer.speedBoostSec, 45);
   assert.equal(BEER_INPUT_DELAY_SEC, 0.5);
 
-  assert.equal(computeDrunkIntensity(0, 8), 0);
-  assert.equal(computeDrunkIntensity(4, 8), 1);
-  assert.ok(computeDrunkIntensity(0.75, 8) > 0 && computeDrunkIntensity(0.75, 8) < 1);
+  assert.equal(computeDrunkIntensity(0, 45), 0);
+  assert.equal(computeDrunkIntensity(22, 45), 1);
+  assert.ok(computeDrunkIntensity(0.75, 45) > 0 && computeDrunkIntensity(0.75, 45) < 1);
   assert.equal(computeDrunkBlurPx(0, 2), 0);
   assert.ok(computeDrunkBlurPx(1, 2) > 2);
 

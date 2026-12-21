@@ -5344,7 +5344,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                     : action === 'break_in'
                       ? forceCrowbarUrl
                         ? 'Mit dem Brecheisen einbrechen & durchsuchen'
-                        : `Brecheisen nutzen (${crowbarUses}/${CROWBAR_MAX_USES} Nutzungen übrig)`
+                        : `Brecheisen nutzen (${crowbarUses}/${CROWBAR_MAX_USES} Nutzung · geht dabei kaputt)`
                       : 'Brecheisen ($300) bei Viktor im Schwarzmarkt kaufen';
                 closest = {
                   id: door.id,
@@ -5669,7 +5669,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                       onProgressRef.current(updated);
                       if (useRes.broken) {
                         showToast(
-                          `${door.name} aufgebrochen — dein Brecheisen ist nach 2 Einsätzen zerbrochen!`,
+                          `${door.name} aufgebrochen — dein Brecheisen ist zerbrochen!`,
                         );
                       } else {
                         showToast(

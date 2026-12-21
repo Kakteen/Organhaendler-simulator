@@ -9,10 +9,10 @@ export const GAS_SHOP_ITEMS: ConsumableItem[] = [
     description:
       'Kaltes Flaschenbier. Heilt 40 HP, verschwimmt die Sicht und verzögert die Steuerung um 0,5s.',
     consumeVerb: 'Trinken',
-    effectLabel: '+40 HP · Sicht verschwommen · 0,5s Verzögerung (8s)',
-    speedBoostSec: 8,
+    effectLabel: '+40 HP · Sicht verschwommen · 0,5s Verzögerung (45s)',
+    speedBoostSec: 45,
     healHp: 40,
-    drunkSec: 8,
+    drunkSec: 45,
   },
   {
     id: 'item-cigarettes',
@@ -168,7 +168,7 @@ export const BEER_HEAL_HP = 40;
 
 export function computeDrunkIntensity(
   remainingSec: number,
-  totalSec = 8,
+  totalSec = 45,
 ): number {
   if (remainingSec <= 0 || totalSec <= 0) return 0;
   const elapsed = Math.max(0, totalSec - remainingSec);
