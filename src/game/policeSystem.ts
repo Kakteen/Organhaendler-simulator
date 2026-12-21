@@ -4,14 +4,15 @@ export const PLAYER_MAX_HEALTH = 100;
 export const POLICE_SHOT_DAMAGE_BODY = 30;
 export const POLICE_SHOT_DAMAGE_HEAD = 60;
 export const POLICE_SHOOT_COOLDOWN_SEC = 5.0;
-export const POLICE_MOVING_HIT_CHANCE = 0.5;
+export const POLICE_SHOT_HIT_INTERVAL = 4;
+export const POLICE_MOVING_HIT_CHANCE = 0.25;
 export const LOW_HEALTH_VIGNETTE_THRESHOLD = 30;
 
 export const POLICE_BODY_DESPAWN_SEC = 60;
 export const ARREST_DISTANCE_METERS = 1.0;
 export const ARREST_VEHICLE_DOOR_DIST = 2.05;
 export const ARREST_DURATION_SEC = 1.0;
-export const ATTACKS_PER_EXTRA_STAR = 5;
+export const ATTACKS_PER_EXTRA_STAR = 3;
 export const WALDSTUECK_ESCAPE_SEC = 60;
 export const ORGAN_ARREST_FINE = 25;
 
@@ -93,6 +94,7 @@ export interface PoliceRuntimeState {
   inEscapeZone: boolean;
   suspicionPercent: number;
   arrestProgress: number; // 0..1 while an officer is arresting the player
+  shotCount?: number; // counts police shots so only every 4th shot hits
 }
 
 export function createInitialPoliceRuntimeState(): PoliceRuntimeState {
@@ -104,6 +106,7 @@ export function createInitialPoliceRuntimeState(): PoliceRuntimeState {
     inEscapeZone: false,
     suspicionPercent: 0,
     arrestProgress: 0,
+    shotCount: 0,
   };
 }
 
@@ -158,7 +161,7 @@ export function computeDeathPenalty(
 /**
  * Registers an attack on a police officer.
  * - First attack makes the player immediately wanted (at least 1 star).
- * - Every 5th attack on a police officer adds +1 star (up to 5).
+ * - Every 3rd attack on a police officer adds +1 star (up to 5).
  */
 export function registerPoliceAttack(
   state: PoliceRuntimeState,
@@ -212,17 +215,48 @@ export function registerPoliceKill(
   };
 }
 
+/**
+ * Escalates immediately to at least 3 wanted stars when a police car is stolen.
+ */
+export function registerPoliceCarTheft(
+  state: PoliceRuntimeState,
+  currentDistrict: DistrictId,
+): { wantedChanged: boolean; newLevel: number } {
+  const prevLevel = state.wantedLevel;
+  if (!state.wantedDistrict && currentDistrict !== 'kanalisation') {
+    state.wantedDistrict = currentDistrict;
+  } else if (!state.wantedDistrict) {
+    state.wantedDistrict = 'marktplatz';
+  }
+  if (state.wantedLevel < 3) {
+    state.wantedLevel = 3;
+    state.escapeTimer = WALDSTUECK_ESCAPE_SEC;
+    state.inEscapeZone = currentDistrict === 'waldstueck';
+  }
+  return {
+    wantedChanged: state.wantedLevel !== prevLevel,
+    newLevel: state.wantedLevel,
+  };
+}
+
 /** Resets active arrest progress when the arresting officer is interrupted/hit. */
 export function cancelPoliceArrest(state: PoliceRuntimeState): void {
   state.arrestProgress = 0;
 }
 
 /**
- * Determines whether a police bullet hits the player.
- * When the player is moving, police only hit 50% of the time.
+ * Tracks police shots so officers only hit every 4th shot (shots 1–3 miss, shot 4 hits).
  */
-export function rollPoliceShotHit(playerIsMoving: boolean, rng = Math.random()): boolean {
-  if (!playerIsMoving) return true;
+export function consumePoliceShotHit(state: PoliceRuntimeState): boolean {
+  const next = (state.shotCount ?? 0) + 1;
+  state.shotCount = next;
+  return next % POLICE_SHOT_HIT_INTERVAL === 0;
+}
+
+/**
+ * Determines whether a police bullet hits the player (1-in-4 chance = 25%).
+ */
+export function rollPoliceShotHit(_playerIsMoving: boolean, rng = Math.random()): boolean {
   return rng < POLICE_MOVING_HIT_CHANCE;
 }
 

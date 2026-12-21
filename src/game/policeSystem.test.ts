@@ -20,7 +20,10 @@ import {
   POLICE_SHOT_DAMAGE_HEAD,
   POLICE_STATION_RESPAWN,
   registerPoliceAttack,
+  registerPoliceCarTheft,
   registerPoliceKill,
+  consumePoliceShotHit,
+  POLICE_SHOT_HIT_INTERVAL,
   rollPoliceShotHit,
   stepPoliceEscape,
   WALDSTUECK_ESCAPE_SEC,
@@ -35,27 +38,42 @@ test('police health and damage constants match exact specification', () => {
   assert.equal(WALDSTUECK_ESCAPE_SEC, 60);
 });
 
-test('attacking police sets wanted level to 1 and adds +1 star every 5th attack up to 5', () => {
+test('attacking police sets wanted level to 1 and adds +1 star every 3rd attack up to 5', () => {
   const state = createInitialPoliceRuntimeState();
-  // Attacks 1..4 => 1 star
-  for (let i = 1; i <= 4; i++) {
+  // Attacks 1..2 => 1 star
+  for (let i = 1; i <= 2; i++) {
     const r = registerPoliceAttack(state, 'marktplatz');
     assert.equal(r.newLevel, 1, `attack ${i} should stay at 1 star`);
     assert.equal(state.wantedDistrict, 'marktplatz');
   }
-  // Attack 5 => 2 stars
+  // Attack 3 => 2 stars
   assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 2);
-  // Attack 10 => 3 stars
-  for (let i = 6; i <= 9; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 2);
+  // Attack 6 => 3 stars
+  for (let i = 4; i <= 5; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 2);
   assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 3);
-  // Attack 15 => 4 stars
-  for (let i = 11; i <= 14; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 3);
+  // Attack 9 => 4 stars
+  for (let i = 7; i <= 8; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 3);
   assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 4);
-  // Attack 20 => 5 stars
-  for (let i = 16; i <= 19; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 4);
+  // Attack 12 => 5 stars
+  for (let i = 10; i <= 11; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 4);
   assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 5);
-  // Attack 25 => stays capped at 5 stars
-  for (let i = 21; i <= 25; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 5);
+  // Attack 15 => stays capped at 5 stars
+  for (let i = 13; i <= 15; i++) assert.equal(registerPoliceAttack(state, 'marktplatz').newLevel, 5);
+});
+
+test('stealing a police car escalates wanted level straight to at least 3 stars', () => {
+  const state = createInitialPoliceRuntimeState();
+  const res = registerPoliceCarTheft(state, 'marktplatz');
+  assert.equal(res.wantedChanged, true);
+  assert.equal(res.newLevel, 3);
+  assert.equal(state.escapeTimer, WALDSTUECK_ESCAPE_SEC);
+  assert.equal(state.wantedDistrict, 'marktplatz');
+
+  // If already at 4 stars, stays at 4 stars
+  state.wantedLevel = 4;
+  const res4 = registerPoliceCarTheft(state, 'marktplatz');
+  assert.equal(res4.wantedChanged, false);
+  assert.equal(res4.newLevel, 4);
 });
 
 test('arrest fines scale by wanted stars plus 25 per lost organ', () => {
@@ -164,18 +182,25 @@ test('killing a police officer escalates wanted level straight to at least 3 sta
   assert.equal(res4.newLevel, 4);
 });
 
-test('police have 5s shooting cooldown and 50% hit chance against moving targets', () => {
+test('police have 5s shooting cooldown and only hit every fourth shot', () => {
   assert.equal(POLICE_SHOOT_COOLDOWN_SEC, 5.0);
-  assert.equal(POLICE_MOVING_HIT_CHANCE, 0.5);
+  assert.equal(POLICE_SHOT_HIT_INTERVAL, 4);
+  assert.equal(POLICE_MOVING_HIT_CHANCE, 0.25);
 
-  // Standing still always hits
+  const state = createInitialPoliceRuntimeState();
+  assert.equal(consumePoliceShotHit(state), false); // 1st shot misses
+  assert.equal(consumePoliceShotHit(state), false); // 2nd shot misses
+  assert.equal(consumePoliceShotHit(state), false); // 3rd shot misses
+  assert.equal(consumePoliceShotHit(state), true); // 4th shot hits
+  assert.equal(consumePoliceShotHit(state), false); // 5th shot misses
+  assert.equal(consumePoliceShotHit(state), false); // 6th shot misses
+  assert.equal(consumePoliceShotHit(state), false); // 7th shot misses
+  assert.equal(consumePoliceShotHit(state), true); // 8th shot hits
+
+  // RNG helper also reflects 25% (1 in 4) regardless of movement
   assert.equal(rollPoliceShotHit(false, 0.0), true);
-  assert.equal(rollPoliceShotHit(false, 0.99), true);
-
-  // Moving hits 50% of the time
-  assert.equal(rollPoliceShotHit(true, 0.0), true);
-  assert.equal(rollPoliceShotHit(true, 0.49), true);
-  assert.equal(rollPoliceShotHit(true, 0.5), false);
+  assert.equal(rollPoliceShotHit(false, 0.24), true);
+  assert.equal(rollPoliceShotHit(false, 0.25), false);
   assert.equal(rollPoliceShotHit(true, 0.99), false);
 });
 

@@ -2921,6 +2921,8 @@ export function buildOakbridgeWorld(
   const crossWallV = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.0, 0.65), redCrossMat);
   crossWallV.position.set(-76.8, 4.9, -14.4);
   surfaceGroup.add(crossRoofH, crossRoofV, crossWallH, crossWallV);
+  // Keep the entire plaza, entrance and respawn area in front of the hospital clear of trees
+  addExclusionBox(-69.5, -14.4, 24.0, 22.0);
 
   // Westside Tankstelle (Walk-In Gas Station)
   buildGasStation(

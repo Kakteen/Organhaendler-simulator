@@ -149,8 +149,9 @@ import {
   POLICE_STATION_REINFORCE_SPAWNS,
   POLICE_STATION_RESPAWN,
   registerPoliceAttack,
+  registerPoliceCarTheft,
   registerPoliceKill,
-  rollPoliceShotHit,
+  consumePoliceShotHit,
   stepPoliceEscape,
   toPoliceAlertSnapshot,
   WALDSTUECK_SAFE_BOUNDS,
@@ -1725,7 +1726,7 @@ export function GameCanvas({
           return;
         }
 
-        const isHit = rollPoliceShotHit(playerIsMoving);
+        const isHit = consumePoliceShotHit(policeState);
         const targetY = playerY + (inVehicle ? 1.32 : isHeadshot ? 1.62 : 1.08);
         let endX = playerX;
         let endY = targetY;
@@ -1875,6 +1876,7 @@ export function GameCanvas({
         policeState.inEscapeZone = false;
         policeState.suspicionPercent = 0;
         policeState.arrestProgress = 0;
+        policeState.shotCount = 0;
         hasSeenPlayer = false;
         cleanupExtraPolice();
         for (const p of world.patrols) {
@@ -5263,6 +5265,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               const targetTraffic = world.trafficCars.find((c) => c.id === closest!.id);
               const target = targetParked ?? targetTraffic;
               if (target) {
+                const wasHijacked = target.hijacked;
                 if (targetTraffic && targetTraffic.hasDriver) {
                   spawnEjectedDriver(targetTraffic);
                   targetTraffic.hasDriver = false;
@@ -5276,6 +5279,19 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                   showToast(
                     `${target.carName} gestohlen — [${formatKeyCode(kb.interact)}] zum Aussteigen`,
                   );
+                }
+                if (target.isPolice && !wasHijacked) {
+                  const curDist = getDistrictAt(target.x, target.z, isUnderground);
+                  const theftRes = registerPoliceCarTheft(policeState, curDist.id);
+                  lastPlayerSeenX = target.x;
+                  lastPlayerSeenZ = target.z;
+                  hasSeenPlayer = true;
+                  clockHudDirty = true;
+                  if (theftRes.wantedChanged) {
+                    showToast(
+                      `FAHNDUNG: ${theftRes.newLevel} Sterne! Polizei-Auto gestohlen!`,
+                    );
+                  }
                 }
                 target.isPlayerControlled = true;
                 activeCar = target;
