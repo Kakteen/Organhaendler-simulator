@@ -9,7 +9,6 @@ export type BuildingInteriorTemplate =
   | 'cafe'
   | 'shop'
   | 'motel'
-  | 'clinic'
   | 'cabin';
 
 export interface BuildingDoorDef {
@@ -112,7 +111,7 @@ export function consumeCrowbarUse(params: {
 export function buildOakbridgeBuildingDoors(): BuildingDoorDef[] {
   const doors: BuildingDoorDef[] = [];
 
-  // 9 Public Buildings (freely enterable — no crowbar required!)
+  // 8 Public Buildings (freely enterable — no crowbar required!)
   const publicDefs: Array<{
     id: string;
     name: string;
@@ -127,7 +126,6 @@ export function buildOakbridgeBuildingDoors(): BuildingDoorDef[] {
     { id: 'pub-cafe-main', name: 'Café Oakbridge', template: 'cafe', cx: -11.0, cz: 10.2, doorDist: 5.6, rotY: 0 },
     { id: 'pub-clothing', name: 'Klamottenladen', template: 'shop', cx: 16.0, cz: 10.2, doorDist: 5.6, rotY: 0 },
     { id: 'pub-motel', name: 'Motel Oakbridge', template: 'motel', cx: 12.0, cz: -112.0, doorDist: 5.9, rotY: 0 },
-    { id: 'pub-clinic', name: 'Oakbridge Klinik', template: 'clinic', cx: -82.0, cz: -14.4, doorDist: 6.4, rotY: Math.PI / 2 },
     { id: 'pub-cafe-river', name: 'Café Am Fluss', template: 'cafe', cx: 14.0, cz: 84.2, doorDist: 5.4, rotY: Math.PI },
     { id: 'pub-fish', name: 'Fischladen', template: 'shop', cx: 102.0, cz: 10.75, doorDist: 6.6, rotY: -Math.PI / 2 },
     { id: 'pub-cabin', name: 'Waldhütte', template: 'cabin', cx: -134.0, cz: 85.0, doorDist: 3.3, rotY: 0 },

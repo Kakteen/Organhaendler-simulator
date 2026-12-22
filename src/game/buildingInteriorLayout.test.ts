@@ -18,7 +18,7 @@ function hitsCollider(colliders: readonly AABB[], x: number, z: number, playerY:
 }
 
 test('multi-story buildings have 2 floors while cafe and cabin remain single-story', () => {
-  const multi: BuildingInteriorTemplate[] = ['home', 'police', 'civic', 'shop', 'motel', 'clinic'];
+  const multi: BuildingInteriorTemplate[] = ['home', 'police', 'civic', 'shop', 'motel'];
   const single: BuildingInteriorTemplate[] = ['cafe', 'cabin'];
 
   for (const t of multi) {
@@ -44,7 +44,7 @@ test('stair corridor smoothly climbs from ground floor (0m) to second floor (3.2
 });
 
 test('player has an unobstructed walkable path from spawn up the stairs to upper floor in every multi-story building', () => {
-  const multi: BuildingInteriorTemplate[] = ['home', 'police', 'civic', 'shop', 'motel', 'clinic'];
+  const multi: BuildingInteriorTemplate[] = ['home', 'police', 'civic', 'shop', 'motel'];
 
   for (const template of multi) {
     const colliders = buildTemplateInteriorColliders(template);

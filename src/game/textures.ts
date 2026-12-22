@@ -224,17 +224,17 @@ export function createNpcFaceTexture(
 
 export function createAsphaltTexture(anisotropy: number, rx = 1, ry = 1): THREE.CanvasTexture {
   const { canvas: c, ctx, scale } = createScaledCanvas(512, 512);
-  // Clean medium slate asphalt matching stylized street reference
-  ctx.fillStyle = '#4c5563';
+  // Deep matte black road asphalt
+  ctx.fillStyle = '#14161a';
   ctx.fillRect(0, 0, 512, 512);
 
   // Subtle worn tire track bands
   const trackGrad = ctx.createLinearGradient(0, 0, 512, 0);
-  trackGrad.addColorStop(0, 'rgba(38, 44, 54, 0.14)');
-  trackGrad.addColorStop(0.24, 'rgba(92, 102, 118, 0.14)');
-  trackGrad.addColorStop(0.5, 'rgba(42, 48, 58, 0.16)');
-  trackGrad.addColorStop(0.76, 'rgba(92, 102, 118, 0.14)');
-  trackGrad.addColorStop(1, 'rgba(38, 44, 54, 0.14)');
+  trackGrad.addColorStop(0, 'rgba(12, 13, 16, 0.28)');
+  trackGrad.addColorStop(0.24, 'rgba(34, 37, 43, 0.22)');
+  trackGrad.addColorStop(0.5, 'rgba(10, 11, 14, 0.3)');
+  trackGrad.addColorStop(0.76, 'rgba(34, 37, 43, 0.22)');
+  trackGrad.addColorStop(1, 'rgba(12, 13, 16, 0.28)');
   ctx.fillStyle = trackGrad;
   ctx.fillRect(0, 0, 512, 512);
 
@@ -243,8 +243,8 @@ export function createAsphaltTexture(anisotropy: number, rx = 1, ry = 1): THREE.
   for (let i = 0; i < grainCount; i++) {
     const x = (i * 97 + (i % 7) * 13) % 512;
     const y = (i * 151 + (i % 11) * 19) % 512;
-    const shade = 68 + ((i * 37) % 28);
-    ctx.fillStyle = `rgb(${shade},${shade + 4},${shade + 9})`;
+    const shade = 16 + ((i * 37) % 20);
+    ctx.fillStyle = `rgb(${shade},${shade + 1},${shade + 3})`;
     ctx.fillRect(x, y, i % 5 === 0 ? 2 : 1, i % 4 === 0 ? 2 : 1);
   }
 

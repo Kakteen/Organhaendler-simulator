@@ -14,12 +14,12 @@ import { OAKBRIDGE_SUBURBAN_HOUSES } from './worldLayout';
 import { WEAPON_PROGRESSION, WEAPON_SHOP_ITEMS } from './worldData';
 
 describe('Enterable buildings and crowbar break-in', () => {
-  it('registers all 21 private homes and 9 closed public buildings', () => {
+  it('registers all 21 private homes and 8 closed public buildings', () => {
     const doors = buildOakbridgeBuildingDoors();
     const homes = doors.filter((d) => !d.isPublic);
     const publics = doors.filter((d) => d.isPublic);
     assert.equal(homes.length, OAKBRIDGE_SUBURBAN_HOUSES.length);
-    assert.equal(publics.length, 9);
+    assert.equal(publics.length, 8);
     assert.ok(homes.every((h) => h.requiresCrowbar && h.template === 'home'));
     assert.ok(publics.every((p) => !p.requiresCrowbar));
   });
@@ -57,7 +57,6 @@ describe('Enterable buildings and crowbar break-in', () => {
       'pub-cafe-main': { cx: -11.0, cz: 10.2, halfD: 8.5 / 2 },
       'pub-clothing': { cx: 16.0, cz: 10.2, halfD: 8.5 / 2 },
       'pub-motel': { cx: 12.0, cz: -112.0, halfD: 9.0 / 2 },
-      'pub-clinic': { cx: -82.0, cz: -14.4, halfD: 10.0 / 2 },
       'pub-cafe-river': { cx: 14.0, cz: 84.2, halfD: 8.0 / 2 },
       'pub-fish': { cx: 102.0, cz: 10.75, halfD: 10.5 / 2 },
       'pub-cabin': { cx: -134.0, cz: 85.0, halfD: 4.0 / 2 },

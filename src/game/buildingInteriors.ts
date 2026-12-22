@@ -163,7 +163,7 @@ export function buildBuildingInteriorSystem(
   let currentTemplate: BuildingInteriorTemplate = 'home';
   const collidersByTemplate = new Map<BuildingInteriorTemplate, AABB[]>();
   (
-    ['home', 'police', 'civic', 'cafe', 'shop', 'motel', 'clinic', 'cabin'] as BuildingInteriorTemplate[]
+    ['home', 'police', 'civic', 'cafe', 'shop', 'motel', 'cabin'] as BuildingInteriorTemplate[]
   ).forEach((t) => {
     collidersByTemplate.set(t, buildTemplateInteriorColliders(t));
   });
@@ -977,28 +977,7 @@ export function buildBuildingInteriorSystem(
   addBox(motelGroup, 1.55, 0.88, 0.72, 1.4, F2_Y + 0.44, -3.6, darkWoodMat);
 
   // =========================================================================
-  // TEMPLATE 6: OAKBRIDGE KLINIK (2 Stories: Triage EG, Recovery Ward OG)
-  // =========================================================================
-  const clinicGroup = new THREE.Group();
-  buildOuterShell(clinicGroup, BUILDING_TWO_STORY_H, true);
-  addStandardUpperSlab(clinicGroup, tileMat);
-  const redCrossMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x991b1b, emissiveIntensity: 0.35 });
-  const medBlueMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.55 });
-  addBox(clinicGroup, 3.3, 1.0, 0.9, -3.1, 0.5, -3.2, whiteMat);
-  addBox(clinicGroup, 1.0, 0.26, 0.08, -1.0, 2.05, -BUILDING_ROOM_HALF_D + 0.16, redCrossMat);
-  addBox(clinicGroup, 0.26, 1.0, 0.08, -1.0, 2.05, -BUILDING_ROOM_HALF_D + 0.16, redCrossMat);
-  addBox(clinicGroup, 2.1, 0.62, 1.05, 1.4, 0.31, -2.6, whiteMat);
-  addBox(clinicGroup, 2.0, 0.12, 0.95, 1.4, 0.68, -2.6, medBlueMat);
-  addBox(clinicGroup, 1.8, 0.46, 0.58, 1.8, 0.23, 1.6, medBlueMat);
-  // OG Recovery Ward: 2 hospital beds + ECG monitors + Lab desk
-  [-3.2, 0.4].forEach((bz) => {
-    addBox(clinicGroup, 2.05, 0.62, 1.08, -4.1, F2_Y + 0.31, bz, whiteMat);
-    addBox(clinicGroup, 1.95, 0.12, 0.98, -4.1, F2_Y + 0.68, bz, medBlueMat);
-  });
-  addBox(clinicGroup, 2.0, 0.86, 0.86, 1.2, F2_Y + 0.43, -3.4, steelMat);
-
-  // =========================================================================
-  // TEMPLATE 7: CAFÉ (1 Story — Cozy Espresso Bar, Chalkboard, Bistro Tables)
+  // TEMPLATE 6: CAFÉ (1 Story — Cozy Espresso Bar, Chalkboard, Bistro Tables)
   // =========================================================================
   const cafeGroup = new THREE.Group();
   buildOuterShell(cafeGroup, BUILDING_SINGLE_STORY_H, false);
@@ -1039,7 +1018,6 @@ export function buildBuildingInteriorSystem(
     cafe: cafeGroup,
     shop: shopGroup,
     motel: motelGroup,
-    clinic: clinicGroup,
     cabin: cabinGroup,
   };
   Object.values(templateGroups).forEach((g) => {
@@ -1054,7 +1032,6 @@ export function buildBuildingInteriorSystem(
     cafe: { floor: 0xe8d5b7, wall: 0xfef3c7 },
     shop: { floor: 0xffffff, wall: 0xf8fafc },
     motel: { floor: 0xe2c9b0, wall: 0xfce7f3 },
-    clinic: { floor: 0xf8fafc, wall: 0xf8fafc },
     cabin: { floor: 0xb68d65, wall: 0x8a5e3b },
   };
 

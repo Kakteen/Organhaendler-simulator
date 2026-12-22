@@ -219,19 +219,6 @@ export function buildTemplateInteriorColliders(template: BuildingInteriorTemplat
       );
       break;
     }
-    case 'clinic': {
-      // EG: Reception desk + exam bed + medicine cabinet
-      colliders.push(
-        makeBoxCollider(-3.1, -3.2, 3.4, 0.95, 0, 1.4, 'Klinik-Anmeldung'),
-        makeBoxCollider(1.4, -2.6, 2.2, 1.15, 0, 1.2, 'Untersuchungsliege'),
-        makeBoxCollider(1.8, 1.6, 1.9, 0.65, 0, 1.0, 'Wartebank'),
-        // OG: Recovery ward beds & lab desk
-        makeBoxCollider(-4.1, -3.2, 2.1, 1.15, 3.1, 4.3, 'Krankenbett 1'),
-        makeBoxCollider(-4.1, 0.4, 2.1, 1.15, 3.1, 4.3, 'Krankenbett 2'),
-        makeBoxCollider(1.2, -3.4, 2.1, 0.9, 3.1, 4.3, 'Labortisch OG'),
-      );
-      break;
-    }
     case 'cafe': {
       // 1-story cozy espresso bar & bistro tables
       colliders.push(

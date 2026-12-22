@@ -524,8 +524,8 @@ export function buildOakbridgeWorld(
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: asphaltTex,
     normalMap: asphaltNormTex,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.88,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    roughness: 0.9,
     color: 0xffffff,
   });
   const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, roughness: 0.92, color: 0xffffff });
@@ -1036,6 +1036,7 @@ export function buildOakbridgeWorld(
   // --- ROAD NETWORK (Connected, Clean Grid + Roundabouts + West Forest Dirt Track) ---
   const roadDashMatrices: THREE.Matrix4[] = [];
   const roadDashMatricesV: THREE.Matrix4[] = [];
+  const roadDashMatricesDiag: THREE.Matrix4[] = [];
   const edgeLineMatrices: THREE.Matrix4[] = [];
   const edgeLineMatricesV: THREE.Matrix4[] = [];
   const crosswalkMatrices: THREE.Matrix4[] = [];
@@ -1295,6 +1296,20 @@ export function buildOakbridgeWorld(
       road.rotation.y = angle;
       road.receiveShadow = true;
       surfaceGroup.add(road);
+
+      if (!isDirt) {
+        const count = Math.floor(len / 5.8);
+        const dirX = Math.sin(angle);
+        const dirZ = Math.cos(angle);
+        for (let i = 0; i < count; i++) {
+          const offset = -len / 2 + 2.9 + i * 5.8;
+          markDummy.position.set(cx + dirX * offset, dashY, cz + dirZ * offset);
+          markDummy.rotation.set(0, angle + Math.PI / 2, 0);
+          markDummy.scale.set(1, 1, 1);
+          markDummy.updateMatrix();
+          roadDashMatricesDiag.push(markDummy.matrix.clone());
+        }
+      }
     }
 
     exclusionSegments.push({
@@ -1323,15 +1338,19 @@ export function buildOakbridgeWorld(
     surfaceGroup.add(inst);
   };
 
-  const dashMatH = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 });
+  const dashMatH = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 });
   const dashMatV = dashMatH.clone();
+  const dashMatDiag = dashMatH.clone();
   dashMatH.polygonOffset = true;
   dashMatH.polygonOffsetUnits = -3;
   dashMatV.polygonOffset = true;
   dashMatV.polygonOffsetUnits = -4;
-  const dashGeo = new THREE.BoxGeometry(2.3, 0.015, 0.18);
+  dashMatDiag.polygonOffset = true;
+  dashMatDiag.polygonOffsetUnits = -35;
+  const dashGeo = new THREE.BoxGeometry(2.6, 0.018, 0.22);
   addMarkingInstances(roadDashMatrices, dashGeo, dashMatH);
   addMarkingInstances(roadDashMatricesV, dashGeo, dashMatV);
+  addMarkingInstances(roadDashMatricesDiag, dashGeo, dashMatDiag);
 
   const edgeMatH = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
   const edgeMatV = edgeMatH.clone();
