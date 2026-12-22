@@ -1,4 +1,4 @@
-import type { AABB, WeaponItem } from '../types/game';
+import type { AABB, WealthTier, WeaponItem } from '../types/game';
 
 export type LimbId = 'head' | 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg';
 
@@ -1679,4 +1679,44 @@ export function raycastSurfaceColliders(
   };
 }
 
+export const POOR_NPC_PUNCH_DAMAGE = 20;
+export const POOR_NPC_PUNCH_COOLDOWN_SEC = 4.0;
+export const POOR_NPC_MELEE_RANGE = 1.65;
+export const POOR_NPC_CHASE_SPEED = 3.2;
 
+/**
+ * Only poor civilians retaliate, and only when attacked with bare fists (undefined)
+ * or the baseball bat ('weapon-bat').
+ */
+export function shouldNpcRetaliate(
+  wealthClass: WealthTier,
+  weaponId: string | undefined,
+): boolean {
+  if (wealthClass !== 'poor') return false;
+  return weaponId === undefined || weaponId === 'weapon-bat';
+}
+
+/**
+ * Advances a hostile NPC's punch cooldown and triggers a 20-damage punch when
+ * the player is within melee range.
+ */
+export function stepHostileNpcAttack(
+  cooldownSec: number,
+  distToPlayer: number,
+  dt: number,
+  canAttackPlayer: boolean,
+): { nextCooldown: number; didHit: boolean; damage: number } {
+  const decayed = Math.max(0, cooldownSec - Math.max(0, dt));
+  if (canAttackPlayer && distToPlayer <= POOR_NPC_MELEE_RANGE && decayed <= 0) {
+    return {
+      nextCooldown: POOR_NPC_PUNCH_COOLDOWN_SEC,
+      didHit: true,
+      damage: POOR_NPC_PUNCH_DAMAGE,
+    };
+  }
+  return {
+    nextCooldown: decayed,
+    didHit: false,
+    damage: 0,
+  };
+}

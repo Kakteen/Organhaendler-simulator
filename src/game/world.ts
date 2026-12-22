@@ -132,6 +132,9 @@ export interface WorldPedestrian extends RagdollBody {
   schedule?: NpcScheduleDef;
   routinePhase?: NpcRoutinePhase;
   fleeTimer?: number;
+  hostileToPlayer?: boolean;
+  meleeCooldown?: number;
+  punchAnimTimer?: number;
   isEjectedDriver?: boolean;
 }
 

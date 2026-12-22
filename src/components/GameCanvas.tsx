@@ -46,6 +46,9 @@ import {
   applySpikedVanImpact,
   applyVanCollisionRagdoll,
   canAimWeapon,
+  POOR_NPC_CHASE_SPEED,
+  shouldNpcRetaliate,
+  stepHostileNpcAttack,
   canFireWeapon,
   createInitialSeveredLimbs,
   createRagdollState,
@@ -1010,6 +1013,9 @@ export function GameCanvas({
         ped.state = 'walking';
         ped.respawnTimer = 0;
         ped.fleeTimer = 0;
+        ped.hostileToPlayer = false;
+        ped.meleeCooldown = 0;
+        ped.punchAnimTimer = 0;
         ped.organs = generateNpcOrgans(ped.wealthClass);
         ped.severedLimbs = createInitialSeveredLimbs();
         syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
@@ -1961,6 +1967,11 @@ export function GameCanvas({
         // Reset police, health, end screen state
         playerHealth = PLAYER_MAX_HEALTH;
         damageFlash = 0;
+        for (const ped of world.pedestrians) {
+          ped.hostileToPlayer = false;
+          ped.meleeCooldown = 0;
+          ped.punchAnimTimer = 0;
+        }
         drunkTimer = 0;
         drunkIntensity = 0;
         clearControlDelayQueue(controlDelayQueue);
@@ -3377,18 +3388,34 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                     );
                   }
                   clockHudDirty = true;
-                } else if (isOfficerWitnessingPlayer()) {
-                  const curDist = getDistrictAt(playerX, playerZ, isUnderground);
-                  const wRes = registerWitnessedCivilianAttack(policeState, curDist.id);
-                  lastPlayerSeenX = playerX;
-                  lastPlayerSeenZ = playerZ;
-                  hasSeenPlayer = true;
-                  if (wRes.wantedChanged) {
-                    showToast(
-                      `FAHNDUNG: ${wRes.newLevel} Sterne! Ein Polizist hat deinen Angriff auf einen Zivilisten gesehen!`,
-                    );
+                } else {
+                  const civ = bestPed as WorldPedestrian;
+                  if (!outcome.knockedOut && shouldNpcRetaliate(civ.wealthClass, weaponDef?.id)) {
+                    const wasHostile = Boolean(civ.hostileToPlayer);
+                    civ.hostileToPlayer = true;
+                    civ.fleeTimer = 0;
+                    if (!wasHostile) {
+                      civ.meleeCooldown = 0.6;
+                      showToast(`${civ.name} wehrt sich!`);
+                    }
+                  } else if (outcome.knockedOut) {
+                    civ.hostileToPlayer = false;
+                    civ.meleeCooldown = 0;
+                    civ.punchAnimTimer = 0;
                   }
-                  clockHudDirty = true;
+                  if (isOfficerWitnessingPlayer()) {
+                    const curDist = getDistrictAt(playerX, playerZ, isUnderground);
+                    const wRes = registerWitnessedCivilianAttack(policeState, curDist.id);
+                    lastPlayerSeenX = playerX;
+                    lastPlayerSeenZ = playerZ;
+                    hasSeenPlayer = true;
+                    if (wRes.wantedChanged) {
+                      showToast(
+                        `FAHNDUNG: ${wRes.newLevel} Sterne! Ein Polizist hat deinen Angriff auf einen Zivilisten gesehen!`,
+                      );
+                    }
+                    clockHudDirty = true;
+                  }
                 }
                 if (isRanged) {
                   const woundY = bestPed.y + (outcome.headshot ? 1.62 : 1.08);
@@ -4236,6 +4263,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             pedIndoors =
               ped.state === 'walking' &&
               !ped.fleeTimer &&
+              !ped.hostileToPlayer &&
               isNpcIndoors(ped.routinePhase, ped.schedule.isShiftWorker);
           }
 
@@ -4305,7 +4333,46 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           }
 
           if (ped.state === 'walking') {
+            if (ped.punchAnimTimer && ped.punchAnimTimer > 0) {
+              ped.punchAnimTimer = Math.max(0, ped.punchAnimTimer - dt);
+            }
             let movedSpeed = 0;
+            const canNpcPunchPlayer =
+              !inVehicle &&
+              !inVanInterior &&
+              !inBuildingInterior &&
+              !isUnderground &&
+              !endScreenActive;
+            if (ped.hostileToPlayer) {
+              const hx = playerX - ped.x;
+              const hz = playerZ - ped.z;
+              const hDist = Math.hypot(hx, hz);
+              const atkRes = stepHostileNpcAttack(
+                ped.meleeCooldown ?? 0,
+                hDist,
+                dt,
+                canNpcPunchPlayer && ped.stumbleTimer <= 0,
+              );
+              ped.meleeCooldown = atkRes.nextCooldown;
+              if (atkRes.didHit) {
+                ped.punchAnimTimer = 0.32;
+                playerHealth = Math.max(0, playerHealth - atkRes.damage);
+                damageFlash = Math.max(damageFlash, 0.55);
+                camShake = Math.max(camShake, 0.14);
+                soundEngine.playPunch(
+                  true,
+                  { x: ped.x, y: ped.y + 1.2, z: ped.z },
+                  'street',
+                );
+                showToast(
+                  `${ped.name} schlägt zurück! -${atkRes.damage} HP (${playerHealth}/${PLAYER_MAX_HEALTH})`,
+                );
+                clockHudDirty = true;
+                if (playerHealth <= 0) {
+                  triggerDeath();
+                }
+              }
+            }
             if (ped.stumbleTimer > 0) {
               ped.stumbleTimer = Math.max(0, ped.stumbleTimer - dt);
               const candX = ped.x + ped.vx * dt;
@@ -4316,6 +4383,19 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               ped.vx *= damp;
               ped.vz *= damp;
               movedSpeed = Math.hypot(ped.vx, ped.vz);
+            } else if (ped.hostileToPlayer && canNpcPunchPlayer) {
+              const hx = playerX - ped.x;
+              const hz = playerZ - ped.z;
+              const hDist = Math.hypot(hx, hz);
+              if (hDist > 1.25) {
+                const prevSpd = ped.speed;
+                ped.speed = POOR_NPC_CHASE_SPEED;
+                movedSpeed = moveNpcSafely(ped, hx / hDist, hz / hDist, dt);
+                ped.speed = prevSpd;
+              } else {
+                const targetYaw = Math.atan2(hx, hz);
+                ped.yaw = dampAngle(ped.yaw, targetYaw, 10, dt);
+              }
             } else if (simUpdate) {
               if (ped.fleeTimer && ped.fleeTimer > 0) {
                 // Flee away from player in panic after carjacking!
@@ -4361,7 +4441,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 }
               }
             }
-            if (ped.isShopWorker && movedSpeed === 0 && ped.spawnYaw !== undefined) {
+            if (ped.isShopWorker && movedSpeed === 0 && ped.spawnYaw !== undefined && !ped.hostileToPlayer) {
               ped.yaw = dampAngle(ped.yaw, ped.spawnYaw, 8, dt);
             }
             const gRes = stepNpcVerticalGravity(
@@ -4378,6 +4458,10 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 }, isUnderground ? 'underground' : 'street');
               bodyImpactSoundCooldown = 0.08;
             }
+            const npcPunchProg =
+              ped.punchAnimTimer && ped.punchAnimTimer > 0
+                ? 1 - ped.punchAnimTimer / 0.32
+                : 0;
             ped.rig.root.visible = true;
             ped.rig.root.position.set(ped.x, ped.y, ped.z);
             ped.rig.root.rotation.set(0, ped.yaw, 0);
@@ -4388,7 +4472,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               false,
               gRes.grounded,
               false,
-              0,
+              npcPunchProg,
               false,
               null,
               false,
@@ -4465,6 +4549,9 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
           // Shop workers (gas station clerks & KFZ-Meister) respawn 1 minute after being killed/KO'd
           if (ped.isShopWorker && stepShopWorkerRespawn(ped, dt)) {
             ped.currentIdx = 0;
+            ped.hostileToPlayer = false;
+            ped.meleeCooldown = 0;
+            ped.punchAnimTimer = 0;
             ped.organs = generateNpcOrgans(ped.wealthClass);
             syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
             ped.rig.root.visible = true;
@@ -5943,9 +6030,11 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               const d = Math.hypot(p.x - playerX, p.z - playerZ);
               if (d < bestNpcD) {
                 bestNpcD = d;
-                nearbyNpcStatus = p.fleeTimer && p.fleeTimer > 0
-                  ? `${p.name} · Flieht!`
-                  : `${p.name} · ${getNpcRoutineLabel(p.routinePhase)}`;
+                nearbyNpcStatus = p.hostileToPlayer
+                  ? `${p.name} · Wehrt sich!`
+                  : p.fleeTimer && p.fleeTimer > 0
+                    ? `${p.name} · Flieht!`
+                    : `${p.name} · ${getNpcRoutineLabel(p.routinePhase)}`;
               }
             }
           }

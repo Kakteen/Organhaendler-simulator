@@ -21,11 +21,16 @@ import {
   launchRagdoll,
   MAX_VAN_HOOKS,
   NPC_GRAVITY,
+  POOR_NPC_MELEE_RANGE,
+  POOR_NPC_PUNCH_COOLDOWN_SEC,
+  POOR_NPC_PUNCH_DAMAGE,
   raycastSurfaceColliders,
   resolveVehicleDriveOverAndWheels,
   SEVERED_LIMB_LIFETIME_SEC,
   SHOP_WORKER_RESPAWN_SEC,
+  shouldNpcRetaliate,
   type ShopWorkerTarget,
+  stepHostileNpcAttack,
   stepNpcVerticalGravity,
   stepRagdollPhysics,
   stepShopWorkerRespawn,
@@ -793,6 +798,45 @@ test('raycastSurfaceColliders stops shots and camera rays at solid walls and rot
   assert.equal(hitRot.collider.label, 'RotatedBox');
   assert.ok(hitRot.distance < 3.0);
 });
+
+test('poor NPCs retaliate against fist or bat attacks and punch once every 4s for 20 damage', () => {
+  assert.equal(POOR_NPC_PUNCH_DAMAGE, 20);
+  assert.equal(POOR_NPC_PUNCH_COOLDOWN_SEC, 4.0);
+
+  // Only poor civilians retaliate, and only against fist (undefined) or bat
+  assert.equal(shouldNpcRetaliate('poor', undefined), true);
+  assert.equal(shouldNpcRetaliate('poor', 'weapon-bat'), true);
+  assert.equal(shouldNpcRetaliate('poor', 'weapon-pistol'), false);
+  assert.equal(shouldNpcRetaliate('poor', 'weapon-revolver'), false);
+  assert.equal(shouldNpcRetaliate('middle', undefined), false);
+  assert.equal(shouldNpcRetaliate('middle', 'weapon-bat'), false);
+  assert.equal(shouldNpcRetaliate('rich', undefined), false);
+  assert.equal(shouldNpcRetaliate('rich', 'weapon-bat'), false);
+
+  // Ready to punch in range -> deals 20 damage and sets 4s cooldown
+  const hit1 = stepHostileNpcAttack(0, POOR_NPC_MELEE_RANGE - 0.1, 0.1, true);
+  assert.equal(hit1.didHit, true);
+  assert.equal(hit1.damage, 20);
+  assert.equal(hit1.nextCooldown, 4.0);
+
+  // During cooldown -> no hit
+  const wait1 = stepHostileNpcAttack(hit1.nextCooldown, 1.0, 2.5, true);
+  assert.equal(wait1.didHit, false);
+  assert.equal(wait1.damage, 0);
+  assert.equal(wait1.nextCooldown, 1.5);
+
+  // Still out of range when ready -> no hit
+  const far = stepHostileNpcAttack(0, POOR_NPC_MELEE_RANGE + 1.0, 0.1, true);
+  assert.equal(far.didHit, false);
+  assert.equal(far.nextCooldown, 0);
+
+  // After full 4s cooldown elapsed in range -> punches again for 20 damage
+  const hit2 = stepHostileNpcAttack(wait1.nextCooldown, 1.0, 1.5, true);
+  assert.equal(hit2.didHit, true);
+  assert.equal(hit2.damage, 20);
+  assert.equal(hit2.nextCooldown, 4.0);
+});
+
 
 
 
