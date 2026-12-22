@@ -149,6 +149,7 @@ import {
   ARREST_DURATION_SEC,
   ARREST_VEHICLE_DOOR_DIST,
   cancelPoliceArrest,
+  canOfficerHearGunshot,
   computeArrestPenalty,
   computeDeathPenalty,
   createInitialPoliceRuntimeState,
@@ -160,6 +161,7 @@ import {
   PLAYER_MAX_HEALTH,
   POLICE_BODY_DESPAWN_SEC,
   POLICE_CAR_SPAWN_POINTS,
+  POLICE_GUNSHOT_HEARING_RANGE,
   POLICE_SHOOT_COOLDOWN_SEC,
   POLICE_SHOT_DAMAGE_BODY,
   POLICE_SHOT_DAMAGE_HEAD,
@@ -167,6 +169,7 @@ import {
   POLICE_STATION_REINFORCE_SPAWNS,
   POLICE_STATION_RESPAWN,
   POLICE_WITNESS_RANGE,
+  registerHeardGunshot,
   registerPoliceAttack,
   registerPoliceCarTheft,
   registerPoliceKill,
@@ -1882,6 +1885,27 @@ export function GameCanvas({
         }
         return false;
       };
+      const isOfficerHearingGunshot = (hasSuppressor: boolean): boolean => {
+        if (hasSuppressor) return false;
+        if (isUnderground || inVanInterior || inBuildingInterior || endScreenActive) return false;
+        if (isInsideWaldstueckSafeZone(playerX, playerZ)) return false;
+        for (const cop of world.patrols) {
+          if (cop.despawned || cop.state !== 'walking') continue;
+          if (
+            canOfficerHearGunshot(
+              cop.x,
+              cop.z,
+              playerX,
+              playerZ,
+              false,
+              POLICE_GUNSHOT_HEARING_RANGE,
+            )
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
 
       // Handle Respawn from Arrested / Dead screen
       if (pendingRespawnRef.current) {
@@ -3453,6 +3477,18 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 }, inVanInterior ? 'room' : 'street');
               } else if (!isRanged) {
                 soundEngine.playPunch(false);
+              }
+
+              if (isRanged && isOfficerHearingGunshot(pistolHasSuppressor)) {
+                const curDist = getDistrictAt(playerX, playerZ, isUnderground);
+                const heardRes = registerHeardGunshot(policeState, curDist.id);
+                lastPlayerSeenX = playerX;
+                lastPlayerSeenZ = playerZ;
+                hasSeenPlayer = true;
+                if (heardRes.wantedChanged) {
+                  showToast('GESUCHT: 1 Stern! Ein Polizist hat deinen Schuss gehört!');
+                  clockHudDirty = true;
+                }
               }
               }
             }

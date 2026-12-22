@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ARREST_DURATION_SEC,
   cancelPoliceArrest,
+  canOfficerHearGunshot,
   computeArrestPenalty,
   computeDeathPenalty,
   createInitialPoliceRuntimeState,
@@ -15,6 +16,7 @@ import {
   LOW_HEALTH_VIGNETTE_THRESHOLD,
   PLAYER_MAX_HEALTH,
   POLICE_BODY_DESPAWN_SEC,
+  POLICE_GUNSHOT_HEARING_RANGE,
   POLICE_MOVING_HIT_CHANCE,
   POLICE_SHOOT_COOLDOWN_SEC,
   POLICE_SHOT_DAMAGE_BODY,
@@ -22,6 +24,7 @@ import {
   POLICE_SIGHT_HALF_ANGLE_DEG,
   POLICE_SIGHT_RANGE,
   POLICE_STATION_RESPAWN,
+  registerHeardGunshot,
   registerPoliceAttack,
   registerPoliceCarTheft,
   registerPoliceKill,
@@ -294,3 +297,34 @@ test('police see strictly 15m forward within a 90-degree cone (±45° from facin
   assert.equal(isPointInPoliceSightCone(0, 0, Math.PI / 2, -1, 0), false); // behind
 });
 
+test('police hear unsuppressed gunshots in 360° up to hearing range and grant 1 star', () => {
+  assert.equal(POLICE_GUNSHOT_HEARING_RANGE, 55);
+
+  // Unsuppressed shots heard in any direction within 55m
+  assert.equal(canOfficerHearGunshot(0, 0, 0, 55, false), true);
+  assert.equal(canOfficerHearGunshot(0, 0, 0, -40, false), true); // behind officer
+  assert.equal(canOfficerHearGunshot(0, 0, 30, 30, false), true); // diagonal (~42.4m)
+  assert.equal(canOfficerHearGunshot(0, 0, 0, 55.1, false), false); // out of range
+
+  // Suppressed shots are never heard even right next to the officer
+  assert.equal(canOfficerHearGunshot(0, 0, 0, 0, true), false);
+  assert.equal(canOfficerHearGunshot(0, 0, 0, 5, true), false);
+
+  const s = createInitialPoliceRuntimeState();
+  const r1 = registerHeardGunshot(s, 'marktplatz');
+  assert.equal(r1.wantedChanged, true);
+  assert.equal(r1.newLevel, 1);
+  assert.equal(s.wantedDistrict, 'marktplatz');
+  assert.equal(s.attackCounter, 0);
+
+  // Subsequent heard shots do not escalate beyond 1 star
+  const r2 = registerHeardGunshot(s, 'marktplatz');
+  assert.equal(r2.wantedChanged, false);
+  assert.equal(r2.newLevel, 1);
+
+  // Existing higher wanted level is preserved
+  s.wantedLevel = 3;
+  const r3 = registerHeardGunshot(s, 'marktplatz');
+  assert.equal(r3.wantedChanged, false);
+  assert.equal(r3.newLevel, 3);
+});

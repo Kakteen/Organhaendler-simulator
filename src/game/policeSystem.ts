@@ -287,6 +287,44 @@ export function registerWeaponThreat(
   };
 }
 
+export const POLICE_GUNSHOT_HEARING_RANGE = 55;
+
+/**
+ * Returns true if an officer can hear a gunshot from (shotX, shotZ).
+ * Suppressed shots are silent; unsuppressed shots are heard in 360° up to maxRange.
+ */
+export function canOfficerHearGunshot(
+  copX: number,
+  copZ: number,
+  shotX: number,
+  shotZ: number,
+  hasSuppressor: boolean,
+  maxRange: number = POLICE_GUNSHOT_HEARING_RANGE,
+): boolean {
+  if (hasSuppressor) return false;
+  return Math.hypot(shotX - copX, shotZ - copZ) <= maxRange;
+}
+
+/**
+ * Escalates to 1 star when a police officer hears an unsuppressed gunshot.
+ * Never lowers an existing higher wanted level or pushes above 1 star on its own.
+ */
+export function registerHeardGunshot(
+  state: PoliceRuntimeState,
+  currentDistrict: DistrictId,
+): { wantedChanged: boolean; newLevel: number } {
+  const prevLevel = state.wantedLevel;
+  if (state.wantedLevel === 0) {
+    state.wantedLevel = 1;
+    state.wantedDistrict = currentDistrict === 'kanalisation' ? 'marktplatz' : currentDistrict;
+    state.escapeTimer = 0;
+  }
+  return {
+    wantedChanged: state.wantedLevel !== prevLevel,
+    newLevel: state.wantedLevel,
+  };
+}
+
 /**
  * Escalates immediately to at least 2 wanted stars when a police officer sees
  * the player attack a civilian.
