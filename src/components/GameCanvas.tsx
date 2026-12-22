@@ -48,7 +48,9 @@ import {
   canAimWeapon,
   POOR_NPC_CHASE_SPEED,
   shouldNpcRetaliate,
+  shouldNpcSurrenderFromThreat,
   stepHostileNpcAttack,
+  SURRENDER_DURATION_SEC,
   canFireWeapon,
   createInitialSeveredLimbs,
   createRagdollState,
@@ -1016,6 +1018,8 @@ export function GameCanvas({
         ped.hostileToPlayer = false;
         ped.meleeCooldown = 0;
         ped.punchAnimTimer = 0;
+        ped.surrendering = false;
+        ped.surrenderTimer = 0;
         ped.organs = generateNpcOrgans(ped.wealthClass);
         ped.severedLimbs = createInitialSeveredLimbs();
         syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
@@ -1860,11 +1864,18 @@ export function GameCanvas({
         }
       };
 
-      const hasLineOfSightToPlayer = (fromX: number, fromY: number, fromZ: number, maxDist: number): boolean => {
-        const dx = playerX - fromX;
-        const targetY = playerY + (inVehicle ? 1.25 : 1.15);
-        const dy = targetY - fromY;
-        const dz = playerZ - fromZ;
+      const hasLineOfSightToPoint = (
+        fromX: number,
+        fromY: number,
+        fromZ: number,
+        toX: number,
+        toY: number,
+        toZ: number,
+        maxDist: number,
+      ): boolean => {
+        const dx = toX - fromX;
+        const dy = toY - fromY;
+        const dz = toZ - fromZ;
         const dist = Math.hypot(dx, dy, dz);
         if (dist > maxDist || dist < 0.05) return dist <= maxDist;
         const hit = raycastSurfaceColliders(
@@ -1877,19 +1888,37 @@ export function GameCanvas({
         );
         return !hit || hit.distance >= dist - 0.65;
       };
-      const isOfficerWitnessingPlayer = (): boolean => {
+      const hasLineOfSightToPlayer = (fromX: number, fromY: number, fromZ: number, maxDist: number): boolean => {
+        return hasLineOfSightToPoint(
+          fromX,
+          fromY,
+          fromZ,
+          playerX,
+          playerY + (inVehicle ? 1.25 : 1.15),
+          playerZ,
+          maxDist,
+        );
+      };
+      const isOfficerWitnessingPoint = (tx: number, ty: number, tz: number): boolean => {
         if (isUnderground || inVanInterior || inBuildingInterior || endScreenActive) return false;
         if (isInsideWaldstueckSafeZone(playerX, playerZ)) return false;
         for (const cop of world.patrols) {
           if (cop.despawned || cop.state !== 'walking') continue;
-          if (!isPointInPoliceSightCone(cop.x, cop.z, cop.yaw, playerX, playerZ, POLICE_SIGHT_RANGE)) {
+          if (!isPointInPoliceSightCone(cop.x, cop.z, cop.yaw, tx, tz, POLICE_SIGHT_RANGE)) {
             continue;
           }
-          if (hasLineOfSightToPlayer(cop.x, cop.y + 1.5, cop.z, POLICE_SIGHT_RANGE)) {
+          if (hasLineOfSightToPoint(cop.x, cop.y + 1.5, cop.z, tx, ty, tz, POLICE_SIGHT_RANGE)) {
             return true;
           }
         }
         return false;
+      };
+      const isOfficerWitnessingPlayer = (): boolean => {
+        return isOfficerWitnessingPoint(
+          playerX,
+          playerY + (inVehicle ? 1.25 : 1.15),
+          playerZ,
+        );
       };
       const isOfficerHearingGunshot = (hasSuppressor: boolean): boolean => {
         if (hasSuppressor) return false;
@@ -1971,6 +2000,8 @@ export function GameCanvas({
           ped.hostileToPlayer = false;
           ped.meleeCooldown = 0;
           ped.punchAnimTimer = 0;
+          ped.surrendering = false;
+          ped.surrenderTimer = 0;
         }
         drunkTimer = 0;
         drunkIntensity = 0;
@@ -3033,35 +3064,68 @@ export function GameCanvas({
             ) {
               if (!aimedHit) {
                 lastAimedAttackPedId = null;
-              } else if (
-                aimedHit.ped.id !== lastAimedAttackPedId &&
-                aimAttackCooldown <= 0
-              ) {
-                lastAimedAttackPedId = aimedHit.ped.id;
-                aimAttackCooldown = 1.2;
+              } else {
                 const curDist = getDistrictAt(playerX, playerZ, isUnderground);
                 if (isPatrolNpc(aimedHit.ped)) {
-                  const tRes = registerWeaponThreat(policeState, curDist.id);
-                  lastPlayerSeenX = playerX;
-                  lastPlayerSeenZ = playerZ;
-                  hasSeenPlayer = true;
-                  if (tRes.wantedChanged) {
-                    showToast(
-                      'GESUCHT: 1 Stern! Zielen auf einen Polizisten gilt als Drohung!',
-                    );
+                  if (
+                    policeState.wantedLevel === 0 ||
+                    (aimedHit.ped.id !== lastAimedAttackPedId && aimAttackCooldown <= 0)
+                  ) {
+                    lastAimedAttackPedId = aimedHit.ped.id;
+                    aimAttackCooldown = 1.2;
+                    const tRes = registerWeaponThreat(policeState, curDist.id);
+                    lastPlayerSeenX = playerX;
+                    lastPlayerSeenZ = playerZ;
+                    hasSeenPlayer = true;
+                    if (tRes.wantedChanged) {
+                      showToast(
+                        'GESUCHT: 1 Stern! Zielen auf einen Polizisten gilt als Drohung!',
+                      );
+                    }
+                    clockHudDirty = true;
                   }
-                  clockHudDirty = true;
-                } else if (isOfficerWitnessingPlayer()) {
-                  const tRes = registerWeaponThreat(policeState, curDist.id);
-                  lastPlayerSeenX = playerX;
-                  lastPlayerSeenZ = playerZ;
-                  hasSeenPlayer = true;
-                  if (tRes.wantedChanged) {
-                    showToast(
-                      'GESUCHT: 1 Stern! Ein Polizist hat gesehen, wie du einen Zivilisten bedrohst!',
-                    );
+                } else {
+                  const civ = aimedHit.ped as WorldPedestrian;
+                  if (
+                    civ.state === 'walking' &&
+                    shouldNpcSurrenderFromThreat(
+                      civ.wealthClass,
+                      civ.x,
+                      civ.z,
+                      civ.yaw,
+                      playerX,
+                      playerZ,
+                      aimRange,
+                    )
+                  ) {
+                    const wasSurrendering = Boolean(civ.surrendering);
+                    civ.surrendering = true;
+                    civ.surrenderTimer = SURRENDER_DURATION_SEC;
+                    civ.hostileToPlayer = false;
+                    civ.fleeTimer = 0;
+                    if (!wasSurrendering) {
+                      showToast(`${civ.name} hebt die Hände und kniet sich hin!`);
+                    }
+                  } else if (civ.surrendering) {
+                    civ.surrenderTimer = SURRENDER_DURATION_SEC;
                   }
-                  clockHudDirty = true;
+                  if (
+                    policeState.wantedLevel === 0 &&
+                    (isOfficerWitnessingPlayer() ||
+                      isOfficerWitnessingPoint(civ.x, civ.y + 1.15, civ.z))
+                  ) {
+                    const tRes = registerWeaponThreat(policeState, curDist.id);
+                    lastPlayerSeenX = playerX;
+                    lastPlayerSeenZ = playerZ;
+                    hasSeenPlayer = true;
+                    if (tRes.wantedChanged) {
+                      showToast(
+                        'GESUCHT: 1 Stern! Ein Polizist hat gesehen, wie du einen Passanten bedrohst!',
+                      );
+                    }
+                    clockHudDirty = true;
+                  }
+                  lastAimedAttackPedId = aimedHit.ped.id;
                 }
               }
             } else {
@@ -3390,6 +3454,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                   clockHudDirty = true;
                 } else {
                   const civ = bestPed as WorldPedestrian;
+                  civ.surrendering = false;
+                  civ.surrenderTimer = 0;
                   if (!outcome.knockedOut && shouldNpcRetaliate(civ.wealthClass, weaponDef?.id)) {
                     const wasHostile = Boolean(civ.hostileToPlayer);
                     civ.hostileToPlayer = true;
@@ -4264,6 +4330,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               ped.state === 'walking' &&
               !ped.fleeTimer &&
               !ped.hostileToPlayer &&
+              !ped.surrendering &&
               isNpcIndoors(ped.routinePhase, ped.schedule.isShiftWorker);
           }
 
@@ -4373,7 +4440,18 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 }
               }
             }
-            if (ped.stumbleTimer > 0) {
+            if (ped.surrendering) {
+              ped.surrenderTimer = Math.max(0, (ped.surrenderTimer ?? 0) - dt);
+              const sdx = playerX - ped.x;
+              const sdz = playerZ - ped.z;
+              if (Math.hypot(sdx, sdz) > 0.2) {
+                ped.yaw = dampAngle(ped.yaw, Math.atan2(sdx, sdz), 8, dt);
+              }
+              if (ped.surrenderTimer <= 0) {
+                ped.surrendering = false;
+                ped.surrenderTimer = 0;
+              }
+            } else if (ped.stumbleTimer > 0) {
               ped.stumbleTimer = Math.max(0, ped.stumbleTimer - dt);
               const candX = ped.x + ped.vx * dt;
               if (!npcCollidesAt(candX, ped.z)) ped.x = candX;
@@ -4441,7 +4519,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 }
               }
             }
-            if (ped.isShopWorker && movedSpeed === 0 && ped.spawnYaw !== undefined && !ped.hostileToPlayer) {
+            if (ped.isShopWorker && movedSpeed === 0 && ped.spawnYaw !== undefined && !ped.hostileToPlayer && !ped.surrendering) {
               ped.yaw = dampAngle(ped.yaw, ped.spawnYaw, 8, dt);
             }
             const gRes = stepNpcVerticalGravity(
@@ -4478,6 +4556,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               false,
               false,
               ped.stumbleTimer,
+              Boolean(ped.surrendering),
             );
           } else if (
             ped.state === 'ragdoll_recover' ||
@@ -4552,6 +4631,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             ped.hostileToPlayer = false;
             ped.meleeCooldown = 0;
             ped.punchAnimTimer = 0;
+            ped.surrendering = false;
+            ped.surrenderTimer = 0;
             ped.organs = generateNpcOrgans(ped.wealthClass);
             syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
             ped.rig.root.visible = true;
@@ -6030,11 +6111,13 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               const d = Math.hypot(p.x - playerX, p.z - playerZ);
               if (d < bestNpcD) {
                 bestNpcD = d;
-                nearbyNpcStatus = p.hostileToPlayer
-                  ? `${p.name} · Wehrt sich!`
-                  : p.fleeTimer && p.fleeTimer > 0
-                    ? `${p.name} · Flieht!`
-                    : `${p.name} · ${getNpcRoutineLabel(p.routinePhase)}`;
+                nearbyNpcStatus = p.surrendering
+                  ? `${p.name} · Ergibt sich!`
+                  : p.hostileToPlayer
+                    ? `${p.name} · Wehrt sich!`
+                    : p.fleeTimer && p.fleeTimer > 0
+                      ? `${p.name} · Flieht!`
+                      : `${p.name} · ${getNpcRoutineLabel(p.routinePhase)}`;
               }
             }
           }

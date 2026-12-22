@@ -135,6 +135,8 @@ export interface WorldPedestrian extends RagdollBody {
   hostileToPlayer?: boolean;
   meleeCooldown?: number;
   punchAnimTimer?: number;
+  surrendering?: boolean;
+  surrenderTimer?: number;
   isEjectedDriver?: boolean;
 }
 

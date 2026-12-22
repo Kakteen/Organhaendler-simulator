@@ -1720,3 +1720,32 @@ export function stepHostileNpcAttack(
     damage: 0,
   };
 }
+
+export const SURRENDER_FRONT_HALF_ANGLE_DEG = 60;
+export const SURRENDER_FRONT_COS = Math.cos((SURRENDER_FRONT_HALF_ANGLE_DEG * Math.PI) / 180);
+export const SURRENDER_DURATION_SEC = 6.0;
+
+/**
+ * Returns true when any civilian is threatened from the front (within ±60°
+ * of facing direction and within maxRange) and should raise their hands and kneel.
+ */
+export function shouldNpcSurrenderFromThreat(
+  _wealthClass: WealthTier,
+  npcX: number,
+  npcZ: number,
+  npcYaw: number,
+  threatX: number,
+  threatZ: number,
+  maxRange = 18,
+): boolean {
+  const dx = threatX - npcX;
+  const dz = threatZ - npcZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist > maxRange) return false;
+  if (dist < 0.001) return true;
+  const fx = Math.sin(npcYaw);
+  const fz = Math.cos(npcYaw);
+  const dot = (dx / dist) * fx + (dz / dist) * fz;
+  return dot >= SURRENDER_FRONT_COS - 1e-9;
+}
+

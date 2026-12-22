@@ -29,12 +29,14 @@ import {
   SEVERED_LIMB_LIFETIME_SEC,
   SHOP_WORKER_RESPAWN_SEC,
   shouldNpcRetaliate,
+  shouldNpcSurrenderFromThreat,
   type ShopWorkerTarget,
   stepHostileNpcAttack,
   stepNpcVerticalGravity,
   stepRagdollPhysics,
   stepShopWorkerRespawn,
   supportsAutoAim,
+  SURRENDER_FRONT_HALF_ANGLE_DEG,
   type PedCombatTarget,
 } from './combatPhysics';
 import {
@@ -836,6 +838,27 @@ test('poor NPCs retaliate against fist or bat attacks and punch once every 4s fo
   assert.equal(hit2.damage, 20);
   assert.equal(hit2.nextCooldown, 4.0);
 });
+
+test('all civilians surrender when threatened from the front (±60°), not from behind or side', () => {
+  assert.equal(SURRENDER_FRONT_HALF_ANGLE_DEG, 60);
+
+  // Facing +Z (yaw = 0)
+  assert.equal(shouldNpcSurrenderFromThreat('poor', 0, 0, 0, 0, 8), true); // straight ahead
+  assert.equal(shouldNpcSurrenderFromThreat('poor', 0, 0, 0, 5, 4), true); // ~51° inside cone
+  assert.equal(shouldNpcSurrenderFromThreat('poor', 0, 0, 0, 8, 2), false); // ~76° from side
+  assert.equal(shouldNpcSurrenderFromThreat('poor', 0, 0, 0, 0, -5), false); // behind
+  assert.equal(shouldNpcSurrenderFromThreat('poor', 0, 0, 0, 0, 22), false); // too far
+
+  // Middle and rich civilians surrender too
+  assert.equal(shouldNpcSurrenderFromThreat('middle', 0, 0, 0, 0, 5), true);
+  assert.equal(shouldNpcSurrenderFromThreat('rich', 0, 0, 0, 0, 5), true);
+  assert.equal(shouldNpcSurrenderFromThreat('rich', 0, 0, 0, 0, -5), false);
+
+  // Facing +X (yaw = Math.PI / 2)
+  assert.equal(shouldNpcSurrenderFromThreat('middle', 0, 0, Math.PI / 2, 10, 0), true);
+  assert.equal(shouldNpcSurrenderFromThreat('middle', 0, 0, Math.PI / 2, -5, 0), false);
+});
+
 
 
 

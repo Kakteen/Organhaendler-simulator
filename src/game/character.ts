@@ -1139,8 +1139,9 @@ export function animateCharacterRig(
   pistolSuppressed = false,
   isAiming = false,
   stumbleTimer = 0,
+  isSurrendering = false,
 ) {
-  const moving = speed > 0.25;
+  const moving = speed > 0.25 && !isSurrendering;
   const freq = speed > 6.5 ? 12.5 : 8.5;
   if (moving && isGrounded) {
     rig.walkPhase += dt * freq;
@@ -1149,6 +1150,36 @@ export function animateCharacterRig(
   }
 
   const stumbling = stumbleTimer > 0;
+  if (isSurrendering) {
+    rig.walkPhase += dt * 4.5;
+    const tremble = Math.sin(rig.walkPhase * 3.1) * 0.035;
+    const headShake = Math.sin(rig.walkPhase * 2.3) * 0.06;
+    rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, -0.34, 10, dt);
+    rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, 0.06, 10, dt);
+    rig.bodyPivot.rotation.y = THREE.MathUtils.damp(rig.bodyPivot.rotation.y, 0, 10, dt);
+    rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 10, dt);
+    rig.head.rotation.x = THREE.MathUtils.damp(rig.head.rotation.x, -0.1, 10, dt);
+    rig.head.rotation.y = THREE.MathUtils.damp(rig.head.rotation.y, headShake, 12, dt);
+    rig.head.rotation.z = THREE.MathUtils.damp(rig.head.rotation.z, 0, 10, dt);
+    // Knees on ground, shins tucked cleanly backward
+    rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, -0.05, 10, dt);
+    rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, -0.05, 10, dt);
+    rig.leftLeg.rotation.z = THREE.MathUtils.damp(rig.leftLeg.rotation.z, 0, 10, dt);
+    rig.rightLeg.rotation.z = THREE.MathUtils.damp(rig.rightLeg.rotation.z, 0, 10, dt);
+    if (rig.leftShin) rig.leftShin.rotation.x = THREE.MathUtils.damp(rig.leftShin.rotation.x, 1.52, 10, dt);
+    if (rig.rightShin) rig.rightShin.rotation.x = THREE.MathUtils.damp(rig.rightShin.rotation.x, 1.52, 10, dt);
+    // Both arms raised high overhead with subtle fearful tremor
+    rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, -Math.PI * 0.92 + tremble, 12, dt);
+    rig.leftArm.rotation.y = THREE.MathUtils.damp(rig.leftArm.rotation.y, 0, 12, dt);
+    rig.leftArm.rotation.z = THREE.MathUtils.damp(rig.leftArm.rotation.z, -0.3 + tremble * 0.5, 12, dt);
+    rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, -Math.PI * 0.92 - tremble, 12, dt);
+    rig.rightArm.rotation.y = THREE.MathUtils.damp(rig.rightArm.rotation.y, 0, 12, dt);
+    rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, 0.3 - tremble * 0.5, 12, dt);
+    if (rig.leftForearm) rig.leftForearm.rotation.x = THREE.MathUtils.damp(rig.leftForearm.rotation.x, -0.28, 12, dt);
+    if (rig.rightForearm) rig.rightForearm.rotation.x = THREE.MathUtils.damp(rig.rightForearm.rotation.x, -0.28, 12, dt);
+    if (rig.briefcase) rig.briefcase.visible = false;
+    return;
+  }
   const targetBodyY = isCrouch ? -0.26 : stumbling ? -0.08 : 0;
   const targetLeanX = isCrouch ? 0.22 : stumbling ? 0.3 : speed > 6.5 && !isAiming ? 0.14 : 0;
   const targetLeanZ = stumbling ? Math.sin(rig.walkPhase * 1.9) * 0.18 : 0;
