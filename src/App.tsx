@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import { EndScreenOverlay } from './components/EndScreenOverlay';
 import { GameCanvas } from './components/GameCanvas';
 import { HudOverlay } from './components/HudOverlay';
@@ -217,6 +218,7 @@ export default function App() {
   const [largeMapOpen, setLargeMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [waypoint, setWaypoint] = useState<MapWaypoint | null>(null);
   const [capturingKey, setCapturingKey] = useState(false);
   const [organBuyerOpen, setOrganBuyerOpen] = useState(false);
@@ -922,8 +924,25 @@ export default function App() {
     const kind = endScreen?.kind ?? 'arrested';
     setEndScreen(null);
     setRespawnSignal((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind }));
+    setConfirmResetOpen(false);
     setStarted(false);
   }, [endScreen]);
+
+  const handleReturnToMenu = useCallback(() => {
+    setLargeMapOpen(false);
+    setSettingsOpen(false);
+    setHelpOpen(false);
+    setOrganBuyerOpen(false);
+    setFenceDealerOpen(false);
+    setWeaponDealerOpen(false);
+    setTableModalOpen(false);
+    setHooksModalOpen(false);
+    setCraftingTableOpen(false);
+    setAutoShopOpen(false);
+    setGasShopState((prev) => ({ ...prev, open: false }));
+    setConfirmResetOpen(false);
+    setStarted(false);
+  }, []);
 
   const anyModalOpen =
     largeMapOpen ||
@@ -1053,6 +1072,7 @@ export default function App() {
             setTimePresetTrigger((cur) => ({ seq: (cur?.seq ?? 0) + 1, minutes }))
           }
           onResetSave={handleResetSave}
+          onReturnToMenu={handleReturnToMenu}
         />
       )}
 
@@ -1151,6 +1171,7 @@ export default function App() {
                 data-start="true"
                 onClick={(e) => {
                   e.currentTarget.blur();
+                  setConfirmResetOpen(false);
                   setStarted(true);
                 }}
                 className="flex-1 rounded-xl bg-amber-500 px-7 py-3.5 text-sm font-bold tracking-wide text-neutral-950 shadow-xl hover:bg-amber-400 active:bg-amber-300 transition-colors cursor-pointer"
@@ -1166,7 +1187,7 @@ export default function App() {
               </a>
             </div>
 
-            <div className="flex items-center gap-3 text-xs text-neutral-300">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-300">
               <button
                 type="button"
                 onClick={(e) => {
@@ -1188,6 +1209,49 @@ export default function App() {
               <span className="font-mono-num text-[11px] text-neutral-300/90">
                 ${savedProgress.cash.toLocaleString('de-DE')} · {savedProgress.discoveredDistricts.length}/7 Bereiche
               </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!confirmResetOpen ? (
+                <button
+                  type="button"
+                  data-testid="menu-reset-save-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setConfirmResetOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg border border-rose-500/35 bg-[#0c1016]/85 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:border-rose-400/70 hover:bg-rose-500/15 hover:text-rose-200 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Spielstand zurücksetzen
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    data-testid="menu-reset-save-confirm-btn"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      handleResetSave();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/70 bg-rose-600/85 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-500 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Wirklich zurücksetzen?
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="menu-reset-save-cancel-btn"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      setConfirmResetOpen(false);
+                    }}
+                    className="rounded-lg border border-white/15 bg-[#0c1016]/85 px-3 py-1.5 text-xs font-semibold text-neutral-300 hover:border-white/30 hover:text-white transition-colors cursor-pointer"
+                  >
+                    Abbrechen
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

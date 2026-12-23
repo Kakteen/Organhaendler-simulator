@@ -11,6 +11,7 @@ import {
   Hand,
   Heart,
   HelpCircle,
+  Home,
   Lock,
   Map as MapIcon,
   MapPin,
@@ -135,6 +136,7 @@ interface HudOverlayProps {
   onToggleAim: () => void;
   onSelectTimePreset: (minutes: number) => void;
   onResetSave: () => void;
+  onReturnToMenu: () => void;
 }
 
 function WeatherGlyph({ hud }: { hud: HudSnapshot }) {
@@ -217,6 +219,7 @@ export function HudOverlay({
   onToggleAim,
   onSelectTimePreset,
   onResetSave,
+  onReturnToMenu,
 }: HudOverlayProps) {
   const [menuFocusIdx, setMenuFocusIdx] = useState(0);
   const [quickEnvOpen, setQuickEnvOpen] = useState(false);
@@ -968,6 +971,23 @@ export function HudOverlay({
               aria-label="Steuerung"
             >
               <Settings className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-main-menu-btn"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setQuickEnvOpen(false);
+                onReturnToMenu();
+              }}
+              className="flex h-9 w-9 sm:h-9 sm:w-9 items-center justify-center rounded-lg text-neutral-300 hover:bg-white/8 hover:text-amber-300 transition-colors cursor-pointer"
+              title="Hauptmenü"
+              aria-label="Hauptmenü"
+            >
+              <Home className="h-4 w-4" />
             </button>
           </div>
 
