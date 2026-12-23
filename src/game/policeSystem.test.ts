@@ -26,6 +26,7 @@ import {
   POLICE_STATION_RESPAWN,
   registerHeardGunshot,
   registerPoliceAttack,
+  registerPoliceCall,
   registerPoliceCarTheft,
   registerPoliceKill,
   registerWeaponThreat,
@@ -328,3 +329,18 @@ test('police hear unsuppressed gunshots in 360° up to hearing range and grant 1
   assert.equal(r3.wantedChanged, false);
   assert.equal(r3.newLevel, 3);
 });
+
+test('civilian phone call to police grants at least 2 wanted stars', () => {
+  const s = createInitialPoliceRuntimeState();
+  const r1 = registerPoliceCall(s, 'maple_heights');
+  assert.equal(r1.wantedChanged, true);
+  assert.equal(r1.newLevel, 2);
+  assert.equal(s.wantedDistrict, 'maple_heights');
+
+  // Higher wanted level is preserved
+  s.wantedLevel = 4;
+  const r2 = registerPoliceCall(s, 'maple_heights');
+  assert.equal(r2.wantedChanged, false);
+  assert.equal(r2.newLevel, 4);
+});
+

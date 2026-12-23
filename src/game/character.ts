@@ -25,6 +25,7 @@ export interface CharacterRig {
   stumps?: Record<LimbId, THREE.Group>;
   style?: NpcStyle;
   briefcase?: THREE.Group;
+  phone?: THREE.Group;
   weapons?: Record<string, THREE.Group>;
   pistolSuppressor?: THREE.Object3D;
   pistolSlide?: THREE.Group;
@@ -965,6 +966,28 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
   const rightArm = rightArmBuilt.g;
   bodyPivot.add(leftArm, rightArm);
 
+  // Smartphone prop held to right ear when calling the police
+  const phone = new THREE.Group();
+  phone.position.set(-0.02, -0.25, 0.035);
+  phone.rotation.set(0.1, 0, 0.12);
+  const phoneBody = new THREE.Mesh(
+    new THREE.BoxGeometry(0.068, 0.13, 0.018),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.65 }),
+  );
+  const phoneScreen = new THREE.Mesh(
+    new THREE.BoxGeometry(0.054, 0.104, 0.005),
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.75,
+      roughness: 0.15,
+    }),
+  );
+  phoneScreen.position.z = 0.01;
+  phone.add(phoneBody, phoneScreen);
+  phone.visible = false;
+  rightArmBuilt.forearm.add(phone);
+
   return {
     root,
     bodyPivot,
@@ -980,6 +1003,7 @@ export function buildNPC(style: NpcStyle, anisotropy: number): CharacterRig {
     contactShadow,
     stumps,
     style,
+    phone,
     skinMat,
     shirtMat,
     pantsMat,
@@ -1140,8 +1164,12 @@ export function animateCharacterRig(
   isAiming = false,
   stumbleTimer = 0,
   isSurrendering = false,
+  isCallingPolice = false,
 ) {
-  const moving = speed > 0.25 && !isSurrendering;
+  const moving = speed > 0.25 && !isSurrendering && !isCallingPolice;
+  if (rig.phone) {
+    rig.phone.visible = isCallingPolice && !isSurrendering;
+  }
   const freq = speed > 6.5 ? 12.5 : 8.5;
   if (moving && isGrounded) {
     rig.walkPhase += dt * freq;
@@ -1177,6 +1205,43 @@ export function animateCharacterRig(
     rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, 0.3 - tremble * 0.5, 12, dt);
     if (rig.leftForearm) rig.leftForearm.rotation.x = THREE.MathUtils.damp(rig.leftForearm.rotation.x, -0.28, 12, dt);
     if (rig.rightForearm) rig.rightForearm.rotation.x = THREE.MathUtils.damp(rig.rightForearm.rotation.x, -0.28, 12, dt);
+    if (rig.briefcase) rig.briefcase.visible = false;
+    if (rig.phone) rig.phone.visible = false;
+    return;
+  }
+  if (isCallingPolice) {
+    rig.walkPhase += dt * 3.8;
+    const talkNod = Math.sin(rig.walkPhase * 2.6) * 0.04;
+    const nervousSway = Math.sin(rig.walkPhase * 1.3) * 0.03;
+    rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, 0, 12, dt);
+    rig.bodyPivot.rotation.x = THREE.MathUtils.damp(rig.bodyPivot.rotation.x, 0.04, 10, dt);
+    rig.bodyPivot.rotation.y = THREE.MathUtils.damp(rig.bodyPivot.rotation.y, nervousSway, 10, dt);
+    rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, 0, 10, dt);
+    // Head tilted slightly toward the phone held against the right ear
+    rig.head.rotation.x = THREE.MathUtils.damp(rig.head.rotation.x, talkNod, 12, dt);
+    rig.head.rotation.y = THREE.MathUtils.damp(rig.head.rotation.y, -0.1, 10, dt);
+    rig.head.rotation.z = THREE.MathUtils.damp(rig.head.rotation.z, -0.12, 10, dt);
+    // Standing legs planted
+    rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0, 12, dt);
+    rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, 0, 12, dt);
+    rig.leftLeg.rotation.z = THREE.MathUtils.damp(rig.leftLeg.rotation.z, 0, 12, dt);
+    rig.rightLeg.rotation.z = THREE.MathUtils.damp(rig.rightLeg.rotation.z, 0, 12, dt);
+    if (rig.leftShin) rig.leftShin.rotation.x = THREE.MathUtils.damp(rig.leftShin.rotation.x, 0, 12, dt);
+    if (rig.rightShin) rig.rightShin.rotation.x = THREE.MathUtils.damp(rig.rightShin.rotation.x, 0, 12, dt);
+    // Right arm raised sharply with forearm bent back so phone sits against right ear
+    rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, -2.25, 14, dt);
+    rig.rightArm.rotation.y = THREE.MathUtils.damp(rig.rightArm.rotation.y, -0.25, 14, dt);
+    rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, -0.28, 14, dt);
+    if (rig.rightForearm) {
+      rig.rightForearm.rotation.x = THREE.MathUtils.damp(rig.rightForearm.rotation.x, -1.75, 14, dt);
+    }
+    // Left arm gesturing nervously in front
+    rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, -0.35 + talkNod * 1.5, 10, dt);
+    rig.leftArm.rotation.y = THREE.MathUtils.damp(rig.leftArm.rotation.y, 0, 10, dt);
+    rig.leftArm.rotation.z = THREE.MathUtils.damp(rig.leftArm.rotation.z, -0.14, 10, dt);
+    if (rig.leftForearm) {
+      rig.leftForearm.rotation.x = THREE.MathUtils.damp(rig.leftForearm.rotation.x, -0.65, 10, dt);
+    }
     if (rig.briefcase) rig.briefcase.visible = false;
     return;
   }

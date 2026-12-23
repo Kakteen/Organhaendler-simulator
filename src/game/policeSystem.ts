@@ -350,6 +350,30 @@ export function registerWitnessedCivilianAttack(
 }
 
 /**
+ * Escalates immediately to at least 2 wanted stars when a rich or middle-class
+ * civilian finishes calling the police on their phone.
+ */
+export function registerPoliceCall(
+  state: PoliceRuntimeState,
+  currentDistrict: DistrictId,
+): { wantedChanged: boolean; newLevel: number } {
+  const prevLevel = state.wantedLevel;
+  if (!state.wantedDistrict && currentDistrict !== 'kanalisation') {
+    state.wantedDistrict = currentDistrict;
+  } else if (!state.wantedDistrict) {
+    state.wantedDistrict = 'marktplatz';
+  }
+  if (state.wantedLevel < 2) {
+    state.wantedLevel = 2;
+    state.escapeTimer = 0;
+  }
+  return {
+    wantedChanged: state.wantedLevel !== prevLevel,
+    newLevel: state.wantedLevel,
+  };
+}
+
+/**
  * Escalates immediately to at least 3 wanted stars when a police officer sees
  * the player carrying a dead/knocked-out body.
  */

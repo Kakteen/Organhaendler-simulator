@@ -1099,7 +1099,7 @@ export function HudOverlay({
 
       {/* BOTTOM CLUSTER: Contextual Prompt, Speedometer, Unified Hotbar & Controls Line */}
       <div
-        className={`pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 w-full max-w-[100vw] px-2 flex flex-col items-center gap-2 ${
+        className={`pointer-events-none fixed left-1/2 z-30 -translate-x-1/2 w-full max-w-[100vw] px-2 flex flex-col items-center gap-2 ${
           touchEnabled ? 'bottom-40' : 'bottom-4'
         }`}
         style={
@@ -1193,7 +1193,7 @@ export function HudOverlay({
           <div className="pointer-events-auto flex max-w-[96vw] items-center justify-center gap-1.5">
             <div
               data-testid="weapon-hotbar"
-              className="ob-panel flex flex-nowrap items-center justify-center gap-1 rounded-xl p-1 overflow-x-auto"
+              className="ob-panel flex flex-nowrap items-center justify-start gap-1 rounded-xl p-1 overflow-x-auto touch-pan-x"
             >
               {(
                 [
@@ -1231,6 +1231,7 @@ export function HudOverlay({
                     key={slot.key}
                     type="button"
                     disabled={!slot.owned}
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.currentTarget.blur();
                       if (slot.owned) onSelectWeapon(slot.id);
@@ -1284,6 +1285,7 @@ export function HudOverlay({
                   key={item.id}
                   type="button"
                   data-testid={`consumable-slot-${item.id}`}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.currentTarget.blur();
                     onConsumeItem(item);

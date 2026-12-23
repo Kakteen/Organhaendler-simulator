@@ -15,12 +15,17 @@ import {
   createRagdollState,
   createTorsoOnlySeveredLimbs,
   findAutoAimHeadTarget,
+  GAS_CLERK_ROBBERY_COOLDOWN_SEC,
+  GAS_CLERK_ROBBERY_RANGE,
+  getGasClerkRegisterCash,
   getVehicleWheelWorldPositions,
   isBodyDismembered,
+  isGasStationClerk,
   isShopWorkerAvailable,
   launchRagdoll,
   MAX_VAN_HOOKS,
   NPC_GRAVITY,
+  POLICE_CALL_DURATION_SEC,
   POOR_NPC_MELEE_RANGE,
   POOR_NPC_PUNCH_COOLDOWN_SEC,
   POOR_NPC_PUNCH_DAMAGE,
@@ -28,6 +33,7 @@ import {
   resolveVehicleDriveOverAndWheels,
   SEVERED_LIMB_LIFETIME_SEC,
   SHOP_WORKER_RESPAWN_SEC,
+  shouldNpcCallPolice,
   shouldNpcRetaliate,
   shouldNpcSurrenderFromThreat,
   type ShopWorkerTarget,
@@ -858,6 +864,25 @@ test('all civilians surrender when threatened from the front (±60°), not from 
   assert.equal(shouldNpcSurrenderFromThreat('middle', 0, 0, Math.PI / 2, 10, 0), true);
   assert.equal(shouldNpcSurrenderFromThreat('middle', 0, 0, Math.PI / 2, -5, 0), false);
 });
+
+test('rich and middle civilians call police on hit; gas clerks hand out register cash', () => {
+  assert.equal(POLICE_CALL_DURATION_SEC, 3.0);
+  assert.equal(shouldNpcCallPolice('rich'), true);
+  assert.equal(shouldNpcCallPolice('middle'), true);
+  assert.equal(shouldNpcCallPolice('poor'), false);
+
+  assert.equal(GAS_CLERK_ROBBERY_RANGE, 8.5);
+  assert.equal(GAS_CLERK_ROBBERY_COOLDOWN_SEC, 180);
+  assert.equal(isGasStationClerk('worker-gas-north'), true);
+  assert.equal(isGasStationClerk('worker-gas-west'), true);
+  assert.equal(isGasStationClerk('worker-gas-south'), true);
+  assert.equal(isGasStationClerk('ped-1'), false);
+
+  assert.ok(getGasClerkRegisterCash('worker-gas-north') >= 200);
+  assert.ok(getGasClerkRegisterCash('worker-gas-west') >= 200);
+  assert.ok(getGasClerkRegisterCash('worker-gas-south') >= 200);
+});
+
 
 
 

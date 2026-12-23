@@ -46,7 +46,13 @@ import {
   applySpikedVanImpact,
   applyVanCollisionRagdoll,
   canAimWeapon,
+  GAS_CLERK_ROBBERY_COOLDOWN_SEC,
+  GAS_CLERK_ROBBERY_RANGE,
+  getGasClerkRegisterCash,
+  isGasStationClerk,
+  POLICE_CALL_DURATION_SEC,
   POOR_NPC_CHASE_SPEED,
+  shouldNpcCallPolice,
   shouldNpcRetaliate,
   shouldNpcSurrenderFromThreat,
   stepHostileNpcAttack,
@@ -176,6 +182,7 @@ import {
   POLICE_WITNESS_RANGE,
   registerHeardGunshot,
   registerPoliceAttack,
+  registerPoliceCall,
   registerPoliceCarTheft,
   registerPoliceKill,
   registerWeaponThreat,
@@ -736,6 +743,8 @@ export function GameCanvas({
     const lootedHomes = new Set<string>();
     const lootedFridges = new Set<string>();
     const lootedShelfCash = new Set<string>();
+    const gasRobberyCooldowns = new Map<string, number>();
+    const gasRobberyEmptyNoticeCooldowns = new Map<string, number>();
     const lootedValuableIds = new Set<string>(
       (progressRef.current.valuables ?? []).map((v) => v.uid),
     );
@@ -1020,6 +1029,8 @@ export function GameCanvas({
         ped.punchAnimTimer = 0;
         ped.surrendering = false;
         ped.surrenderTimer = 0;
+        ped.callingPolice = false;
+        ped.policeCallTimer = 0;
         ped.organs = generateNpcOrgans(ped.wealthClass);
         ped.severedLimbs = createInitialSeveredLimbs();
         syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
@@ -2002,6 +2013,8 @@ export function GameCanvas({
           ped.punchAnimTimer = 0;
           ped.surrendering = false;
           ped.surrenderTimer = 0;
+          ped.callingPolice = false;
+          ped.policeCallTimer = 0;
         }
         drunkTimer = 0;
         drunkIntensity = 0;
@@ -3086,6 +3099,35 @@ export function GameCanvas({
                   }
                 } else {
                   const civ = aimedHit.ped as WorldPedestrian;
+                  // Threatening a gas station clerk inside the Tanke hands over the register cash
+                  if (
+                    civ.state === 'walking' &&
+                    isGasStationClerk(civ.id) &&
+                    Math.hypot(playerX - civ.x, playerZ - civ.z) <= GAS_CLERK_ROBBERY_RANGE
+                  ) {
+                    if ((gasRobberyCooldowns.get(civ.id) ?? 0) <= 0) {
+                      const cashGain = getGasClerkRegisterCash(civ.id);
+                      const updated: SavedProgress = {
+                        ...progressRef.current,
+                        cash: progressRef.current.cash + cashGain,
+                      };
+                      progressRef.current = updated;
+                      onProgressRef.current(updated);
+                      gasRobberyCooldowns.set(civ.id, GAS_CLERK_ROBBERY_COOLDOWN_SEC);
+                      civ.surrendering = true;
+                      civ.surrenderTimer = SURRENDER_DURATION_SEC;
+                      civ.callingPolice = false;
+                      civ.policeCallTimer = 0;
+                      civ.hostileToPlayer = false;
+                      civ.fleeTimer = 0;
+                      soundEngine.playCashRegister({ x: civ.x, y: civ.y + 1.0, z: civ.z }, 'street');
+                      showToast(`${civ.name}: "Hier, nimm die Kasse!" (+$${cashGain})`);
+                      clockHudDirty = true;
+                    } else if ((gasRobberyEmptyNoticeCooldowns.get(civ.id) ?? 0) <= 0) {
+                      gasRobberyEmptyNoticeCooldowns.set(civ.id, 4.0);
+                      showToast(`${civ.name}: Die Kasse ist noch leer!`);
+                    }
+                  }
                   if (
                     civ.state === 'walking' &&
                     shouldNpcSurrenderFromThreat(
@@ -3102,6 +3144,8 @@ export function GameCanvas({
                     civ.surrendering = true;
                     civ.surrenderTimer = SURRENDER_DURATION_SEC;
                     civ.hostileToPlayer = false;
+                    civ.callingPolice = false;
+                    civ.policeCallTimer = 0;
                     civ.fleeTimer = 0;
                     if (!wasSurrendering) {
                       showToast(`${civ.name} hebt die Hände und kniet sich hin!`);
@@ -3464,10 +3508,23 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                       civ.meleeCooldown = 0.6;
                       showToast(`${civ.name} wehrt sich!`);
                     }
+                  } else if (!outcome.knockedOut && shouldNpcCallPolice(civ.wealthClass)) {
+                    const wasCalling = Boolean(civ.callingPolice);
+                    civ.callingPolice = true;
+                    civ.fleeTimer = 0;
+                    if (!wasCalling) {
+                      civ.policeCallTimer = POLICE_CALL_DURATION_SEC;
+                      showToast(`${civ.name} ruft die Polizei!`);
+                    }
                   } else if (outcome.knockedOut) {
+                    if (civ.callingPolice) {
+                      showToast(`${civ.name}: Anruf abgebrochen!`);
+                    }
                     civ.hostileToPlayer = false;
                     civ.meleeCooldown = 0;
                     civ.punchAnimTimer = 0;
+                    civ.callingPolice = false;
+                    civ.policeCallTimer = 0;
                   }
                   if (isOfficerWitnessingPlayer()) {
                     const curDist = getDistrictAt(playerX, playerZ, isUnderground);
@@ -4319,6 +4376,14 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 CAR_WHEEL_OFFSETS,
               )
             : null;
+        for (const [cid, rem] of gasRobberyCooldowns.entries()) {
+          if (rem <= dt) gasRobberyCooldowns.delete(cid);
+          else gasRobberyCooldowns.set(cid, rem - dt);
+        }
+        for (const [cid, rem] of gasRobberyEmptyNoticeCooldowns.entries()) {
+          if (rem <= dt) gasRobberyEmptyNoticeCooldowns.delete(cid);
+          else gasRobberyEmptyNoticeCooldowns.set(cid, rem - dt);
+        }
         for (let pi = 0; pi < world.pedestrians.length; pi++) {
           const ped = world.pedestrians[pi];
 
@@ -4331,6 +4396,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               !ped.fleeTimer &&
               !ped.hostileToPlayer &&
               !ped.surrendering &&
+              !ped.callingPolice &&
               isNpcIndoors(ped.routinePhase, ped.schedule.isShiftWorker);
           }
 
@@ -4451,6 +4517,29 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 ped.surrendering = false;
                 ped.surrenderTimer = 0;
               }
+            } else if (ped.callingPolice) {
+              ped.policeCallTimer = Math.max(0, (ped.policeCallTimer ?? 0) - dt);
+              const cdx = playerX - ped.x;
+              const cdz = playerZ - ped.z;
+              if (Math.hypot(cdx, cdz) > 0.2) {
+                ped.yaw = dampAngle(ped.yaw, Math.atan2(cdx, cdz), 6, dt);
+              }
+              if (ped.policeCallTimer <= 0) {
+                ped.callingPolice = false;
+                ped.policeCallTimer = 0;
+                ped.fleeTimer = 6.0;
+                const callDist = getDistrictAt(ped.x, ped.z, false);
+                const callRes = registerPoliceCall(policeState, callDist.id);
+                lastPlayerSeenX = playerX;
+                lastPlayerSeenZ = playerZ;
+                hasSeenPlayer = true;
+                if (callRes.wantedChanged) {
+                  showToast(
+                    `FAHNDUNG: ${callRes.newLevel} Sterne! ${ped.name} hat die Polizei gerufen!`,
+                  );
+                }
+                clockHudDirty = true;
+              }
             } else if (ped.stumbleTimer > 0) {
               ped.stumbleTimer = Math.max(0, ped.stumbleTimer - dt);
               const candX = ped.x + ped.vx * dt;
@@ -4557,6 +4646,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
               false,
               ped.stumbleTimer,
               Boolean(ped.surrendering),
+              Boolean(ped.callingPolice),
             );
           } else if (
             ped.state === 'ragdoll_recover' ||
@@ -4564,6 +4654,7 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             ped.state === 'getting_up' ||
             ped.state === 'dismembered'
           ) {
+            if (ped.rig.phone) ped.rig.phone.visible = false;
             const groundY = world.groundHeightAt(ped.x, ped.z, false);
             const slopeX =
               world.groundHeightAt(ped.x + 0.5, ped.z, false) -
@@ -4633,6 +4724,8 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
             ped.punchAnimTimer = 0;
             ped.surrendering = false;
             ped.surrenderTimer = 0;
+            ped.callingPolice = false;
+            ped.policeCallTimer = 0;
             ped.organs = generateNpcOrgans(ped.wealthClass);
             syncCharacterDismemberment(ped.rig, ped.severedLimbs, true);
             ped.rig.root.visible = true;
@@ -6113,11 +6206,13 @@ camYaw += (Math.random() - 0.5) * (pistolHasSuppressor ? 0.005 : 0.014);
                 bestNpcD = d;
                 nearbyNpcStatus = p.surrendering
                   ? `${p.name} · Ergibt sich!`
-                  : p.hostileToPlayer
-                    ? `${p.name} · Wehrt sich!`
-                    : p.fleeTimer && p.fleeTimer > 0
-                      ? `${p.name} · Flieht!`
-                      : `${p.name} · ${getNpcRoutineLabel(p.routinePhase)}`;
+                  : p.callingPolice
+                    ? `${p.name} · Ruft Polizei!`
+                    : p.hostileToPlayer
+                      ? `${p.name} · Wehrt sich!`
+                      : p.fleeTimer && p.fleeTimer > 0
+                        ? `${p.name} · Flieht!`
+                        : `${p.name} · ${getNpcRoutineLabel(p.routinePhase)}`;
               }
             }
           }

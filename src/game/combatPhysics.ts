@@ -1749,3 +1749,24 @@ export function shouldNpcSurrenderFromThreat(
   return dot >= SURRENDER_FRONT_COS - 1e-9;
 }
 
+export const POLICE_CALL_DURATION_SEC = 3.0;
+
+/**
+ * Middle-class and rich civilians call the police with their phone when struck.
+ */
+export function shouldNpcCallPolice(wealthClass: WealthTier): boolean {
+  return wealthClass === 'middle' || wealthClass === 'rich';
+}
+
+export const GAS_CLERK_ROBBERY_RANGE = 8.5;
+export const GAS_CLERK_ROBBERY_COOLDOWN_SEC = 180;
+
+export function isGasStationClerk(pedId: string): boolean {
+  return pedId.startsWith('worker-gas-');
+}
+
+export function getGasClerkRegisterCash(clerkId: string): number {
+  if (clerkId === 'worker-gas-west') return 240;
+  if (clerkId === 'worker-gas-south') return 220;
+  return 200;
+}

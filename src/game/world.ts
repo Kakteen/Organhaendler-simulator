@@ -137,6 +137,8 @@ export interface WorldPedestrian extends RagdollBody {
   punchAnimTimer?: number;
   surrendering?: boolean;
   surrenderTimer?: number;
+  callingPolice?: boolean;
+  policeCallTimer?: number;
   isEjectedDriver?: boolean;
 }
 
